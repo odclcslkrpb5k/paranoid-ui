@@ -20,6 +20,7 @@ plant_unformatted() { sed -i 's/^use std::fmt;$/use   std::fmt;/' "$canvas"; }
 plant_unsafe_block() { printf '\npub fn planted() {\n    unsafe { std::hint::unreachable_unchecked() }\n}\n' >> "$canvas"; }
 plant_unwrap() { sed -i 's/^    usize::try_from(value).unwrap_or(0)$/    usize::try_from(value).unwrap()/' "$canvas"; }
 plant_refused_licence() { sed -i 's/^allow = \["MIT", /allow = [/' deny.toml; }
+plant_banned_crate() { sed -i 's/{ crate = "image" }/{ crate = "bitflags" }/' deny.toml; }
 plant_debug_only() { printf '\n#[cfg(not(debug_assertions))]\ncompile_error!("planted: not in release");\n' >> "$canvas"; }
 plant_new_panic() { sed -i 's/^    let below = 255_u32/    assert_ne!(alpha, 77);\n&/' "$canvas"; }
 plant_bevel_lit_from_below() { sed -i "s/w, h.min(1)), edges.top_left/w, h.min(1)), edges.bottom_right/" "$canvas"; }

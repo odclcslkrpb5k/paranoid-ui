@@ -14,6 +14,10 @@ A GUI toolkit for X11 in safe Rust. Priorities in order: security, speed, accura
 - The gate is `docker compose run --build --rm check`. The pre-push hook wants its pass. Planted
   bugs: `docker compose run --rm prove-checks`. A new check or behaviour worth protecting gets a
   plant.
+- An image file is read by the codec for its format in
+  [paranoid-codecs](https://github.com/odclcslkrpb5k/paranoid-codecs), SVG included. If there is
+  none, build it there first; never take another decoder meanwhile. `deny.toml` refuses the usual
+  ones.
 - A new dependency needs a row in `docs/dependencies.md`, with its `unsafe` counted.
 - All arithmetic on pixels saturates. All drawing goes through `Canvas::each_row`, which clips.
 - Every colour and measure a theme could want to change is a field of `Theme`, never a number in a

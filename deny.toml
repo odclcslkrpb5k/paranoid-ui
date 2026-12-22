@@ -18,6 +18,29 @@ confidence-threshold = 0.93
 unused-allowed-license = "allow"
 
 [bans]
+# Image files are read by paranoid-codecs alone (CLAUDE.md). This list cannot be complete: it stops
+# the crates someone would reach for first.
+deny = [
+    { crate = "image" },
+    { crate = "png" },
+    { crate = "resvg" },
+    { crate = "usvg" },
+    { crate = "jpeg-decoder" },
+    { crate = "zune-jpeg" },
+    { crate = "zune-png" },
+    { crate = "zune-image" },
+    { crate = "gif" },
+    { crate = "image-webp" },
+    { crate = "tiff" },
+    { crate = "bmp" },
+    { crate = "ico" },
+    { crate = "librsvg" },
+    { crate = "gdk-pixbuf" },
+    { crate = "imlib2" },
+    { crate = "turbojpeg" },
+    { crate = "mozjpeg" },
+    { crate = "libwebp-sys" },
+]
 multiple-versions = "warn"
 wildcards = "deny"
 allow-wildcard-paths = true

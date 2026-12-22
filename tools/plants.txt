@@ -15,6 +15,7 @@ unformatted|format|^Diff in .*/base/src/canvas.rs
 unsafe_block|clippy|usage of an `unsafe` block
 unwrap|clippy|used `unwrap\(\)` on
 refused_licence|dependencies|license is not explicitly allowed
+banned_crate|dependencies|bitflags.*explicitly banned
 debug_only|release build|planted: not in release
 new_panic|panic sites|new: +paranoid-ui-base: 
 bevel_lit_from_below|tests|FAIL .*a_bevel_is_light_above_and_left

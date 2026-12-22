@@ -21,6 +21,9 @@ fast, accurate.
   be a parser to defend, and nobody has asked for one.
 - **Input that another program made up is ignored.** X11 marks events sent with `SendEvent`. XTEST
   cannot be told from a real device; a program that can use it owns the session anyway.
+- **Images come through paranoid-codecs** (owner, 2026-12-22). It has PNG, JPEG and GIF. A format it
+  lacks is built there before anything here reads it. Icon themes are the first test: PNG icons can
+  be read now, SVG ones not until an SVG codec exists.
 - **The least that works for text.** One glyph per character, whole-pixel advances, hinted. Widths
   equal FreeType's on the strings tested.
 
