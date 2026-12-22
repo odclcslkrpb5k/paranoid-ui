@@ -13,6 +13,7 @@ const SHIFT: u16 = 1;
 const LOCK: u16 = 2;
 const CONTROL: u16 = 4;
 const MOD1: u16 = 8;
+const MOD4: u16 = 64;
 
 // Keysyms that say which modifier bit a key sets (X11/keysymdef.h).
 const NUM_LOCK: u32 = 0xff7f;
@@ -69,6 +70,7 @@ impl Keymap {
             shift: state & SHIFT != 0,
             ctrl: state & CONTROL != 0,
             alt: state & MOD1 != 0,
+            logo: state & MOD4 != 0,
         };
         // Each row holds pairs, plain and shifted: group 1, group 2, then group 1 with AltGr and
         // group 2 with AltGr (XKB protocol, "Core Keyboard Mapping to XKB").
@@ -122,6 +124,8 @@ fn meaning(symbol: u32) -> Option<Key> {
         0xff55 | 0xff9a => Key::PageUp,
         0xff56 | 0xff9b => Key::PageDown,
         0xff57 | 0xff9c => Key::End,
+        0xff67 => Key::Menu,
+        0xffbe..=0xffe0 => Key::F(u8::try_from(symbol.saturating_sub(0xffbd)).ok()?),
         0xff80 => Key::Char(' '),
         0xffbd => Key::Char('='),
         // The euro sign has a keysym of its own that layouts still use.
@@ -195,6 +199,13 @@ mod tests {
     fn shift_tab_is_tab_with_shift() {
         let held = Modifiers { shift: true, ..Modifiers::default() };
         assert_eq!(map().key(13, SHIFT), Some((Key::Tab, held)));
+    }
+
+    #[test]
+    fn function_keys_count_from_one() {
+        assert_eq!(meaning(0xffbe), Some(Key::F(1)));
+        assert_eq!(meaning(0xffc7), Some(Key::F(10)));
+        assert_eq!(meaning(0xff67), Some(Key::Menu));
     }
 
     #[test]

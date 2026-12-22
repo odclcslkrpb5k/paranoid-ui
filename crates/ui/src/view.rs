@@ -1,0 +1,342 @@
+//! A widget whose content the application keeps and draws. `docs/view.md` says what a view may count
+//! on; this is the interface, and `host.rs` is the toolkit's side of it.
+
+use std::any::Any;
+use std::fmt;
+use std::time::Duration;
+
+use paranoid_ui_base::{Button, Canvas, Color, Image, Key, Modifiers, Point, Rect, Size};
+use paranoid_ui_text::Font;
+
+use crate::fonts::Fonts;
+use crate::theme::Theme;
+
+/// What an application draws itself. It is given all it may use, so a test needs no display.
+pub trait View<M>: Any {
+    /// The room, the fonts or the theme changed, or a response asked for a layout: work out where
+    /// everything is. It may be called twice in a row, the second time with less room beside a
+    /// scrollbar, so it must not write down a new scroll position.
+    fn layout(&mut self, cx: &Context<'_>, text: &mut Measure<'_>) -> Response<M>;
+
+    /// What the scrollbar shows. Asked after each call to `layout` and `event`.
+    fn scroll(&self) -> Scroll {
+        Scroll::default()
+    }
+
+    fn event(&mut self, cx: &Context<'_>, event: ViewEvent) -> Response<M>;
+
+    /// Paints what meets `painter.exposed()`. The background is already there.
+    fn paint(&self, cx: &Context<'_>, painter: &mut Painter<'_>);
+}
+
+/// What a view is told with each call.
+#[derive(Clone, Copy, Debug)]
+#[non_exhaustive]
+pub struct Context<'a> {
+    /// The view's own, without its scrollbar.
+    pub size: Size,
+    pub theme: &'a Theme,
+    /// It has the keyboard, and its window does.
+    pub focused: bool,
+    /// Focused, and the keyboard was used last and not the mouse: draw where the keyboard is.
+    pub focus_visible: bool,
+    /// Where the pointer is, while it is over the view or a button is held from it.
+    pub pointer: Option<Point>,
+    /// How far the pointer moves, in pixels, before a press is a drag.
+    pub drag_threshold: i32,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Axis {
+    Horizontal,
+    #[default]
+    Vertical,
+}
+
+/// What a scrollbar shows: `page` pixels of `length` are in sight, from `position` on.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Scroll {
+    pub axis: Axis,
+    pub length: i64,
+    pub page: i64,
+    pub position: i64,
+    /// What one press on an arrow moves.
+    pub step: i64,
+}
+
+impl Scroll {
+    /// The furthest position there is.
+    #[must_use]
+    pub fn end(&self) -> i64 {
+        self.length.saturating_sub(self.page).max(0)
+    }
+
+    /// The nearest position there is.
+    #[must_use]
+    pub fn clamp(&self, position: i64) -> i64 {
+        position.clamp(0, self.end())
+    }
+}
+
+/// The buttons that are down.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Buttons {
+    pub left: bool,
+    pub middle: bool,
+    pub right: bool,
+}
+
+impl Buttons {
+    pub(crate) const fn set(&mut self, button: Button, down: bool) {
+        match button {
+            Button::Left => self.left = down,
+            Button::Middle => self.middle = down,
+            Button::Right => self.right = down,
+            Button::Back | Button::Forward => {}
+        }
+    }
+
+    #[must_use]
+    pub const fn any(self) -> bool {
+        self.left || self.middle || self.right
+    }
+}
+
+/// What happens to a view. Points are from its top left corner.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ViewEvent {
+    /// `count` is 2 for a double click, and counts on.
+    Pressed {
+        at: Point,
+        button: Button,
+        held: Modifiers,
+        count: u8,
+    },
+    Released {
+        at: Point,
+        button: Button,
+    },
+    /// The pointer moved with a button down.
+    Moved {
+        at: Point,
+        down: Buttons,
+    },
+    /// Every press is over, and no release follows.
+    Cancelled,
+    /// 120ths of a step, positive for further on, whichever wheel it was.
+    Wheel {
+        amount: i32,
+        held: Modifiers,
+    },
+    /// The user moved the scrollbar. The position is one that `scroll` allows.
+    ScrollTo(i64),
+    Key(Key, Modifiers),
+    /// The view got or lost the keyboard.
+    Focus(bool),
+    /// The timer with this tag is due.
+    Timer(u32),
+}
+
+/// What to draw again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Redraw {
+    Part(Rect),
+    All,
+}
+
+/// What a view wants done, from any of its calls. Start with `none` or `unused` and add to it.
+#[must_use]
+pub struct Response<M> {
+    pub(crate) used: bool,
+    pub(crate) messages: Vec<M>,
+    pub(crate) redraw: Redraw,
+    pub(crate) layout: bool,
+    /// Tags, with when each is due or `None` to stop it.
+    pub(crate) timers: Vec<(u32, Option<Duration>)>,
+    pub(crate) bell: bool,
+}
+
+impl<M> fmt::Debug for Response<M> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut s = f.debug_struct("Response");
+        s.field("used", &self.used).field("messages", &self.messages.len());
+        s.field("redraw", &self.redraw).field("layout", &self.layout).finish_non_exhaustive()
+    }
+}
+
+impl<M> Response<M> {
+    /// The event was dealt with, and nothing changed that shows.
+    pub const fn none() -> Self {
+        Self {
+            used: true,
+            messages: Vec::new(),
+            redraw: Redraw::Part(Rect::new(0, 0, 0, 0)),
+            layout: false,
+            timers: Vec::new(),
+            bell: false,
+        }
+    }
+
+    /// The view has no use for this key: it goes to the application's `on_key`.
+    pub const fn unused() -> Self {
+        let mut none = Self::none();
+        none.used = false;
+        none
+    }
+
+    /// Everything looks different.
+    pub const fn redraw(mut self) -> Self {
+        self.redraw = Redraw::All;
+        self
+    }
+
+    /// This part looks different. Several parts add up.
+    pub fn redraw_only(mut self, part: Rect) -> Self {
+        if let Redraw::Part(before) = self.redraw {
+            self.redraw = Redraw::Part(before.union(part));
+        }
+        self
+    }
+
+    /// Things moved or changed size: call `layout` before the next frame, and draw everything.
+    /// Ignored in the answer of `layout` itself.
+    pub const fn layout(mut self) -> Self {
+        self.layout = true;
+        self
+    }
+
+    /// Tells the application. Several messages keep their order.
+    pub fn message(mut self, message: M) -> Self {
+        self.messages.push(message);
+        self
+    }
+
+    /// Sends `ViewEvent::Timer` once, after this long. It replaces a timer with the same tag.
+    pub fn timer(mut self, tag: u32, after: Duration) -> Self {
+        self.timers.push((tag, Some(after)));
+        self
+    }
+
+    pub fn stop_timer(mut self, tag: u32) -> Self {
+        self.timers.push((tag, None));
+        self
+    }
+
+    /// Beeps: what was typed matches nothing, say.
+    pub const fn bell(mut self) -> Self {
+        self.bell = true;
+        self
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TextStyle {
+    #[default]
+    Regular,
+    Bold,
+    Italic,
+    BoldItalic,
+}
+
+impl Fonts {
+    const fn style(&mut self, style: TextStyle) -> &mut Font {
+        match style {
+            TextStyle::Regular => &mut self.regular,
+            TextStyle::Bold => &mut self.bold,
+            TextStyle::Italic => &mut self.italic,
+            TextStyle::BoldItalic => &mut self.bold_italic,
+        }
+    }
+}
+
+/// Measures text.
+#[derive(Debug)]
+pub struct Measure<'a> {
+    pub(crate) fonts: &'a mut Fonts,
+}
+
+impl<'a> Measure<'a> {
+    pub const fn new(fonts: &'a mut Fonts) -> Self {
+        Self { fonts }
+    }
+
+    pub fn width(&mut self, style: TextStyle, text: &str) -> i32 {
+        self.fonts.style(style).width(text)
+    }
+
+    pub const fn line_height(&mut self, style: TextStyle) -> i32 {
+        self.fonts.style(style).line_height()
+    }
+
+    /// Text that fits in `room` pixels, shortened in the middle if it must be.
+    pub fn shorten(&mut self, style: TextStyle, text: &str, room: i32) -> String {
+        self.fonts.style(style).shorten(text, room).into_owned()
+    }
+
+    /// At most `lines` lines of `room` pixels, the last shortened to hold what is left.
+    pub fn wrap(&mut self, style: TextStyle, text: &str, room: i32, lines: usize) -> Vec<String> {
+        self.fonts.style(style).wrap(text, room, lines)
+    }
+
+    /// Changes when any width may have. Widths kept from before are good while it is the same.
+    #[must_use]
+    pub const fn generation(&self) -> u64 {
+        self.fonts.generation
+    }
+}
+
+/// Draws in a view, with points from its top left corner. Nothing it draws leaves the part that is
+/// exposed.
+#[derive(Debug)]
+pub struct Painter<'a> {
+    pub(crate) canvas: &'a mut Canvas,
+    pub(crate) fonts: &'a mut Fonts,
+    pub(crate) origin: Point,
+}
+
+impl Painter<'_> {
+    /// The part to paint. What does not meet it can be passed over.
+    #[must_use]
+    pub const fn exposed(&self) -> Rect {
+        let back =
+            Point::new(0_i32.saturating_sub(self.origin.x), 0_i32.saturating_sub(self.origin.y));
+        self.canvas.clip().moved(back.x, back.y)
+    }
+
+    const fn placed(&self, rect: Rect) -> Rect {
+        rect.moved(self.origin.x, self.origin.y)
+    }
+
+    pub fn fill(&mut self, rect: Rect, color: Color) {
+        self.canvas.fill(self.placed(rect), color);
+    }
+
+    /// An outline of every second pixel, just inside `rect`: where the keyboard is.
+    pub fn dotted(&mut self, rect: Rect, color: Color) {
+        self.canvas.dotted(self.placed(rect), color);
+    }
+
+    pub fn image(&mut self, at: Point, image: &Image) {
+        let at = self.placed(Rect::new(at.x, at.y, 0, 0));
+        self.canvas.image(at.x(), at.y(), image, u8::MAX);
+    }
+
+    /// One line of text with its top left corner at `at`.
+    pub fn text(&mut self, at: Point, style: TextStyle, text: &str, color: Color) {
+        let at = self.placed(Rect::new(at.x, at.y, 0, 0));
+        self.fonts.style(style).draw(self.canvas, at.x(), at.y(), text, color);
+    }
+
+    pub const fn measure(&mut self) -> Measure<'_> {
+        Measure { fonts: self.fonts }
+    }
+
+    /// Draws with what may be painted narrowed to `rect`.
+    pub fn clipped(&mut self, rect: Rect, draw: impl FnOnce(&mut Painter<'_>)) {
+        let Self { canvas, fonts, origin } = self;
+        canvas.clipped(rect.moved(origin.x, origin.y), |canvas| {
+            draw(&mut Painter { canvas, fonts, origin: *origin });
+        });
+    }
+}

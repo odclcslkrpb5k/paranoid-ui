@@ -1,8 +1,9 @@
 use std::fmt;
 use std::os::fd::{AsFd, BorrowedFd};
+use std::time::Duration;
 
 use paranoid_ui_base::{Button, Canvas, Event, MAX_SIDE, Modifiers, Point, Rect, Size};
-use rustix::event::{PollFd, PollFlags, poll};
+use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::io::Errno;
 use x11rb::connection::{Connection, RequestConnection};
 use x11rb::protocol::Event as X;
@@ -28,6 +29,9 @@ x11rb::atom_manager! {
         UTF8_STRING,
     }
 }
+
+/// One notch of a wheel, in the 120ths that `Event::Wheel` counts.
+const STEP: i32 = 120;
 
 /// How a window opens.
 #[derive(Clone, Debug)]
@@ -153,6 +157,15 @@ impl Window {
         Ok(())
     }
 
+    /// Beeps, or whatever the desktop does instead.
+    ///
+    /// # Errors
+    /// When the connection is lost.
+    pub fn bell(&self) -> Result<(), Error> {
+        self.connection.bell(0)?;
+        Ok(())
+    }
+
     #[must_use]
     pub const fn size(&self) -> Size {
         self.size
@@ -258,16 +271,20 @@ impl Window {
         Ok(None)
     }
 
-    /// Sleeps until the server sends something or `wake` can be read. Call it only once
+    /// Sleeps until the server sends something, `wake` can be read or `limit` has passed. Call it only once
     /// `next_event` has returned `None`.
     ///
     /// # Errors
     /// When the system refuses to wait.
-    pub fn wait(&self, wake: BorrowedFd<'_>) -> Result<(), Error> {
+    pub fn wait(&self, wake: BorrowedFd<'_>, limit: Option<Duration>) -> Result<(), Error> {
         self.connection.flush()?;
         let server = self.connection.stream().as_fd();
         let mut both = [PollFd::new(&server, PollFlags::IN), PollFd::new(&wake, PollFlags::IN)];
-        match poll(&mut both, None) {
+        let limit = limit.map(|limit| Timespec {
+            tv_sec: i64::try_from(limit.as_secs()).unwrap_or(i64::MAX),
+            tv_nsec: limit.subsec_nanos().into(),
+        });
+        match poll(&mut both, limit.as_ref()) {
             Ok(_) | Err(Errno::INTR) => Ok(()),
             Err(why) => Err(Error::Wait(why.into())),
         }
@@ -311,10 +328,12 @@ impl Window {
             }
             X::MotionNotify(e) => Some(Event::PointerMoved(at(e.event_x, e.event_y))),
             X::ButtonPress(e) => match e.detail {
-                4 => Some(Event::Scroll(at(e.event_x, e.event_y), -1)),
-                5 => Some(Event::Scroll(at(e.event_x, e.event_y), 1)),
-                other => button(other)
-                    .map(|b| Event::Pressed(at(e.event_x, e.event_y), b, modifiers(e.state))),
+                // Up and left, then down and right.
+                4 | 6 => Some(Event::Wheel(at(e.event_x, e.event_y), -STEP, modifiers(e.state))),
+                5 | 7 => Some(Event::Wheel(at(e.event_x, e.event_y), STEP, modifiers(e.state))),
+                other => button(other).map(|b| {
+                    Event::Pressed(at(e.event_x, e.event_y), b, modifiers(e.state), e.time)
+                }),
             },
             X::ButtonRelease(e) => {
                 button(e.detail).map(|b| Event::Released(at(e.event_x, e.event_y), b))
@@ -376,6 +395,8 @@ const fn button(detail: u8) -> Option<Button> {
         1 => Some(Button::Left),
         2 => Some(Button::Middle),
         3 => Some(Button::Right),
+        8 => Some(Button::Back),
+        9 => Some(Button::Forward),
         _ => None,
     }
 }
@@ -385,6 +406,7 @@ fn modifiers(state: KeyButMask) -> Modifiers {
         shift: state.contains(KeyButMask::SHIFT),
         ctrl: state.contains(KeyButMask::CONTROL),
         alt: state.contains(KeyButMask::MOD1),
+        logo: state.contains(KeyButMask::MOD4),
     }
 }
 

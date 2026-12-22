@@ -1,10 +1,12 @@
 //! Draws the widgets.
 
-use paranoid_ui_base::{Canvas, Color, Rect};
+use paranoid_ui_base::{Canvas, Color, Point, Rect};
 use paranoid_ui_text::Font;
 
 use crate::fonts::Fonts;
+use crate::host::Attention;
 use crate::layout::title_size;
+use crate::scrollbar::Part;
 use crate::theme::Theme;
 use crate::tree::{Raw, Tree};
 use crate::widget::{Entry, Kind, Look, Panel, Picture, Toggle, ToggleStyle};
@@ -15,17 +17,25 @@ pub(crate) struct State {
     pub(crate) focus: Option<Raw>,
     /// Held down, with the pointer still on it.
     pub(crate) held: Option<Raw>,
+    pub(crate) focus_visible: bool,
+    pub(crate) capture: Option<Raw>,
+    pub(crate) pointer: Point,
+    /// The part of which view's scrollbar is held down.
+    pub(crate) bar: Option<(Raw, Part)>,
 }
 
 #[derive(Clone, Copy, Debug)]
+#[expect(clippy::struct_excessive_bools, reason = "each is a look of its own")]
 struct Condition {
     enabled: bool,
     focused: bool,
+    /// Focused, and the keyboard was used last.
+    outlined: bool,
     held: bool,
 }
 
 /// Draws `raw` and what it holds, as far as the canvas's clip reaches.
-pub(crate) fn paint<M>(
+pub(crate) fn paint<M: 'static>(
     tree: &Tree<M>,
     fonts: &mut Fonts,
     theme: &Theme,
@@ -38,8 +48,12 @@ pub(crate) fn paint<M>(
         return;
     };
     let enabled = enabled && node.enabled;
-    let look =
-        Condition { enabled, focused: state.focus == Some(raw), held: state.held == Some(raw) };
+    let look = Condition {
+        enabled,
+        focused: state.focus == Some(raw),
+        outlined: state.focus == Some(raw) && state.focus_visible,
+        held: state.held == Some(raw),
+    };
     canvas.clipped(node.rect, |canvas| {
         match &node.kind {
             Kind::Label(label) => {
@@ -66,6 +80,16 @@ pub(crate) fn paint<M>(
             Kind::Entry(entry) => {
                 let font = if enabled { &mut fonts.regular } else { &mut fonts.italic };
                 field(canvas, font, theme, node.rect, entry, look);
+            }
+            Kind::View(host) => {
+                let attention = Attention {
+                    focused: look.focused,
+                    focus_visible: state.focus_visible,
+                    captured: state.capture == Some(raw),
+                    pointer: state.pointer,
+                    bar: state.bar.filter(|bar| bar.0 == raw).map(|bar| bar.1),
+                };
+                host.paint(canvas, fonts, theme, node.rect, attention, enabled);
             }
             Kind::Panel(panel) => edge(canvas, fonts, theme, node.rect, panel),
             Kind::Column(_) | Kind::Row(_) => {}
@@ -102,7 +126,7 @@ fn push(
     let font = if look.enabled { &mut fonts.bold } else { &mut fonts.italic };
     let (x, y) = (rect.center(font.width(text)), rect.middle(font.line_height()));
     canvas.clipped(rect.inset(theme.bevel.into()), |canvas| font.draw(canvas, x, y, text, ink));
-    if look.focused {
+    if look.outlined {
         canvas.dotted(rect.inset(i32::from(theme.bevel).saturating_add(2)), ink);
     }
 }
@@ -141,7 +165,7 @@ fn indicator<M>(
     let color = if look.enabled { theme.text } else { theme.text_disabled };
     let text = inside.skip_left(side.saturating_add(theme.spacing.into()));
     font.draw(canvas, text.x(), text.middle(font.line_height()), &toggle.text, color);
-    if look.focused {
+    if look.outlined {
         let around =
             text.intersect(Rect::new(text.x(), text.y(), font.width(&toggle.text), text.h()));
         canvas.dotted(around.inset(-2), color);

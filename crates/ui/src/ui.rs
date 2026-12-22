@@ -3,6 +3,7 @@
 
 use std::fmt;
 use std::sync::Arc;
+use std::time::Duration;
 
 use paranoid_ui_base::{
     Button as MouseButton, Canvas, Event, Image, Key, Modifiers, Point, Rect, Size,
@@ -10,38 +11,69 @@ use paranoid_ui_base::{
 
 use crate::entry::Outcome;
 use crate::fonts::Fonts;
+use crate::host::{Hold, Timer};
 use crate::layout::{arrange, measure};
 use crate::paint::{State, field_inside, paint, scroll};
 use crate::theme::{CLASSIC, Theme};
 use crate::tree::{Id, Node, Raw, Tree, UiError};
+use crate::view::{Buttons, ViewEvent};
 use crate::widget::{
     Button, Column, Container, Entry, Kind, Picture, Text, Toggle, ToggleStyle, Widget,
 };
 
 type OnKey<M> = Box<dyn Fn(Key, Modifiers) -> Option<M>>;
+type OnButton<M> = Box<dyn Fn(MouseButton) -> Option<M>>;
+
+/// Presses this close together, in milliseconds and in pixels, are one double click. GTK 3's.
+const CLICK_TIME: u32 = 400;
+const CLICK_DISTANCE: u32 = 5;
+
+/// The last press, for counting clicks.
+#[derive(Clone, Copy, Debug)]
+struct Click {
+    button: MouseButton,
+    at: Point,
+    time: u32,
+    count: u8,
+}
 
 /// The widgets of one window. `M` is the application's message type.
+#[expect(clippy::struct_excessive_bools, reason = "independent facts, not one state")]
 pub struct Ui<M> {
-    tree: Tree<M>,
-    root: Raw,
-    fonts: Fonts,
-    theme: Theme,
+    pub(crate) tree: Tree<M>,
+    pub(crate) root: Raw,
+    pub(crate) fonts: Fonts,
+    pub(crate) theme: Theme,
+    /// Counts changes of the theme.
+    pub(crate) look: u64,
     size: Size,
-    focus: Option<Raw>,
+    pub(crate) focus: Option<Raw>,
     /// The widget the left button went down on, until it comes up.
     pressed: Option<Raw>,
     /// The widget last drawn as held down.
     drawn_held: Option<Raw>,
-    pointer: Point,
+    pub(crate) pointer: Point,
     /// The window has the keyboard.
-    active: bool,
+    pub(crate) active: bool,
+    /// The keyboard was used last, and not the mouse.
+    pub(crate) keyboard_used: bool,
+    /// The view that buttons are held from, and which they are.
+    pub(crate) capture: Option<Raw>,
+    pub(crate) down: Buttons,
+    pub(crate) hold: Option<Hold>,
+    pub(crate) timers: Vec<Timer>,
+    /// The time since the start, as `advance` tells it.
+    pub(crate) clock: Duration,
+    pub(crate) bell: bool,
+    last_click: Option<Click>,
     stale: bool,
     /// The natural size, until something changes it.
     natural: Option<Size>,
-    damage: Rect,
-    messages: Vec<M>,
+    pub(crate) damage: Rect,
+    pub(crate) messages: Vec<M>,
     on_close: Option<M>,
     on_key: Option<OnKey<M>>,
+    on_button: Option<OnButton<M>>,
     title: Option<String>,
     quit: bool,
 }
@@ -70,18 +102,28 @@ impl<M: Clone + 'static> Ui<M> {
             root,
             fonts,
             theme,
+            look: 0,
             size: Size::default(),
             focus: None,
             pressed: None,
             drawn_held: None,
             pointer: Point::new(-1, -1),
             active: true,
+            keyboard_used: false,
+            capture: None,
+            down: Buttons::default(),
+            hold: None,
+            timers: Vec::new(),
+            clock: Duration::ZERO,
+            bell: false,
+            last_click: None,
             stale: true,
             natural: None,
             damage: Rect::default(),
             messages: Vec::new(),
             on_close: None,
             on_key: None,
+            on_button: None,
             title: None,
             quit: false,
         })
@@ -96,6 +138,7 @@ impl<M: Clone + 'static> Ui<M> {
     pub fn set_theme(&mut self, theme: Theme) {
         if self.theme != theme {
             self.theme = theme;
+            self.look = self.look.saturating_add(1);
             self.touch();
             self.damage = Rect::of(self.size);
         }
@@ -168,7 +211,7 @@ impl<M: Clone + 'static> Ui<M> {
                 self.redraw(id.raw);
                 return Ok(());
             }
-            Kind::Picture(_) | Kind::Column(_) | Kind::Row(_) | Kind::Panel(_) => {
+            Kind::Picture(_) | Kind::Column(_) | Kind::Row(_) | Kind::Panel(_) | Kind::View(_) => {
                 return Err(UiError::Gone);
             }
         };
@@ -264,6 +307,11 @@ impl<M: Clone + 'static> Ui<M> {
         self.on_key = Some(Box::new(message));
     }
 
+    /// Sees the buttons at the mouse's side, back and forward, wherever the pointer is.
+    pub fn on_button(&mut self, message: impl Fn(MouseButton) -> Option<M> + 'static) {
+        self.on_button = Some(Box::new(message));
+    }
+
     /// Ends the program once the current message is handled.
     pub const fn quit(&mut self) {
         self.quit = true;
@@ -289,19 +337,21 @@ impl<M: Clone + 'static> Ui<M> {
         size
     }
 
-    /// Lays everything out in a window of this size, if anything changed since the last time.
+    /// Lays everything out in a window of this size, as far as anything changed since the last
+    /// time. Views may send messages.
     pub fn layout(&mut self, size: Size) {
-        if self.size != size {
-            self.size = size;
-            self.damage = Rect::of(size);
-        } else if !self.stale {
-            return;
+        if self.size != size || self.stale {
+            if self.size != size {
+                self.size = size;
+                self.damage = Rect::of(size);
+            }
+            self.stale = false;
+            self.natural_size();
+            let inside = Rect::of(size).inset(self.theme.panel_padding.into());
+            let moved = arrange(&mut self.tree, &mut self.fonts, &self.theme, self.root, inside);
+            self.damage = self.damage.union(moved);
         }
-        self.stale = false;
-        self.natural_size();
-        let inside = Rect::of(size).inset(self.theme.panel_padding.into());
-        let moved = arrange(&mut self.tree, &mut self.fonts, &self.theme, self.root, inside);
-        self.damage = self.damage.union(moved);
+        self.lay_out_views();
     }
 
     /// Draws what changed since the last time, and returns the rectangle it lies in.
@@ -325,7 +375,14 @@ impl<M: Clone + 'static> Ui<M> {
         }
         let damage = self.damage.intersect(Rect::of(canvas.size()));
         self.damage = Rect::default();
-        let state = State { focus: self.focus.filter(|_| self.active), held };
+        let state = State {
+            focus: self.focus.filter(|_| self.active),
+            held,
+            focus_visible: self.keyboard_used,
+            capture: self.capture,
+            pointer: self.pointer,
+            bar: self.hold.map(|hold| (hold.raw, hold.part)),
+        };
         let Self { tree, fonts, theme, root, .. } = self;
         canvas.clipped(damage, |canvas| {
             canvas.fill(damage, theme.face);
@@ -340,6 +397,18 @@ impl<M: Clone + 'static> Ui<M> {
         std::mem::take(&mut self.messages)
     }
 
+    /// Whether messages wait for `take_messages`.
+    #[must_use]
+    pub const fn has_messages(&self) -> bool {
+        !self.messages.is_empty()
+    }
+
+    /// Whether a view asked for a beep since the last call.
+    #[must_use]
+    pub const fn take_bell(&mut self) -> bool {
+        std::mem::replace(&mut self.bell, false)
+    }
+
     pub(crate) const fn take_title(&mut self) -> Option<String> {
         self.title.take()
     }
@@ -349,16 +418,23 @@ impl<M: Clone + 'static> Ui<M> {
         match event {
             Event::Exposed(rect) => self.damage = self.damage.union(rect),
             Event::PointerMoved(at) => self.pointer_to(at),
-            Event::Pressed(at, MouseButton::Left, held) => self.press(at, held),
-            Event::Released(at, MouseButton::Left) => self.release(at),
-            // The next `layout` is given the new size; nothing scrolls or has a menu yet.
-            Event::Resized(_) | Event::Pressed(..) | Event::Released(..) | Event::Scroll(..) => {}
+            Event::Pressed(_, button @ (MouseButton::Back | MouseButton::Forward), ..) => {
+                let message = self.on_button.as_ref().and_then(|on_button| on_button(button));
+                self.messages.extend(message);
+            }
+            Event::Pressed(at, button, held, time) => self.press(at, button, held, time),
+            Event::Released(at, button) => self.release(at, button),
+            Event::Wheel(at, amount, held) => self.wheel(at, amount, held),
+            // The next `layout` is given the new size.
+            Event::Resized(_) => {}
             Event::Key(key, held) => self.key(key, held),
             Event::Active(active) => {
                 self.active = active;
                 self.pressed = None;
+                self.cancel_presses();
                 if let Some(raw) = self.focus {
                     self.redraw(raw);
+                    self.tell(raw, ViewEvent::Focus(active));
                 }
             }
             Event::CloseRequested => match &self.on_close {
@@ -373,24 +449,71 @@ impl<M: Clone + 'static> Ui<M> {
         if let Some(raw) = self.pressed {
             self.point_caret(raw, at, true);
         }
+        self.move_in_view(at);
     }
 
-    fn press(&mut self, at: Point, held: Modifiers) {
-        self.pointer = at;
+    /// The usable widget under a point that takes the keyboard.
+    fn under(&self, at: Point) -> Option<Raw> {
         let under = |raw: &Raw| {
             self.tree.get(*raw).is_some_and(|n| n.kind.takes_focus() && n.rect.contains(at))
         };
         let hit = self.tree.walk(self.root).into_iter().rfind(under);
-        let Some(raw) = hit.filter(|&raw| self.tree.usable(raw)) else {
-            return;
-        };
-        self.move_focus(Some(raw));
-        self.pressed = Some(raw);
-        self.point_caret(raw, at, held.shift);
-        self.redraw(raw);
+        hit.filter(|&raw| self.tree.usable(raw))
     }
 
-    fn release(&mut self, at: Point) {
+    fn is_view(&self, raw: Raw) -> bool {
+        self.tree.get(raw).is_some_and(|node| matches!(node.kind, Kind::View(_)))
+    }
+
+    fn press(&mut self, at: Point, button: MouseButton, held: Modifiers, time: u32) {
+        self.pointer = at;
+        let count = self.count_click(at, button, time);
+        self.set_keyboard_used(false);
+        if let Some(raw) = self.capture {
+            self.press_view(raw, at, button, held, count);
+            return;
+        }
+        let Some(raw) = self.under(at) else {
+            return;
+        };
+        if self.is_view(raw) {
+            self.move_focus(Some(raw));
+            self.press_view(raw, at, button, held, count);
+        } else if button == MouseButton::Left {
+            self.move_focus(Some(raw));
+            self.pressed = Some(raw);
+            self.point_caret(raw, at, held.shift);
+            self.redraw(raw);
+        }
+    }
+
+    fn count_click(&mut self, at: Point, button: MouseButton, time: u32) -> u8 {
+        let goes_on = |last: &Click| {
+            last.button == button
+                && time.wrapping_sub(last.time) <= CLICK_TIME
+                && last.at.x.abs_diff(at.x) <= CLICK_DISTANCE
+                && last.at.y.abs_diff(at.y) <= CLICK_DISTANCE
+        };
+        let before = self.last_click.filter(goes_on).map_or(0, |last| last.count);
+        let count = before.saturating_add(1);
+        self.last_click = Some(Click { button, at, time, count });
+        count
+    }
+
+    fn set_keyboard_used(&mut self, used: bool) {
+        if self.keyboard_used != used {
+            self.keyboard_used = used;
+            if let Some(raw) = self.focus {
+                self.redraw(raw);
+            }
+        }
+    }
+
+    fn release(&mut self, at: Point, button: MouseButton) {
+        self.pointer = at;
+        if self.release_view(at, button) || button != MouseButton::Left {
+            return;
+        }
         self.pointer_to(at);
         let held = self.held();
         self.pressed = None;
@@ -399,8 +522,15 @@ impl<M: Clone + 'static> Ui<M> {
         }
     }
 
+    fn wheel(&mut self, at: Point, amount: i32, held: Modifiers) {
+        if let Some(raw) = self.under(at) {
+            self.tell(raw, ViewEvent::Wheel { amount, held });
+        }
+    }
+
     fn key(&mut self, key: Key, held: Modifiers) {
-        if key == Key::Tab && !held.ctrl && !held.alt {
+        self.set_keyboard_used(true);
+        if key == Key::Tab && held.types() {
             self.step_focus(held.shift);
             return;
         }
@@ -413,7 +543,10 @@ impl<M: Clone + 'static> Ui<M> {
 
     /// Offers a key to a widget. False when it has no use for it.
     fn key_to(&mut self, raw: Raw, key: Key, held: Modifiers) -> bool {
-        let plain = !held.ctrl && !held.alt;
+        if self.is_view(raw) {
+            return self.tell(raw, ViewEvent::Key(key, held));
+        }
+        let plain = held.types();
         let Some(node) = self.tree.get_mut(raw) else {
             return false;
         };
@@ -450,7 +583,8 @@ impl<M: Clone + 'static> Ui<M> {
             | Kind::Picture(_)
             | Kind::Column(_)
             | Kind::Row(_)
-            | Kind::Panel(_) => false,
+            | Kind::Panel(_)
+            | Kind::View(_) => false,
         }
     }
 
@@ -474,7 +608,8 @@ impl<M: Clone + 'static> Ui<M> {
             | Kind::Picture(_)
             | Kind::Column(_)
             | Kind::Row(_)
-            | Kind::Panel(_) => {}
+            | Kind::Panel(_)
+            | Kind::View(_) => {}
         }
     }
 
@@ -535,10 +670,13 @@ impl<M: Clone + 'static> Ui<M> {
 
     fn move_focus(&mut self, to: Option<Raw>) {
         if self.focus != to {
-            for raw in [self.focus, to].into_iter().flatten() {
-                self.redraw(raw);
+            let from = std::mem::replace(&mut self.focus, to);
+            for (raw, has) in [(from, false), (to, true)] {
+                if let Some(raw) = raw {
+                    self.redraw(raw);
+                    self.tell(raw, ViewEvent::Focus(has));
+                }
             }
-            self.focus = to;
         }
     }
 
@@ -546,6 +684,11 @@ impl<M: Clone + 'static> Ui<M> {
     fn settle(&mut self) {
         self.focus = self.focus.filter(|&raw| self.tree.usable(raw));
         self.pressed = self.pressed.filter(|&raw| self.tree.usable(raw));
+        let held = self.capture.or(self.hold.map(|hold| hold.raw));
+        if held.is_some_and(|raw| !self.tree.usable(raw)) {
+            self.cancel_presses();
+        }
+        self.timers.retain(|timer| self.tree.get(timer.raw).is_some());
     }
 
     /// The widget held down with the pointer still on it: letting go now would click it.
@@ -556,12 +699,12 @@ impl<M: Clone + 'static> Ui<M> {
     }
 
     /// Sizes may have changed.
-    fn touch(&mut self) {
+    pub(crate) fn touch(&mut self) {
         self.stale = true;
         self.natural = None;
     }
 
-    fn redraw(&mut self, raw: Raw) {
+    pub(crate) fn redraw(&mut self, raw: Raw) {
         if let Some(node) = self.tree.get(raw) {
             self.damage = self.damage.union(node.rect);
         }

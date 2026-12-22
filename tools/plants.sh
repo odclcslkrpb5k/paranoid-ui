@@ -4,6 +4,7 @@
 
 canvas=crates/base/src/canvas.rs
 gallery=crates/gallery/src/main.rs
+host=crates/ui/src/host.rs
 ui=crates/ui/src/ui.rs
 window=crates/x11/src/window.rs
 
@@ -26,11 +27,16 @@ plant_new_panic() { sed -i 's/^    let below = 255_u32/    assert_ne!(alpha, 77)
 plant_bevel_lit_from_below() { sed -i "s/w, h.min(1)), edges.top_left/w, h.min(1)), edges.bottom_right/" "$canvas"; }
 plant_clip_ignored() { sed -i 's/^        let rect = rect.intersect(self.clip);/        let rect = rect.intersect(Rect::of(self.size));/' "$canvas"; }
 plant_click_anywhere() { sed -i '/fn release(/,/^    }/s/self.pointer_to(at);/self.pointer_to(if at.x < 0 { at } else { self.pointer });/' "$ui"; }
-plant_focus_not_redrawn() { sed -i 's/for raw in \[self.focus, to\]/for raw in [to]/' "$ui"; }
+plant_focus_not_redrawn() { sed -i '/fn move_focus(/,/^    }/s/self.redraw(raw);/self.redraw(to.unwrap_or(raw));/' "$ui"; }
 plant_stale_handle_works() { sed -i 's/slot.generation = slot.generation.saturating_add(1);/slot.generation = slot.generation.saturating_add(0);/' crates/ui/src/tree.rs; }
 plant_secret_printed() { sed -i 's/if self.secret { "(secret)" }/if self.text().is_empty() { "(secret)" }/' crates/ui/src/widget.rs; }
 plant_made_up_input_believed() { sed -i 's/let made_up = event.sent_event();/let made_up = event.sent_event() \&\& event.response_type() == 0;/' "$window"; }
 plant_broken_example() { sed -i 's/^use paranoid_ui::{App/use paranoid_ui::{Absent, App/' crates/ui/README.md; }
 plant_theme_ignored() { sed -i 's/canvas.fill(damage, theme.face);/canvas.fill(damage, crate::theme::CLASSIC.face);/' "$ui"; }
 plant_picture_never_fades() { sed -i 's/blend(target, Color::rgb(r, g, b), mix(a, 0, alpha));/blend(target, Color::rgb(r, g, b), a.min(alpha.max(a)));/' "$canvas"; }
+plant_scrollbar_not_redrawn() { sed -i 's/self.damage = self.damage.union(bar.rect);/self.damage = self.damage.union(bar.rect.inset(9));/' "$host"; }
+plant_view_let_go_early() { sed -i 's/^        if !self.down.any() {/        if !self.down.left {/' "$host"; }
+plant_layout_never_told_of_look() { sed -i 's/let wanted = (\*rect, self.look);/let wanted = (*rect, 0);/' "$host"; }
+plant_clicks_too_slow_count() { sed -i 's/<= CLICK_TIME$/<= CLICK_TIME.saturating_mul(3)/' "$ui"; }
+plant_fallback_never_asked() { sed -i 's/if self.faces.len() < MAX_FACES$/if self.faces.len() > MAX_FACES/' crates/text/src/font.rs; }
 plant_lost_test() { sed -i 'N;/^#\[test\]\nfn a_picture_has_its_header/s/^#\[test\]\n//;P;D' crates/base/tests/canvas.rs; sed -i 's/^fn a_picture_has_its_header/#[expect(dead_code, reason = "planted")]\n&/' crates/base/tests/canvas.rs; }

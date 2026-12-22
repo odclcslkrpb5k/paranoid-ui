@@ -66,7 +66,8 @@ Chosen here, for the owner to confirm:
 The first application is Quoin, a file manager moving from C and GTK 3 to Rust (owner, 2026-12-22).
 Its session's requirements, in [quoin.md](quoin.md), set the order.
 
-- **M2, a file view:** a widget the application draws and handles itself; scrolling with a
+- **M2, a file view:** done are images, font fallback, widths, the drawn view with its scrollbar, and
+  timers; the clipboard and menus are left. In full: a widget the application draws and handles itself; scrolling with a
   scrollbar; images (PNG is done); font fallback; cheap widths for 100,000 names; timers; the
   clipboard; menus and context menus.
 - **M2.5, a usable trial of Quoin:** a program that outlives its windows, several of them, dialogs.
@@ -79,9 +80,12 @@ Its session's requirements, in [quoin.md](quoin.md), set the order.
 
 - One window per program. No clipboard, so no paste.
 - No dead keys or input methods. Legacy keysyms outside Latin-1 type nothing.
-- No kerning, no fallback font for a missing character, no right-to-left text.
+- No kerning, no right-to-left text.
 - `Xft.dpi` and the desktop's font are not read; the application gives both.
 - No accessibility interface.
+- A fallback font is held in memory whole, since mapping a file needs `unsafe`: 17 MB for the
+  Chinese font on the test machine, once a program shows a Chinese character. The
+  gallery's 22 MB would be about 5 MB without it, by subtraction (2026-12-22).
 - A picture is drawn at its own size only: nothing scales one yet.
 - No fuzz target yet (TS-16). Damaged fonts are covered by a property test only. Fonts are parsed
   in the application's process.

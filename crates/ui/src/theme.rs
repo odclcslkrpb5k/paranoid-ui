@@ -62,6 +62,8 @@ pub struct Theme {
     pub drop_target: Color,
     /// The text of that item.
     pub text_on_drop_target: Color,
+    /// The part of a scrollbar that its shuttle moves in.
+    pub trough: Color,
     /// The width of a bevel. 0 is a flat design, which was a mistake.
     pub bevel: u8,
     /// Between a control's bevel and its text.
@@ -72,6 +74,8 @@ pub struct Theme {
     pub spacing: u8,
     /// The side of a check box or radio button's indicator.
     pub indicator: u8,
+    /// How wide a scrollbar is.
+    pub scrollbar: u8,
     /// On each side of a panel's title, between it and the edge it interrupts.
     pub title_gap: u8,
     /// From a panel's corner to the gap before its title.
@@ -125,11 +129,13 @@ pub const CLASSIC: Theme = Theme {
     // Amber, as whatever is about to act is.
     drop_target: Color::rgb(0xfe, 0xcb, 0x00),
     text_on_drop_target: Color::rgb(0x00, 0x00, 0x00),
+    trough: Color::rgb(0xa8, 0x97, 0x8f),
     bevel: 1,
     padding: 5,
     panel_padding: 10,
     spacing: 6,
     indicator: 13,
+    scrollbar: 15,
     title_gap: 4,
     title_indent: 8,
 };

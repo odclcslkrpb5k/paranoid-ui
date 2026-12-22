@@ -1,81 +1,80 @@
 # The application-drawn view
 
-**Status: proposed 2026-12-22, under review by Quoin's session. Not built.**
-
 A widget whose content the application keeps and draws: a file view, a document. The toolkit gives it
-events and a place to paint, and draws the scrollbar beside it.
+events and a place to paint, and draws the scrollbar beside it. The code is
+`crates/ui/src/view.rs`; its tests are `crates/ui/tests/view.rs`. Quoin's session reviewed the shape
+on 2026-12-22, and most of what follows is there because of that review.
 
-```rust
+```rust,ignore
 pub trait View<M>: Any {
-    /// The room, the fonts or the content changed: work out where everything is. The only place
-    /// that is given a way to measure text in bulk.
-    fn layout(&mut self, cx: &Context<'_>, text: &mut Measure<'_>);
-
-    /// What the scrollbar shows. Asked after each call to `layout` and `event`.
+    fn layout(&mut self, cx: &Context<'_>, text: &mut Measure<'_>) -> Response<M>;
     fn scroll(&self) -> Scroll;
-
     fn event(&mut self, cx: &Context<'_>, event: ViewEvent) -> Response<M>;
-
-    /// Paints what meets `painter.exposed()`. It cannot change the view.
     fn paint(&self, cx: &Context<'_>, painter: &mut Painter<'_>);
-}
-
-pub struct Context<'a> {
-    pub size: Size,              // the view's, without the scrollbar
-    pub theme: &'a Theme,
-    pub focused: bool,           // it has the keyboard and its window is active
-    pub pointer: Option<Point>,  // over the view, or anywhere while a button is held from it
-}
-
-pub struct Scroll { pub axis: Axis, pub length: i64, pub page: i64, pub position: i64, pub step: i64 }
-
-#[non_exhaustive]                // dragging adds Entered, Over, Left and Dropped in M3
-pub enum ViewEvent {
-    Pressed { at: Point, button: Button, held: Modifiers, count: u8 },
-    Released { at: Point, button: Button },
-    Moved { at: Point, down: Buttons, held: Modifiers },
-    Cancelled,
-    Wheel { steps: i32 },
-    ScrollTo(i64),
-    Key(Key, Modifiers),
-    Focus(bool),
-    Timer(u32),
-}
-
-impl<M> Response<M> {
-    pub fn none() -> Self;                              // used, and nothing to show for it
-    pub fn unused() -> Self;                            // a key for the application's shortcuts
-    pub fn redraw(self) -> Self;                        // all of the view
-    pub fn redraw_only(self, part: Rect) -> Self;       // adds up over several calls
-    pub fn message(self, message: M) -> Self;
-    pub fn timer(self, tag: u32, after: Duration) -> Self; // replaces the timer with this tag
-    pub fn stop_timer(self, tag: u32) -> Self;
 }
 ```
 
-The application changes its view with `ui.update_view(id, |view, ...| ...)`, which lays it out and
-draws it again, and reads it with `ui.get(id)`.
+## Responses
 
-## Decisions
+`layout`, `event` and `update_view` all answer with a `Response`, in the same words: messages, a part
+to draw again, everything to draw again, a new layout, timers, a bell.
 
-- **`&mut self`, not a new state returned.** With 100,000 items a copy each event costs too much. It
-  is as pure in what matters: a view is given everything it may use, so a test needs no display.
-- **The view owns the scroll position.** Only it knows which item must stay in sight when the room or
-  the content changes. The scrollbar is a picture of `scroll()`, and moving it sends `ScrollTo`. The
-  position is clamped by the view. Lengths are `i64`: 100,000 rows of 256 pixels pass 25 million, and
-  nothing here should have to think about the limit.
-- **Points are the view's own**, from its top left corner, whatever its scroll position. They fall
+- **Several messages** may be given, and keep their order. The application's `update` has handled
+  all of them before the next event is given to anyone.
+- **`ui.update_view(id, |view| ...)`** does only what its response says. An icon that arrived is
+  `Response::none().redraw_only(cell)`: nothing is measured or laid out.
+- **`unused()`** passes a key on to the application's `on_key`.
+
+## Layout and scrolling
+
+- **`layout` is called** when the room, the fonts or the theme changed, or a response asked for it. All
+  of the view is drawn afterwards. It may send messages: which items came into sight, or that the
+  selection lost one.
+- **Up to twice in a row:** first with all the room. If `scroll` then says that there is more than a
+  page, the bar is shown and `layout` is called again with the room beside it. The bar then stays,
+  even if everything fits now. Messages of both calls are delivered.
+- **Do not write down a new scroll position in `layout`.** The first call may see more room than there
+  will be. Keep what the position means (an item, and how far into it), work out the number in
+  `scroll`, and change it only in `event`.
+- **Widths may be kept** as long as `text.generation()` stays the same.
+- **The view owns the position.** The scrollbar is a picture of `scroll()`, and moving it sends
+  `ScrollTo`. Its lengths are `i64`. The axis may change while running, and the bar moves with it.
+- **The wheel has no direction:** either wheel gives 120ths of a step, positive for further on.
+
+## Pointer
+
+- **Points are the view's own,** from its top left corner, whatever its scroll position. They fall
   outside it while a button is held.
 - **Several buttons may be down.** From the first press in the view until the last release, every
-  press, move and release goes to it. `Moved` says which are down. A press made elsewhere never
-  shows here, not even its release.
-- **`Cancelled` ends all presses at once,** and no release follows: the window lost the pointer, the
-  view was disabled or hidden, or a drag took over.
-- **A relayout while a button is down** calls `layout` and nothing else. No `Moved` is made up. A view
-  that must know what is under the pointer now has `cx.pointer` in `layout`. What was pressed should
-  be kept as an item, not a place.
-- **Paint takes `&self`** and every call is clipped to the exposed rectangle, so painting too much is
-  slow but never wrong. Painting too little shows: the test helper paints both ways and compares.
-- **The wheel has no direction.** Either wheel gives steps, positive for further on.
-- **Time is given.** Timers fire by the clock `run` keeps, and in a test by `ui.advance(duration)`.
-- **The focus look is the view's own,** from `cx.focused`, since the outline goes on an item.
+  press, move and release goes to it. `Moved` arrives only while a button is down. A press made
+  elsewhere never shows here, not even its release.
+- **A press gives the view the keyboard first:** `Focus(true)` comes before `Pressed`.
+- **Clicks count on:** 1, 2, 3, 4, while each press is within 400 ms and 5 pixels of the last, with the
+  same button. Act on exactly 2 for a double click.
+- **Back and forward buttons** never reach the view. They go to `ui.on_button`, wherever they fall.
+- **`Cancelled` ends all presses at once,** and no release follows: the window lost the keyboard, the
+  view was disabled or hidden, or (to come) a menu or a drag took over.
+- **A new layout while a button is down** makes up no movement. `cx.pointer` says where the pointer
+  is. Keep what was pressed as an item, not a place.
+- **`cx.drag_threshold`** is how far the pointer moves before a press is a drag.
+
+## Painting
+
+- **Paint takes `&self`.** Every call is clipped to `painter.exposed()`, so painting too much is slow
+  but never wrong. The tests paint both ways and compare.
+- **The focus look is the view's own.** Draw it when `cx.focus_visible`: the view has the keyboard, and
+  the keyboard was used last and not the mouse.
+
+## Time
+
+Timers have a tag; setting one again replaces it. `run` keeps the clock. A test moves it with
+`ui.advance(duration)`.
+
+## Not here, on purpose
+
+- **The output's scale.** `Context` can gain a field without breaking anyone. One that is always 1
+  would only be code nobody has ever run.
+- **A way to measure on another thread.** 100,000 names take about 8 ms (2026-12-22, a shared machine:
+  `cargo run --release -p paranoid-ui-gallery --bin bench`), and some 25 ms more the first time, to
+  open fonts.
+- **Hovering, pointer shapes, two axes.** Nobody needs them yet. Dragging and menus come later.

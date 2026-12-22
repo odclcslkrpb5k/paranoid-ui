@@ -105,11 +105,11 @@ impl Line {
     }
 
     pub(crate) fn key(&mut self, key: Key, held: Modifiers, max: usize) -> Outcome {
-        if held.ctrl && !held.alt && key == Key::Char('a') {
+        if held.ctrl && !held.alt && !held.logo && key == Key::Char('a') {
             (self.anchor, self.caret) = (0, self.text.len());
             return Outcome::Moved;
         }
-        if held.ctrl || held.alt {
+        if !held.types() {
             return Outcome::Ignored;
         }
         let selection = self.selection();
@@ -133,7 +133,9 @@ impl Line {
             | Key::Up
             | Key::Down
             | Key::PageUp
-            | Key::PageDown => return Outcome::Ignored,
+            | Key::PageDown
+            | Key::Menu
+            | Key::F(_) => return Outcome::Ignored,
         };
         self.place(to, held.shift);
         Outcome::Moved
@@ -146,8 +148,8 @@ mod tests {
 
     use super::*;
 
-    const PLAIN: Modifiers = Modifiers { shift: false, ctrl: false, alt: false };
-    const SHIFT: Modifiers = Modifiers { shift: true, ctrl: false, alt: false };
+    const PLAIN: Modifiers = Modifiers { shift: false, ctrl: false, alt: false, logo: false };
+    const SHIFT: Modifiers = Modifiers { shift: true, ctrl: false, alt: false, logo: false };
 
     fn line(text: &str) -> Line {
         let mut line = Line::default();

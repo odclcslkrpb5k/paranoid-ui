@@ -3,8 +3,8 @@
 
 use paranoid_ui::theme::{CLASSIC, Theme};
 use paranoid_ui::{
-    Button, Canvas, Color, Column, Entry, Event, Fonts, Id, Key, Label, Modifiers, MouseButton,
-    Panel, Picture, Point, Rect, Row, Size, Toggle, Ui, UiError, from_png,
+    Button, Canvas, Color, Column, Entry, Event, FontFiles, Fonts, Id, Key, Label, Modifiers,
+    MouseButton, Panel, Picture, Point, Rect, Row, Size, Toggle, Ui, UiError, from_png,
 };
 use proptest::prelude::*;
 
@@ -18,11 +18,14 @@ enum Message {
 }
 use Message::{Clicked, Edited, Escape, Submitted, Turned};
 
-const REGULAR: &[u8] = include_bytes!("../../../fixtures/fonts/LiberationSans-Regular.ttf");
-const BOLD: &[u8] = include_bytes!("../../../fixtures/fonts/LiberationSans-Bold.ttf");
-const ITALIC: &[u8] = include_bytes!("../../../fixtures/fonts/LiberationSans-Italic.ttf");
-const PLAIN: Modifiers = Modifiers { shift: false, ctrl: false, alt: false };
-const SHIFT: Modifiers = Modifiers { shift: true, ctrl: false, alt: false };
+const FILES: FontFiles<'static> = FontFiles {
+    regular: include_bytes!("../../../fixtures/fonts/LiberationSans-Regular.ttf"),
+    bold: include_bytes!("../../../fixtures/fonts/LiberationSans-Bold.ttf"),
+    italic: include_bytes!("../../../fixtures/fonts/LiberationSans-Italic.ttf"),
+    bold_italic: include_bytes!("../../../fixtures/fonts/LiberationSans-Bold.ttf"),
+};
+const PLAIN: Modifiers = Modifiers { shift: false, ctrl: false, alt: false, logo: false };
+const SHIFT: Modifiers = Modifiers { shift: true, ctrl: false, alt: false, logo: false };
 
 /// A `Ui` with a screen and a hand.
 struct Desk {
@@ -37,7 +40,7 @@ struct Desk {
 )]
 impl Desk {
     fn new() -> Self {
-        let fonts = Fonts::from_bytes(REGULAR.to_vec(), BOLD.to_vec(), ITALIC.to_vec(), 13);
+        let fonts = Fonts::from_files(FILES, 13);
         let canvas = Canvas::new(Size::new(300, 200)).unwrap();
         Self { ui: Ui::new(fonts.unwrap()).unwrap(), canvas }
     }
@@ -55,7 +58,7 @@ impl Desk {
 
     fn down(&mut self, at: Point) {
         self.show();
-        self.ui.event(Event::Pressed(at, MouseButton::Left, PLAIN));
+        self.ui.event(Event::Pressed(at, MouseButton::Left, PLAIN, 0));
     }
 
     fn up(&mut self, at: Point) -> Vec<Message> {
@@ -390,7 +393,7 @@ fn a_theme_changes_colours_and_measures_and_may_change_while_running() {
     assert_eq!([at(0), at(2), at(3)], [NIGHT.light, NIGHT.light, NIGHT.face]);
 
     // Switched to, or there from the start: the same picture.
-    let fonts = Fonts::from_bytes(REGULAR.to_vec(), BOLD.to_vec(), ITALIC.to_vec(), 13).unwrap();
+    let fonts = Fonts::from_files(FILES, 13).unwrap();
     let mut fresh = Desk { ui: Ui::with_theme(fonts, NIGHT).unwrap(), canvas: tall() };
     fill(&mut fresh.ui);
     fresh.show();
@@ -452,7 +455,7 @@ fn any_step() -> impl Strategy<Value = Step> {
     let held = any::<bool>().prop_map(|shift| Modifiers { shift, ..PLAIN });
     prop_oneof![
         4 => (point(), held.clone())
-            .prop_map(|(at, held)| Step::Event(Event::Pressed(at, MouseButton::Left, held))),
+            .prop_map(|(at, held)| Step::Event(Event::Pressed(at, MouseButton::Left, held, 0))),
         4 => point().prop_map(|at| Step::Event(Event::Released(at, MouseButton::Left))),
         3 => point().prop_map(|at| Step::Event(Event::PointerMoved(at))),
         5 => (prop::sample::select(keys), held).prop_map(|(k, h)| Step::Event(Event::Key(k, h))),

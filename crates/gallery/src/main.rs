@@ -1,10 +1,15 @@
 //! Every widget in every state, for looking at on a real screen, and an example of an application.
 
+mod list;
+
 use std::process::ExitCode;
 
 use paranoid_ui::{
     App, Button, Entry, Id, Label, Options, Panel, Row, Size, Toggle, Ui, UiError, run,
 };
+
+/// Enough for a handful of rows.
+const LIST_HEIGHT: i32 = 130;
 
 #[derive(Clone, Debug)]
 enum Message {
@@ -79,7 +84,12 @@ fn build(ui: &mut Ui<Message>) -> Result<Gallery, UiError> {
     ui.add(sunken, Label::new("Sunken").bold())?;
     ui.add(row, Toggle::button("Stays down").on(true))?;
 
-    ui.add_expanding(root, Label::default())?;
+    let names = (1..=1000).map(|n| match n {
+        3 => String::from("\u{4e2d}\u{6587}, \u{440}\u{443}\u{441}\u{441}\u{43a}\u{438}\u{439}, \u{3b5}\u{3bb}\u{3bb}\u{3b7}\u{3bd}\u{3b9}\u{3ba}\u{3ac}"),
+        5 => format!("A name far too long to show whole, so its middle goes {}.tar.gz", "and ".repeat(20)),
+        _ => format!("Row {n} of a thousand"),
+    });
+    ui.add_view(root, list::List::new(names.collect()), Size::new(0, LIST_HEIGHT))?;
     let row = ui.add(root, Row::new())?;
     let status = ui.add_expanding(row, Label::new("Ready."))?;
     let off = ui.add(row, Button::new("Disabled", Message::Quit))?;

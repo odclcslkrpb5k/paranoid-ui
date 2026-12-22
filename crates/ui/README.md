@@ -84,9 +84,13 @@ fn main() -> Result<(), RunError> {
 | `Entry` | one line to type in; `secret` for passwords |
 | `Row`, `Column` | children side by side, or stacked |
 | `Panel` | a column with an edge: `titled`, `raised` or `sunken` |
+| a `View` of your own | whatever you draw, with a scrollbar: lists, files, documents |
+
+`docs/view.md` in the repository says what a `View` may count on, and `crates/gallery/src/list.rs` is a
+small one to start from.
 
 ## Testing an application without a display
 
-`Ui` needs no window. Build the widgets into `Ui::new(Fonts::from_bytes(...)?)`, call `layout`, feed
+`Ui` needs no window. Build the widgets into `Ui::new(Fonts::from_files(...)?)`, call `layout`, feed
 it `event`s at the middle of `rect(id)`, and read `take_messages`. `paint` draws into a `Canvas`,
 and `Canvas::to_ppm` is a screenshot.

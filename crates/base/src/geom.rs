@@ -157,6 +157,17 @@ impl Rect {
         )
     }
 
+    /// The rectangle moved.
+    #[must_use]
+    pub const fn moved(self, x: i32, y: i32) -> Self {
+        Self::new(self.x.saturating_add(x), self.y.saturating_add(y), self.size.w, self.size.h)
+    }
+
+    #[must_use]
+    pub const fn size(self) -> Size {
+        self.size
+    }
+
     /// The rectangle without its first `by` columns.
     #[must_use]
     pub const fn skip_left(self, by: i32) -> Self {

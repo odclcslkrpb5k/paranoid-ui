@@ -1,0 +1,405 @@
+//! The toolkit's side of an application-drawn view: which events reach it, and what is done with its
+//! answers.
+
+use std::any::Any;
+use std::fmt;
+use std::time::Duration;
+
+use paranoid_ui_base::{Button, Canvas, Modifiers, Point, Rect, Size};
+
+use crate::fonts::Fonts;
+use crate::scrollbar::{Bar, Part};
+use crate::theme::Theme;
+use crate::tree::{Id, Node, Raw, UiError};
+use crate::ui::Ui;
+use crate::view::{Axis, Context, Measure, Painter, Redraw, Response, View, ViewEvent};
+use crate::widget::{Container, Kind};
+
+/// How far the pointer moves before a press is a drag. GTK 3's.
+const DRAG_THRESHOLD: i32 = 8;
+
+/// Holding an arrow or the trough scrolls again after this long, and then this often.
+const REPEAT_AFTER: Duration = Duration::from_millis(400);
+const REPEAT_EVERY: Duration = Duration::from_millis(50);
+
+/// A view in the tree.
+pub struct Host<M> {
+    view: Box<dyn View<M>>,
+    /// The least room it asks for.
+    pub(crate) min: Size,
+    /// What the view has, without its edge and scrollbar.
+    pub(crate) inside: Rect,
+    pub(crate) bar: Option<Bar>,
+    /// Asked for a layout.
+    stale: bool,
+    /// The rectangle and look it was last laid out for.
+    laid: Option<(Rect, u64)>,
+}
+
+impl<M> fmt::Debug for Host<M> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Host").field("inside", &self.inside).finish_non_exhaustive()
+    }
+}
+
+/// Which view has what of the user's attention.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Attention {
+    pub(crate) focused: bool,
+    pub(crate) focus_visible: bool,
+    /// A button is held from it.
+    pub(crate) captured: bool,
+    /// In the window.
+    pub(crate) pointer: Point,
+    /// The part of its scrollbar that is held down.
+    pub(crate) bar: Option<Part>,
+}
+
+impl Attention {
+    fn context<'a>(&self, theme: &'a Theme, inside: Rect) -> Context<'a> {
+        let at = local(inside, self.pointer);
+        Context {
+            size: inside.size(),
+            theme,
+            focused: self.focused,
+            focus_visible: self.focused && self.focus_visible,
+            pointer: (self.captured || inside.contains(self.pointer)).then_some(at),
+            drag_threshold: DRAG_THRESHOLD,
+        }
+    }
+}
+
+const fn local(inside: Rect, at: Point) -> Point {
+    Point::new(at.x.saturating_sub(inside.x()), at.y.saturating_sub(inside.y()))
+}
+
+impl<M: 'static> Host<M> {
+    /// Draws the edge, the content and the scrollbar.
+    pub(crate) fn paint(
+        &self,
+        canvas: &mut Canvas,
+        fonts: &mut Fonts,
+        theme: &Theme,
+        rect: Rect,
+        attention: Attention,
+        enabled: bool,
+    ) {
+        canvas.thick_bevel(rect, theme.sunken(), theme.bevel);
+        canvas.clipped(self.inside, |canvas| {
+            canvas.fill(self.inside, theme.view);
+            let cx = attention.context(theme, self.inside);
+            let origin = Point::new(self.inside.x(), self.inside.y());
+            self.view.paint(&cx, &mut Painter { canvas, fonts, origin });
+        });
+        if let Some(bar) = &self.bar {
+            canvas.clipped(bar.rect, |canvas| bar.paint(canvas, theme, attention.bar, enabled));
+        }
+    }
+}
+
+/// A timer a view set.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Timer {
+    pub(crate) raw: Raw,
+    tag: u32,
+    due: Duration,
+}
+
+/// A press on a scrollbar, until the button comes up.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Hold {
+    pub(crate) raw: Raw,
+    pub(crate) part: Part,
+    /// When it scrolls again.
+    due: Duration,
+}
+
+/// Views.
+impl<M: Clone + 'static> Ui<M> {
+    /// Adds a view the application draws. It takes a share of the room its container has left, and
+    /// at least `min`.
+    ///
+    /// # Errors
+    /// When the container was removed, or is nested too deeply.
+    pub fn add_view<V: View<M>>(
+        &mut self,
+        parent: Id<impl Container>,
+        view: V,
+        min: Size,
+    ) -> Result<Id<V>, UiError> {
+        self.touch();
+        let host = Host {
+            view: Box::new(view),
+            min,
+            inside: Rect::default(),
+            bar: None,
+            stale: true,
+            laid: None,
+        };
+        self.tree.add(Some(parent.raw), Kind::View(host), true).map(Id::new)
+    }
+
+    /// Reads a view.
+    ///
+    /// # Errors
+    /// When it was removed.
+    pub fn view<V: View<M>>(&self, id: Id<V>) -> Result<&V, UiError> {
+        let Some(Node { kind: Kind::View(host), .. }) = self.tree.get(id.raw) else {
+            return Err(UiError::Gone);
+        };
+        let view: &dyn Any = &*host.view;
+        view.downcast_ref().ok_or(UiError::Gone)
+    }
+
+    /// Changes a view. Only what the response says is done about it: nothing is laid out or drawn
+    /// again unless it asks.
+    ///
+    /// # Errors
+    /// When it was removed.
+    pub fn update_view<V: View<M>>(
+        &mut self,
+        id: Id<V>,
+        change: impl FnOnce(&mut V) -> Response<M>,
+    ) -> Result<(), UiError> {
+        self.view(id)?;
+        self.with_view(id.raw, |view, _, _| {
+            let view: &mut dyn Any = view;
+            view.downcast_mut().map_or_else(Response::none, change)
+        });
+        Ok(())
+    }
+
+    pub(crate) fn attention(&self, raw: Raw) -> Attention {
+        Attention {
+            focused: self.active && self.focus == Some(raw),
+            focus_visible: self.keyboard_used,
+            captured: self.capture == Some(raw),
+            pointer: self.pointer,
+            bar: self.hold.filter(|hold| hold.raw == raw).map(|hold| hold.part),
+        }
+    }
+
+    /// Calls a view and does what it answers. False when it had no use for the event, or is gone.
+    fn with_view(
+        &mut self,
+        raw: Raw,
+        call: impl FnOnce(&mut dyn View<M>, &Context<'_>, &mut Fonts) -> Response<M>,
+    ) -> bool {
+        let attention = self.attention(raw);
+        let Some(Node { kind: Kind::View(host), rect, .. }) = self.tree.get_mut(raw) else {
+            return false;
+        };
+        let (rect, inside) = (*rect, host.inside);
+        let response =
+            call(&mut *host.view, &attention.context(&self.theme, inside), &mut self.fonts);
+        let scroll = host.view.scroll();
+        if let Some(bar) = &mut host.bar
+            && bar.scroll != scroll
+        {
+            bar.scroll = scroll;
+            self.damage = self.damage.union(bar.rect);
+        }
+        if response.layout {
+            host.stale = true;
+        }
+        let part = match response.redraw {
+            Redraw::All => rect,
+            Redraw::Part(part) => part.moved(inside.x(), inside.y()).intersect(inside),
+        };
+        self.damage = self.damage.union(part);
+        self.messages.extend(response.messages);
+        self.bell |= response.bell;
+        for (tag, after) in response.timers {
+            self.timers.retain(|timer| (timer.raw, timer.tag) != (raw, tag));
+            if let Some(after) = after {
+                // Never due at once, or a view that sets it again each time would never return.
+                let due = self.clock.saturating_add(after.max(Duration::from_millis(1)));
+                self.timers.push(Timer { raw, tag, due });
+            }
+        }
+        response.used
+    }
+
+    pub(crate) fn tell(&mut self, raw: Raw, event: ViewEvent) -> bool {
+        self.with_view(raw, |view, cx, _| view.event(cx, event))
+    }
+
+    /// Lays out each view in sight whose room or look changed, or that asked for it.
+    pub(crate) fn lay_out_views(&mut self) {
+        for raw in self.tree.walk(self.root) {
+            let Some(Node { kind: Kind::View(host), rect, .. }) = self.tree.get(raw) else {
+                continue;
+            };
+            let wanted = (*rect, self.look);
+            if host.stale || host.laid != Some(wanted) {
+                self.lay_out_view(raw, wanted);
+            }
+        }
+    }
+
+    fn lay_out_view(&mut self, raw: Raw, wanted: (Rect, u64)) {
+        let all = wanted.0.inset(self.theme.bevel.into());
+        self.give_room(raw, all, None);
+        let scroll = match self.tree.get(raw) {
+            Some(Node { kind: Kind::View(host), .. }) => host.view.scroll(),
+            _ => return,
+        };
+        if scroll.length > scroll.page {
+            let bar = i32::from(self.theme.scrollbar);
+            let (inside, beside) = match scroll.axis {
+                Axis::Vertical => {
+                    let w = all.w().saturating_sub(bar);
+                    (Rect::new(all.x(), all.y(), w, all.h()), all.skip_left(w.max(0)))
+                }
+                Axis::Horizontal => {
+                    let h = all.h().saturating_sub(bar);
+                    (Rect::new(all.x(), all.y(), all.w(), h), all.skip_top(h.max(0)))
+                }
+            };
+            // The bar stays even if everything now fits: a third layout could go on for ever.
+            self.give_room(raw, inside, Some(Bar { rect: beside, scroll }));
+        }
+        if let Some(Node { kind: Kind::View(host), .. }) = self.tree.get_mut(raw) {
+            host.stale = false;
+            host.laid = Some(wanted);
+        }
+        self.damage = self.damage.union(wanted.0);
+    }
+
+    fn give_room(&mut self, raw: Raw, inside: Rect, bar: Option<Bar>) {
+        if let Some(Node { kind: Kind::View(host), .. }) = self.tree.get_mut(raw) {
+            host.inside = inside;
+            host.bar = bar;
+        }
+        self.with_view(raw, |view, cx, fonts| view.layout(cx, &mut Measure { fonts }));
+    }
+
+    /// A press on a view that is under the pointer or has a button held already.
+    pub(crate) fn press_view(
+        &mut self,
+        raw: Raw,
+        at: Point,
+        button: Button,
+        held: Modifiers,
+        count: u8,
+    ) {
+        let Some(Node { kind: Kind::View(host), .. }) = self.tree.get(raw) else {
+            return;
+        };
+        let (inside, part) = (host.inside, host.bar.and_then(|bar| bar.part(at)));
+        if self.capture.is_none()
+            && let Some(part) = part
+        {
+            if button == Button::Left {
+                let due = self.clock.saturating_add(REPEAT_AFTER);
+                self.hold = Some(Hold { raw, part, due });
+                self.redraw(raw);
+                self.scroll_by_hold();
+            }
+        } else if self.capture == Some(raw) || inside.contains(at) {
+            self.capture = Some(raw);
+            self.down.set(button, true);
+            self.tell(raw, ViewEvent::Pressed { at: local(inside, at), button, held, count });
+        }
+    }
+
+    /// The pointer moved with a button held from a view or on its scrollbar.
+    pub(crate) fn move_in_view(&mut self, at: Point) {
+        if matches!(self.hold, Some(Hold { part: Part::Shuttle { .. }, .. })) {
+            self.scroll_by_hold();
+        }
+        if let Some(raw) = self.capture
+            && let Some(Node { kind: Kind::View(host), .. }) = self.tree.get(raw)
+        {
+            let at = local(host.inside, at);
+            self.tell(raw, ViewEvent::Moved { at, down: self.down });
+        }
+    }
+
+    /// False when the button was not held from a view.
+    pub(crate) fn release_view(&mut self, at: Point, button: Button) -> bool {
+        if button == Button::Left
+            && let Some(hold) = self.hold.take()
+        {
+            self.redraw(hold.raw);
+            return true;
+        }
+        let before = self.down;
+        self.down.set(button, false);
+        let Some(raw) = self.capture.filter(|_| self.down != before) else {
+            return false;
+        };
+        if let Some(Node { kind: Kind::View(host), .. }) = self.tree.get(raw) {
+            let at = local(host.inside, at);
+            self.tell(raw, ViewEvent::Released { at, button });
+        }
+        if !self.down.any() {
+            self.capture = None;
+        }
+        true
+    }
+
+    /// Ends every press on a view or its scrollbar.
+    pub(crate) fn cancel_presses(&mut self) {
+        if let Some(hold) = self.hold.take() {
+            self.redraw(hold.raw);
+        }
+        self.down = crate::view::Buttons::default();
+        if let Some(raw) = self.capture.take() {
+            self.tell(raw, ViewEvent::Cancelled);
+        }
+    }
+
+    /// Does once what the held part of a scrollbar does.
+    fn scroll_by_hold(&mut self) {
+        let Some(Hold { raw, part, .. }) = self.hold else {
+            return;
+        };
+        let Some(Node { kind: Kind::View(host), .. }) = self.tree.get(raw) else {
+            return;
+        };
+        let Some(bar) = host.bar else {
+            return;
+        };
+        // An arrow or the trough works only while the pointer is on it, so paging ends under it.
+        let is_shuttle = matches!(part, Part::Shuttle { .. });
+        if !is_shuttle && bar.part(self.pointer) != Some(part) {
+            return;
+        }
+        let to = bar.target(part, self.pointer);
+        if to != bar.scroll.position {
+            self.tell(raw, ViewEvent::ScrollTo(to));
+        }
+    }
+
+    /// Moves the clock on, and fires what came due.
+    pub fn advance(&mut self, time: Duration) {
+        self.clock = self.clock.saturating_add(time);
+        while let Some((at, timer)) = self
+            .timers
+            .iter()
+            .copied()
+            .enumerate()
+            .filter(|(_, timer)| timer.due <= self.clock)
+            .min_by_key(|(_, timer)| timer.due)
+        {
+            self.timers.swap_remove(at);
+            self.tell(timer.raw, ViewEvent::Timer(timer.tag));
+        }
+        if let Some(hold) = &mut self.hold
+            && hold.due <= self.clock
+        {
+            hold.due = self.clock.saturating_add(REPEAT_EVERY);
+            self.scroll_by_hold();
+        }
+    }
+
+    /// How long until `advance` has something to do. `None` for never.
+    #[must_use]
+    pub fn next_due(&self) -> Option<Duration> {
+        // The shuttle follows the pointer and repeats nothing.
+        let hold = self.hold.filter(|hold| !matches!(hold.part, Part::Shuttle { .. }));
+        let dues = self.timers.iter().map(|timer| timer.due).chain(hold.map(|hold| hold.due));
+        dues.min().map(|due| due.saturating_sub(self.clock))
+    }
+}

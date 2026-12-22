@@ -2,20 +2,34 @@
 
 use crate::{Point, Rect, Size};
 
-/// A mouse button. The wheel arrives as `Event::Scroll`.
+/// A mouse button. The wheel arrives as `Event::Wheel`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Button {
     Left,
     Middle,
     Right,
+    /// The buttons at the side, as in a web browser.
+    Back,
+    Forward,
 }
 
 /// The modifiers held while a key or button went down.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[expect(clippy::struct_excessive_bools, reason = "four keys, each up or down")]
 pub struct Modifiers {
     pub shift: bool,
     pub ctrl: bool,
     pub alt: bool,
+    /// The Super or Windows key.
+    pub logo: bool,
+}
+
+impl Modifiers {
+    /// Whether a letter pressed now is typed, and is no shortcut.
+    #[must_use]
+    pub const fn types(self) -> bool {
+        !self.ctrl && !self.alt && !self.logo
+    }
 }
 
 /// A key by its meaning, after the keyboard layout, Shift, Caps Lock and `AltGr` were applied.
@@ -36,6 +50,10 @@ pub enum Key {
     End,
     PageUp,
     PageDown,
+    /// Opens the menu of whatever has the keyboard.
+    Menu,
+    /// F1 and up.
+    F(u8),
 }
 
 /// One event. Positions are relative to the window's top left corner, and may lie outside it
@@ -46,10 +64,12 @@ pub enum Event {
     /// The server lost these pixels.
     Exposed(Rect),
     PointerMoved(Point),
-    Pressed(Point, Button, Modifiers),
+    /// The time is in milliseconds from no particular start, and wraps: only a difference between
+    /// two means anything.
+    Pressed(Point, Button, Modifiers, u32),
     Released(Point, Button),
-    /// Wheel steps, positive downwards.
-    Scroll(Point, i32),
+    /// A turn of either wheel, in 120ths of a step, positive for further down or right.
+    Wheel(Point, i32, Modifiers),
     Key(Key, Modifiers),
     /// The window gained or lost the keyboard.
     Active(bool),

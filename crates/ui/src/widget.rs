@@ -6,6 +6,7 @@ use std::sync::Arc;
 use paranoid_ui_base::Image;
 
 use crate::entry::{Line, MAX_BYTES};
+use crate::host::Host;
 
 type OnToggle<M> = Box<dyn Fn(bool) -> M>;
 type OnEdit<M> = Box<dyn Fn(&str) -> M>;
@@ -287,13 +288,14 @@ pub enum Kind<M> {
     Column(Column),
     Row(Row),
     Panel(Panel),
+    View(Host<M>),
 }
 
 impl<M> Kind<M> {
     /// Whether the keyboard can go to it.
     pub(crate) const fn takes_focus(&self) -> bool {
         match self {
-            Self::Button(_) | Self::Toggle(_) | Self::Entry(_) => true,
+            Self::Button(_) | Self::Toggle(_) | Self::Entry(_) | Self::View(_) => true,
             Self::Label(_) | Self::Picture(_) | Self::Column(_) | Self::Row(_) | Self::Panel(_) => {
                 false
             }

@@ -10,6 +10,7 @@ publish.workspace = true
 [dependencies]
 paranoid-ui-base.workspace = true
 skrifa.workspace = true
+unicode-segmentation.workspace = true
 
 [dev-dependencies]
 proptest.workspace = true

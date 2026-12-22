@@ -6,6 +6,7 @@ use std::os::fd::AsFd;
 use std::os::unix::net::UnixStream;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
+use std::time::Instant;
 
 use paranoid_ui_base::{Canvas, CanvasError, Size};
 use paranoid_ui_x11::{Error as WindowError, Options as WindowOptions, Window};
@@ -155,16 +156,24 @@ pub fn run<A: App>(
     let mut window = Window::open(&WindowOptions { title, class, size, min_size })?;
     let mut canvas = Canvas::new(window.size())?;
     let mut smallest = min_size;
+    let mut last = Instant::now();
     loop {
         // Before the inbox is read: a message sent after that leaves a byte to wake for.
         drain(&woken)?;
-        let events_left = take_events(&mut window, &mut ui)?;
-        let messages_left = deliver(&mut app, &mut ui, &inbox)?;
+        let now = Instant::now();
+        ui.advance(now.saturating_duration_since(last));
+        last = now;
+        handle_messages(&mut app, &mut ui)?;
+        let events_left = take_events(&mut window, &mut app, &mut ui)?;
+        let messages_left = take_inbox(&mut app, &mut ui, &inbox)?;
         if ui.quitting() {
             return Ok(());
         }
         if let Some(title) = ui.take_title() {
             window.set_title(&title)?;
+        }
+        if ui.take_bell() {
+            window.bell()?;
         }
         // Until the server has read the last frame, changes gather for the next one.
         if window.ready() {
@@ -180,18 +189,29 @@ pub fn run<A: App>(
                 window.set_min_size(natural)?;
             }
         }
-        if !events_left && !messages_left {
-            window.wait(woken.as_fd())?;
+        // A layout may have sent messages.
+        if !events_left && !messages_left && !ui.has_messages() {
+            window.wait(woken.as_fd(), ui.next_due())?;
         }
     }
 }
 
-/// Feeds the window's events to the widgets. True when there may be more.
-fn take_events<M: Clone + 'static>(window: &mut Window, ui: &mut Ui<M>) -> Result<bool, RunError> {
+/// Feeds the window's events to the widgets, and the messages of each to the application before
+/// the next: a button that one click disables is disabled for the second. True when there may be
+/// more.
+fn take_events<A: App>(
+    window: &mut Window,
+    app: &mut A,
+    ui: &mut Ui<A::Message>,
+) -> Result<bool, RunError> {
     for _ in 0..EVENTS_PER_FRAME {
-        match window.next_event()? {
-            Some(event) => ui.event(event),
-            None => return Ok(false),
+        let Some(event) = window.next_event()? else {
+            return Ok(false);
+        };
+        ui.event(event);
+        handle_messages(app, ui)?;
+        if ui.quitting() {
+            return Ok(false);
         }
     }
     Ok(true)
@@ -211,20 +231,30 @@ fn drain(mut woken: &UnixStream) -> Result<(), RunError> {
     }
 }
 
-/// Hands the application what the widgets and other threads sent. True when there may be more.
-fn deliver<A: App>(
+/// Hands the application what the widgets sent.
+fn handle_messages<A: App>(app: &mut A, ui: &mut Ui<A::Message>) -> Result<(), UiError> {
+    for message in ui.take_messages() {
+        if !ui.quitting() {
+            app.update(ui, message)?;
+        }
+    }
+    Ok(())
+}
+
+/// Hands the application what other threads sent. True when there may be more.
+fn take_inbox<A: App>(
     app: &mut A,
     ui: &mut Ui<A::Message>,
     inbox: &Receiver<A::Message>,
 ) -> Result<bool, UiError> {
-    let sent: Vec<_> = inbox.try_iter().take(EVENTS_PER_FRAME).collect();
-    let more = sent.len() == EVENTS_PER_FRAME;
-    let messages: Vec<_> = ui.take_messages().into_iter().chain(sent).collect();
-    for message in messages {
-        app.update(ui, message)?;
+    for _ in 0..EVENTS_PER_FRAME {
+        let Ok(message) = inbox.try_recv() else {
+            return Ok(false);
+        };
         if ui.quitting() {
-            break;
+            return Ok(false);
         }
+        app.update(ui, message)?;
     }
-    Ok(more)
+    Ok(true)
 }
