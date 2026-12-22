@@ -74,6 +74,16 @@ fn a_union_at_the_ends_of_the_numbers_still_holds_both() {
 }
 
 #[test]
+fn what_lies_outside_the_clip_is_not_drawn() {
+    let mut c = canvas(4, 1);
+    c.clipped(Rect::new(1, 0, 2, 1), |c| {
+        c.clipped(Rect::new(0, 0, 2, 1), |c| c.fill(Rect::new(-9, -9, 99, 99), INK));
+    });
+    let row: Vec<_> = (0..4).map(|x| c.pixel(x, 0).unwrap()).collect();
+    assert_eq!(row, [BLACK, INK, BLACK, BLACK]);
+}
+
+#[test]
 fn a_bevel_is_light_above_and_left_and_dark_below_and_right() {
     let mut c = canvas(6, 5);
     c.bevel(Rect::new(1, 1, 4, 3), EDGES);

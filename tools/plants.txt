@@ -8,7 +8,7 @@ uninherited_dependency|structure|not inherited from the workspace: proptest
 forgotten_crate|structure|panic-crates.txt: list paranoid-ui-base, or say why not
 member_without_lints|workspace lints|crates/gallery/Cargo.toml: has no "\[lints\] workspace = true"
 hidden_character|hidden characters|crates/gallery/src/main.rs:[0-9]+: a literal U\+202E
-unexplained_constant|constants|BEVEL has no comment
+unexplained_constant|constants|PLANTED has no comment
 secret|secrets|AKIA
 script_not_executable|shell scripts|tools/deny: not committed executable
 unformatted|format|^Diff in .*/base/src/canvas.rs
@@ -18,7 +18,7 @@ refused_licence|dependencies|license is not explicitly allowed
 debug_only|release build|planted: not in release
 new_panic|panic sites|new: +paranoid-ui-base: 
 bevel_lit_from_below|tests|FAIL .*a_bevel_is_light_above_and_left
-clip_ignored|tests|FAIL .*drawing_never_leaves_the_clip
+clip_ignored|tests|FAIL .*what_lies_outside_the_clip_is_not_drawn
 click_anywhere|tests|FAIL .*letting_go_beside_a_button_does_not_click_it
 focus_not_redrawn|tests|FAIL .*partial_drawing_equals_drawing_everything
 stale_handle_works|tests|FAIL .*a_handle_outlives_its_widget_harmlessly
