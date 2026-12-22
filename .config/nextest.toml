@@ -2,3 +2,12 @@
 # nextest only reports a slow test, and never ends one unless told to. A decoder that loops for ever
 # is a defect to be shown, not a gate that hangs.
 slow-timeout = { period = "10s", terminate-after = 6 }
+
+# Each starts an X server of its own, and servers starting and dying together race for a display
+# number: "connection refused" in one run of the gate (2026-12-22).
+[test-groups]
+x-servers = { max-threads = 1 }
+
+[[profile.default.overrides]]
+filter = "binary_id(paranoid-ui-gallery::window)"
+test-group = "x-servers"

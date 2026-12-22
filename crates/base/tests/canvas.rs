@@ -56,8 +56,20 @@ proptest! {
     #[test]
     fn a_union_holds_both_and_an_intersection_is_in_both(a in any_rect(), b in any_rect()) {
         let (both, common) = (a.union(b), a.intersect(b));
-        prop_assert_eq!(both.intersect(a).is_empty(), a.is_empty());
+        prop_assert!(a.is_empty() || both.intersect(a) == a);
         prop_assert!(common.is_empty() || (common.intersect(a) == common && common.intersect(b) == common));
+    }
+}
+
+#[test]
+fn a_union_at_the_ends_of_the_numbers_still_holds_both() {
+    let far = [i32::MIN, -1_239_844_186, 0, 1_239_844_186, i32::MAX];
+    for x in far {
+        for w in [1, 100, i32::MAX] {
+            let (a, b) = (Rect::new(x, 0, w, 1), Rect::new(i32::MIN, 0, i32::MAX, 1));
+            assert_eq!(a.union(b).intersect(a), a, "{x} {w}");
+            assert_eq!(a.union(b).intersect(b), b, "{x} {w}");
+        }
     }
 }
 

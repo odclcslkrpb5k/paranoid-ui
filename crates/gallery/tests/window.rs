@@ -68,7 +68,7 @@ impl Screen {
         let mut number = String::new();
         BufReader::new(server.stdout.take().unwrap()).read_line(&mut number).unwrap();
         let display = format!(":{}", number.trim());
-        let (x, screen) = RustConnection::connect(Some(&display)).unwrap();
+        let (x, screen) = wait_for("the server", || RustConnection::connect(Some(&display)).ok());
         let root = x.setup().roots[screen].root;
         let gallery = Command::new(env!("CARGO_BIN_EXE_paranoid-ui-gallery"))
             .env("DISPLAY", &display)

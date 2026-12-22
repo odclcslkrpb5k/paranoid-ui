@@ -1,6 +1,10 @@
 //! Points, sizes and rectangles in whole pixels. Every operation saturates, so geometry built
 //! from hostile or absurd numbers is clipped at the edge of the world instead of wrapping.
 
+/// The world's edge, in each direction from the origin. X11 ends at 32,767; this is far beyond
+/// it, and low enough that the sum or difference of any two edges fits `i32` exactly.
+const EDGE: i32 = 1 << 29;
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Point {
     pub x: i32,
@@ -52,7 +56,7 @@ impl Size {
     }
 }
 
-/// A rectangle whose sides are never negative.
+/// A rectangle whose sides are never negative, and whose edges are all inside the world.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Rect {
     x: i32,
@@ -63,13 +67,16 @@ pub struct Rect {
 impl Rect {
     #[must_use]
     pub const fn new(x: i32, y: i32, w: i32, h: i32) -> Self {
-        Self { x, y, size: Size::new(w, h) }
+        let (left, right) = (inside(x), inside(x.saturating_add(w)));
+        let (top, bottom) = (inside(y), inside(y.saturating_add(h)));
+        let size = Size::new(right.saturating_sub(left), bottom.saturating_sub(top));
+        Self { x: left, y: top, size }
     }
 
     /// The rectangle of this size at the origin.
     #[must_use]
     pub const fn of(size: Size) -> Self {
-        Self { x: 0, y: 0, size }
+        Self::new(0, 0, size.w, size.h)
     }
 
     #[must_use]
@@ -172,5 +179,16 @@ impl Rect {
     #[must_use]
     pub const fn center(self, w: i32) -> i32 {
         self.x.saturating_add(self.size.w.saturating_sub(w) / 2)
+    }
+}
+
+/// The nearest place inside the world.
+const fn inside(at: i32) -> i32 {
+    if at > EDGE {
+        EDGE
+    } else if at < -EDGE {
+        -EDGE
+    } else {
+        at
     }
 }
