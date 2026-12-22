@@ -54,6 +54,12 @@ impl Line {
         }
     }
 
+    /// Selects between the character boundaries at or before both ends; the caret goes to the end.
+    pub(crate) fn select(&mut self, part: std::ops::Range<usize>) {
+        self.place(part.start, false);
+        self.place(part.end, true);
+    }
+
     /// Everywhere a caret may stand, both ends included.
     pub(crate) fn stops(&self) -> impl Iterator<Item = usize> + '_ {
         self.text.grapheme_indices(true).map(|(at, _)| at).chain([self.text.len()])

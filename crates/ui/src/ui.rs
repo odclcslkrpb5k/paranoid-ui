@@ -255,6 +255,24 @@ impl<M: Clone + 'static> Ui<M> {
         Ok(())
     }
 
+    /// Selects a part of an entry's text, given in bytes: `0..text.len()` for all of it, or a file's
+    /// name without its extension. An end inside a perceived character moves to before it.
+    ///
+    /// # Errors
+    /// When the widget was removed.
+    pub fn select(
+        &mut self,
+        id: Id<Entry<M>>,
+        part: std::ops::Range<usize>,
+    ) -> Result<(), UiError> {
+        let node = self.tree.get_mut(id.raw).ok_or(UiError::Gone)?;
+        if let Kind::Entry(entry) = &mut node.kind {
+            entry.line.select(part);
+        }
+        self.redraw(id.raw);
+        Ok(())
+    }
+
     /// Shows another image.
     ///
     /// # Errors

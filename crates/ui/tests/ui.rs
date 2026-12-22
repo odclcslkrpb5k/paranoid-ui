@@ -231,6 +231,28 @@ fn a_click_puts_the_caret_and_a_drag_selects() {
 }
 
 #[test]
+fn a_part_of_an_entry_can_be_selected_to_type_over() {
+    let mut desk = Desk::new();
+    let name = "e\u{301}t\u{e9}.tar.gz";
+    for (part, typed) in [
+        (0..name.find('.').unwrap(), "x.tar.gz"),
+        (0..name.len(), "x"),
+        // Ends inside a character, and past the text, do no harm.
+        (1..4, "x\u{e9}.tar.gz"),
+        (3..999, "e\u{301}x"),
+    ] {
+        let entry = desk.ui.add(desk.ui.root(), Entry::new().value(name)).unwrap();
+        desk.ui.focus(entry).unwrap();
+        desk.ui.select(entry, part.clone()).unwrap();
+        desk.type_text("x");
+        assert_eq!(desk.ui.get(entry).unwrap().text(), typed, "{part:?}");
+        assert_eq!(desk.ui.take_messages(), []);
+        desk.ui.remove(entry).unwrap();
+        assert_eq!(desk.ui.select(entry, 0..1), Err(UiError::Gone));
+    }
+}
+
+#[test]
 fn selected_text_is_white_on_black() {
     let mut desk = Desk::new();
     let entry = desk.ui.add(desk.ui.root(), Entry::new().value("MMMM")).unwrap();

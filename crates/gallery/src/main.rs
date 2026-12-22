@@ -80,6 +80,8 @@ impl Gallery {
             ui.add(buttons, Button::new("Cancel", Message::Nothing).closes())?;
             let rename = ui.add(buttons, Button::new("Rename", Message::Renamed).closes())?;
             ui.set_default(rename)?;
+            // All but the extension.
+            ui.select(entry, 0..row.rfind('.').unwrap_or(row.len()))?;
             ui.focus(entry)?;
             Ok(entry)
         })?;

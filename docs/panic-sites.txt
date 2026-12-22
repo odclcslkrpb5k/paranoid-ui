@@ -172,6 +172,7 @@ paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_gallery::Gallery as pa
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_gallery::Gallery>::ask_name -> alloc::raw_vec::handle_error
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_gallery::Gallery>::ask_name -> core::cell::panic_already_borrowed
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_gallery::Gallery>::ask_name -> core::option::unwrap_failed
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_gallery::Gallery>::ask_name -> core::slice::index::slice_index_fail
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_gallery::Gallery>::ask_name -> llvm.trap
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_gallery::Gallery>::open -> alloc::alloc::handle_alloc_error
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_gallery::Gallery>::open -> alloc::raw_vec::capacity_overflow

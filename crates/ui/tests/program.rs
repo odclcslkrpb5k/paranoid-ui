@@ -226,6 +226,19 @@ fn a_modal_window_blocks_only_the_one_it_follows() {
     assert_eq!(desk.program.windows(), [other]);
 }
 
+/// A worker waits for the answer to such a question.
+#[test]
+fn a_question_is_heard_of_when_the_window_it_blocks_is_closed() {
+    let mut desk = Desk::new();
+    let file = desk.window();
+    let closed = |title| Window::new(title).modal().on_closed(Message::Closed);
+    let asked = desk.open(closed("Exists").follows(file), Message::Note("")).unwrap();
+    let inner = desk.open(closed("Sure?").follows(asked), Message::Note("")).unwrap();
+    desk.event(file, Event::CloseRequested);
+    assert_eq!(desk.heard(), [inner, asked, file].map(|id| (Some(id), Message::Closed)));
+    assert_eq!(desk.program.windows(), []);
+}
+
 #[test]
 fn copying_and_closing_at_once_copies() {
     let mut desk = Desk::new();
