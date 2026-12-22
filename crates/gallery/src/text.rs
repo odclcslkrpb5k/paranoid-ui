@@ -13,6 +13,7 @@ const GAP: i32 = 8;
 /// 120ths of a wheel's step in one pixel.
 const WHEEL: i64 = 2;
 
+/// The words that a click on says something about.
 const LINK: &str = "a link";
 
 #[derive(Debug, Default)]

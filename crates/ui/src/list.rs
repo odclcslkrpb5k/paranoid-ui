@@ -1,10 +1,11 @@
 //! A list of rows with one selected, for applications that need nothing of their own. It is a `View`
 //! like any other: add it with `Ui::add_view`, and change it with `Ui::update_view`.
 
+use std::collections::BTreeSet;
 use std::fmt;
 use std::sync::Arc;
 
-use paranoid_ui_base::{Button, Image, Key, Point, Rect, Size};
+use paranoid_ui_base::{Button, Image, Key, Modifiers, Point, Rect, Size};
 
 use crate::view::{Context, Measure, Painter, Response, Scroll, TextStyle, View, ViewEvent};
 
@@ -75,6 +76,9 @@ pub struct List<M> {
     /// Where each row ends, from the top of the first.
     ends: Vec<i64>,
     selected: usize,
+    /// With `several`: all that are selected, and the row that Shift selects from. The row in `selected`
+    /// is then where the keyboard is.
+    chosen: Option<(BTreeSet<usize>, usize)>,
     position: i64,
     room: Size,
     line: i32,
@@ -106,6 +110,7 @@ impl<M: 'static> List<M> {
             rows: Vec::new(),
             ends: Vec::new(),
             selected: 0,
+            chosen: None,
             position: 0,
             room: Size::new(0, 0),
             line: 0,
@@ -115,6 +120,14 @@ impl<M: 'static> List<M> {
             at_one_click: false,
             is_driven: false,
         }
+    }
+
+    /// Lets the user select several rows, or none: with Ctrl one more or less, with Shift all from one
+    /// to another, and with Ctrl and A every one. `chosen` says which.
+    #[must_use]
+    pub fn several(mut self) -> Self {
+        self.chosen = Some((BTreeSet::from([0]), 0));
+        self
     }
 
     /// What it says in the middle when it has no rows.
@@ -157,6 +170,7 @@ impl<M: 'static> List<M> {
     pub fn set_rows(&mut self, rows: Vec<ListRow>) -> Response<M> {
         self.rows = rows;
         self.selected = self.selected.min(self.rows.len().saturating_sub(1));
+        self.only(self.selected);
         Response::none().layout()
     }
 
@@ -191,9 +205,56 @@ impl<M: 'static> List<M> {
         (!self.rows.is_empty()).then_some(self.selected)
     }
 
+    /// Every selected row, from the top.
+    #[must_use]
+    pub fn chosen(&self) -> Vec<usize> {
+        let one = || self.selected().into_iter().collect();
+        let count = self.rows.len();
+        self.chosen.as_ref().map_or_else(one, |(rows, _)| rows.range(..count).copied().collect())
+    }
+
+    fn only(&mut self, row: usize) {
+        if let Some(chosen) = &mut self.chosen {
+            *chosen = (BTreeSet::from([row]), row);
+        }
+    }
+
+    /// Selects a row as Ctrl and Shift say, and sends the message if that changed anything.
+    fn choose_with(&mut self, row: usize, held: Modifiers) -> Response<M> {
+        let before = (self.selected, self.chosen.clone());
+        let row = row.min(self.rows.len().saturating_sub(1));
+        match &mut self.chosen {
+            Some((rows, from)) if held.shift => {
+                *rows = (row.min(*from)..=row.max(*from)).collect();
+                self.selected = row;
+                self.reveal();
+            }
+            Some((rows, from)) if held.ctrl => {
+                if !rows.remove(&row) {
+                    rows.insert(row);
+                }
+                (self.selected, *from) = (row, row);
+                self.reveal();
+            }
+            _ => drop(self.select(row)),
+        }
+        self.tell(&before)
+    }
+
+    fn tell(&self, before: &(usize, Option<(BTreeSet<usize>, usize)>)) -> Response<M> {
+        let response = Response::none().redraw();
+        match &self.on_select {
+            Some(message) if *before != (self.selected, self.chosen.clone()) => {
+                response.message(message(self.selected))
+            }
+            _ => response,
+        }
+    }
+
     /// Selects a row, or the last there is, and brings it in sight. Sends no message.
     pub fn select(&mut self, row: usize) -> Response<M> {
         self.selected = row.min(self.rows.len().saturating_sub(1));
+        self.only(self.selected);
         self.reveal();
         Response::none().redraw()
     }
@@ -232,16 +293,6 @@ impl<M: 'static> List<M> {
         self.ends.partition_point(|&end| end <= down)
     }
 
-    /// The user selected a row.
-    fn choose(&mut self, row: usize) -> Response<M> {
-        let before = self.selected;
-        let response = self.select(row);
-        match &self.on_select {
-            Some(message) if self.selected != before => response.message(message(self.selected)),
-            _ => response,
-        }
-    }
-
     fn activate(&self, response: Response<M>) -> Response<M> {
         match (&self.on_activate, self.selected()) {
             (Some(message), Some(row)) => response.message(message(row)),
@@ -276,13 +327,18 @@ impl<M: 'static> View<M> for List<M> {
 
     fn event(&mut self, _cx: &Context<'_>, event: ViewEvent) -> Response<M> {
         match event {
-            ViewEvent::Pressed { at, button: Button::Left, count, .. } => {
+            ViewEvent::Pressed { at, button: Button::Left, count, held } => {
                 let row = self.row_at(at.y);
                 if row >= self.rows.len() {
                     return Response::none();
                 }
-                let response = self.choose(row);
-                if count == 2 && !self.at_one_click { self.activate(response) } else { response }
+                let response = self.choose_with(row, held);
+                let is_plain = !held.ctrl && !held.shift;
+                if count == 2 && is_plain && !self.at_one_click {
+                    self.activate(response)
+                } else {
+                    response
+                }
             }
             ViewEvent::Released { at, button: Button::Left } if self.at_one_click => {
                 // Let go elsewhere, it was not meant.
@@ -300,7 +356,8 @@ impl<M: 'static> View<M> for List<M> {
                 self.position = position;
                 Response::none().redraw()
             }
-            ViewEvent::Key(key, held) if held.types() => self.key(key),
+            ViewEvent::Key(key, held) if held.types() => self.key(key, held),
+            ViewEvent::Key(Key::Char('a'), held) if held.ctrl && !held.alt => self.all(),
             ViewEvent::Key(..) => Response::unused(),
             ViewEvent::Focus(_) => Response::none().redraw(),
             ViewEvent::Pressed { .. }
@@ -327,7 +384,8 @@ impl<M: 'static> View<M> for List<M> {
                 break;
             }
             let place = self.place(at);
-            let is_selected = at == self.selected;
+            let is_at = at == self.selected;
+            let is_selected = self.chosen.as_ref().map_or(is_at, |(rows, _)| rows.contains(&at));
             let mut ink = theme.text_on_view;
             let mut behind = theme.view;
             if is_selected {
@@ -337,7 +395,7 @@ impl<M: 'static> View<M> for List<M> {
                 painter.fill(place, behind);
             }
             self.paint_row(painter, place, row, ink, ink.over(behind, 0xa0));
-            if is_selected && cx.focus_visible {
+            if is_at && cx.focus_visible {
                 painter.dotted(place, ink);
             }
         }
@@ -345,7 +403,16 @@ impl<M: 'static> View<M> for List<M> {
 }
 
 impl<M: 'static> List<M> {
-    fn key(&mut self, key: Key) -> Response<M> {
+    fn all(&mut self) -> Response<M> {
+        let before = (self.selected, self.chosen.clone());
+        let Some((rows, _)) = &mut self.chosen else {
+            return Response::unused();
+        };
+        *rows = (0..self.rows.len()).collect();
+        self.tell(&before)
+    }
+
+    fn key(&mut self, key: Key, held: Modifiers) -> Response<M> {
         let last = self.rows.len().saturating_sub(1);
         let page = {
             let step = self.scroll().step.max(1);
@@ -369,7 +436,7 @@ impl<M: 'static> List<M> {
         } else {
             return Response::unused();
         };
-        self.choose(to)
+        self.choose_with(to, held)
     }
 
     fn paint_row(

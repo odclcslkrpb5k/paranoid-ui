@@ -58,6 +58,10 @@ tab_always_at_the_end|tests|FAIL .*a_tab_goes_where_it_is_put
 line_breaks_before_an_accent|tests|FAIL .*any_text_is_laid_out_within_its_room
 spaces_need_room|tests|FAIL .*lines_break_where_unicode_says
 clicks_fall_one_letter_late|tests|FAIL .*a_point_finds_the_letter_under_it
+pipes_are_offered|tests|FAIL .*only_what_can_be_read_like_a_file
+enter_replaces_a_file|tests|FAIL .*saving_asks_before_it_replaces
+late_folder_is_shown|tests|FAIL .*what_comes_late_is_not_heard
+name_hides_its_end|tests|FAIL .*a_name_cannot_hide_what_it_is
 popup_keys_go_astray|tests|FAIL .*a_popup_window_is_typed_in
 window_stays_too_small|tests|FAIL .*a_window_grows_when_its_widgets_need
 number_past_its_range|tests|FAIL .*(arrows_and_keys_step_a_number|no_typing_leads_out)

@@ -69,6 +69,10 @@ plant_tab_always_at_the_end() { sed -i 's/insert(at.min(tabs.tabs.len()), tab)/i
 plant_line_breaks_before_an_accent() { sed -i 's/if whole_letter(&rich.text, end).0 != end {/if whole_letter(\&rich.text, end).0 > end {/' crates/text/src/rich.rs; }
 plant_spaces_need_room() { sed -i "s/            if c != ' ' {/            if c != '\\\\t' {/" crates/text/src/rich.rs; }
 plant_clicks_fall_one_letter_late() { sed -i 's/            if x < end {/            if x <= end {/' crates/text/src/rich.rs; }
+plant_pipes_are_offered() { sed -i 's/    (is_folder || meta.is_file()).then_some/    (is_folder || !meta.is_symlink()).then_some/' crates/ui/src/files.rs; }
+plant_enter_replaces_a_file() { sed -i 's/.default_button("Cancel", event(Step::Move(0)))/.default_button("Cancel", event(Step::Replace))/' crates/ui/src/files.rs; }
+plant_late_folder_is_shown() { sed -i 's/Step::Read(asked, listing) if asked == self.asked =>/Step::Read(asked, listing) if asked <= self.asked =>/' crates/ui/src/files.rs; }
+plant_name_hides_its_end() { sed -i 's/202e}/202d}/' crates/ui/src/files.rs; }
 plant_popup_keys_go_astray() { sed -i 's/let is_held = self.grab(id, Shared { mouse: true, keys: false })?;/let is_held = self.grab(id, Shared { mouse: true, keys: true })?;/' "$window"; }
 plant_window_stays_too_small() { sed -i 's/fixed.unwrap_or_else(|| now.max(min))/fixed.unwrap_or_else(|| now.max(now))/' "$window"; }
 plant_number_past_its_range() { sed -i 's/number.value = to.clamp(number.least, number.most);/number.value = to.clamp(number.least, number.most.max(9999));/' crates/ui/src/number.rs; }

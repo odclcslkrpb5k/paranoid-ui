@@ -392,6 +392,7 @@ impl FindFont for Typesetter {
     }
 }
 
+/// The style that there always is: without it there are no `Fonts`.
 const PLAIN: TextFace =
     TextFace { family: Family::Interface, bold: false, italic: false, size: TextSize::pixels(13) };
 

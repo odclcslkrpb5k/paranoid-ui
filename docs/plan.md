@@ -98,7 +98,9 @@ Its session's requirements, in [quoin.md](quoin.md), set the order.
 - **M4, Jackstay, done:** number fields, grids, a ready list, popup windows opened by a key from
   anywhere, an icon in the tray ([windows.md](windows.md)). Written from its code of 2026-12-21; its
   session has not reviewed them.
-- **M5, Galley:** a file dialog, text that wraps and mixes styles.
+- **M5, Galley, built:** text of mixed styles that wraps ([view.md](view.md)), and a file dialog
+  ([windows.md](windows.md)). Written from its code of 2026-12-22; its session has been asked what is
+  missing. Colour emoji and pictures other than PNG are, for certain.
 
 ## Known gaps
 

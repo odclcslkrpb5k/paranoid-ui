@@ -131,6 +131,7 @@ fn main() -> Result<(), RunError> {
 | `Grid` | columns that line up: labels, and what they name |
 | `Row`, `Column` | children side by side, or stacked |
 | `Panel` | a column with an edge: `titled`, `raised`, `sunken`, or `notice` for an information bar |
+| `List` | rows to choose one or, with `several`, more of: `ui.add_view` |
 | a `View` of your own | whatever you draw, with a scrollbar: lists, files, documents |
 
 `docs/view.md` in the repository says what a `View` may count on, and `crates/gallery/src/rows.rs` is a

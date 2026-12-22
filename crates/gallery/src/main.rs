@@ -7,10 +7,10 @@ use std::collections::BTreeMap;
 use std::process::{Command, ExitCode};
 
 use paranoid_ui::{
-    Accept, Action, App, Button, Column, Dialog, DragEnd, Entry, Got, Grid, Id, Image, KeepAlive,
-    Key, Label, Launch, LaunchToken, List, ListRow, Menu, MenuItem, Offer, Options, Panel, Program,
-    Progress, Rect, Row, Size, TEXT, TabBar, TabId, Toggle, Tray, Ui, UiError, Want, Window,
-    WindowId, run,
+    Accept, Action, App, Button, Column, Dialog, DragEnd, Entry, FileAnswer, FileDialog, FileEvent,
+    FileRequest, Got, Grid, Id, Image, KeepAlive, Key, Label, Launch, LaunchToken, List, ListRow,
+    Menu, MenuItem, Offer, Options, Panel, Program, Progress, Rect, Row, Size, TEXT, TabBar, TabId,
+    Toggle, Tray, Ui, UiError, Want, Window, WindowId, run,
 };
 
 use rows::Rows;
@@ -47,6 +47,11 @@ enum Message {
     /// Ask for another name for the row, and take it.
     Rename,
     Renamed,
+    /// Ask for files to open, or for a name to save under.
+    Choose {
+        save: bool,
+    },
+    Files(FileEvent),
     /// A gallery window is gone.
     Closed,
     /// A button that only closes its window.
@@ -84,6 +89,8 @@ struct Gallery {
     popup: Option<Search>,
     /// While it has an icon in the tray.
     keep: Option<KeepAlive>,
+    /// The dialog that asks for files, and the window it is for.
+    files: Option<(WindowId, FileDialog<Message>)>,
     renaming: Option<(WindowId, WindowId, Id<Entry<Message>>)>,
 }
 
@@ -117,6 +124,26 @@ impl Gallery {
             Ok(entry)
         })?;
         self.renaming = opened.map(|(id, entry)| (id, parent, entry));
+        Ok(())
+    }
+
+    /// Something happened in the file dialog.
+    fn chosen(&mut self, program: &mut Program<Message>, event: FileEvent) -> Result<(), UiError> {
+        let Some((parent, dialog)) = &mut self.files else {
+            return Ok(());
+        };
+        let said = match dialog.update(program, event)? {
+            FileAnswer::Waiting => return Ok(()),
+            FileAnswer::Cancelled => String::from("No file."),
+            FileAnswer::Open(paths) => format!("To open: {paths:?}"),
+            FileAnswer::Save { path, replaces } => {
+                format!("To {}: {}", if replaces { "replace" } else { "make" }, path.display())
+            }
+        };
+        if let (Some(ui), Some(handles)) = (program.window(*parent), self.windows.get(parent)) {
+            ui.set_text(handles.status, &said)?;
+        }
+        self.files = None;
         Ok(())
     }
 
@@ -156,6 +183,8 @@ impl App for Gallery {
         } else if let Message::Start(token) = message {
             start_another(token);
             return Ok(());
+        } else if let Message::Files(event) = message {
+            return self.chosen(program, event);
         } else if matches!(message, Message::NewWindow) {
             return self.open(program);
         } else if matches!(message, Message::Renamed) {
@@ -185,6 +214,11 @@ impl App for Gallery {
             Message::Rename => {
                 let row = ui.view(list)?.selected().to_owned();
                 self.ask_name(program, id, &row)
+            }
+            Message::Choose { save } => {
+                let dialog = request(save).follows(id).start(program, Message::Files)?;
+                self.files = dialog.map(|dialog| (id, dialog));
+                Ok(())
             }
             Message::Greet => {
                 let greeting = format!("Hello, {}.", ui.get(name)?.text());
@@ -231,6 +265,7 @@ impl App for Gallery {
             | Message::NewProcess
             | Message::Colours(_)
             | Message::Start(_)
+            | Message::Files(_)
             | Message::NewWindow
             | Message::Renamed
             | Message::Closed
@@ -330,6 +365,14 @@ fn start_another(token: LaunchToken) {
     drop(started);
 }
 
+fn request(save: bool) -> FileRequest {
+    if save {
+        FileRequest::save("Untitled.md")
+    } else {
+        FileRequest::open_several().only("Markdown files", &["md", "markdown"])
+    }
+}
+
 fn list_menu() -> Menu<Message> {
     let sort = Menu::new()
         .item(MenuItem::new("Name", Message::Said("Sorted by name.")).radio(true))
@@ -338,6 +381,8 @@ fn list_menu() -> Menu<Message> {
     Menu::new()
         .item(MenuItem::new("Copy", Message::CopyRow).shortcut("Ctrl+C"))
         .item(MenuItem::new("Paste", Message::Paste).shortcut("Ctrl+V"))
+        .item(MenuItem::new("Open...", Message::Choose { save: false }).shortcut("Ctrl+O"))
+        .item(MenuItem::new("Save As...", Message::Choose { save: true }).shortcut("Ctrl+S"))
         .item(MenuItem::new("Rename...", Message::Rename).shortcut("F2"))
         .separator()
         .item(MenuItem::submenu("Sort By", sort))
@@ -354,6 +399,10 @@ fn list_menu() -> Menu<Message> {
 
 fn build(ui: &mut Ui<Message>) -> Result<Handles, UiError> {
     let root = ui.root();
+    ui.on_key(|key, held| {
+        let save = key == Key::Char('s');
+        (held.ctrl && (save || key == Key::Char('o'))).then_some(Message::Choose { save })
+    });
 
     let form = ui.add(root, Panel::titled("Entries"))?;
     let row = ui.add(form, Row::new())?;

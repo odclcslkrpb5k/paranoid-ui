@@ -48,6 +48,22 @@ Tried with Xfce's panel 4.18.4 on Xvfb, with and without a compositor (2026-12-2
 clear corners, the tip, the menu, a popup window at a click, and the panel started again. The picture
 was also right in stalonetray, which has no opacity.
 
+## Asking for a file
+
+`FileRequest::open()`, `open_several()` or `save("name.md")` says what for, `folder` where to start, and
+`only("Markdown files", &["md"])` what to list first. `start` opens the dialog; the documentation of
+`FileDialog` shows the few lines an application needs. It gives paths, and touches no file itself.
+
+- **The file system is asked on threads,** so a network folder that does not answer stops nothing. The
+  user can go elsewhere meanwhile.
+- **Only folders and regular files are offered,** also by a typed path. Opening a pipe or a device can
+  stop a program for good.
+- **What is there may change** between the look and the use: `replaces` says what the user agreed to. If
+  it is false, create the file with `create_new`.
+- **Names that are no text** are opened as they are. Signs in them that would not show, or would turn
+  the rest around, are shown as a sign for that.
+- **A name typed** selects the first that starts so. `~`, `..` and whole paths work too.
+
 ## Messages
 
 - **`from`** is the window whose widget sent it, and `None` for what a `Proxy` sent.

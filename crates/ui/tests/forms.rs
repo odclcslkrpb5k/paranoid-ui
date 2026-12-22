@@ -301,6 +301,33 @@ fn a_list_of_uneven_rows_is_clicked_and_walked() {
 }
 
 #[test]
+fn several_rows_are_selected_with_ctrl_and_shift() {
+    let mut desk = Desk::new();
+    let list = desk.list(List::new().several());
+    let rect = desk.rect(list);
+    let mut click = |row: usize, held: Modifiers| {
+        // The first two rows are 21 high, and the third 46.
+        let at = Point::new(rect.x() + 20, rect.y() + 6 + [0, 21, 42, 88][row]);
+        desk.ui.event(Event::Pressed(at, LEFT, held, 0));
+        desk.release(at);
+        desk.ui.view(list).unwrap().chosen()
+    };
+    let (ctrl, shift) = (Modifiers { ctrl: true, ..PLAIN }, Modifiers { shift: true, ..PLAIN });
+    assert_eq!(click(1, PLAIN), [1]);
+    assert_eq!(click(3, ctrl), [1, 3]);
+    assert_eq!(click(1, ctrl), [3], "once more takes it away");
+    assert_eq!(click(3, shift), [1, 2, 3], "from the last one clicked");
+    assert_eq!(click(0, shift), [0, 1], "from the same one again");
+    assert_eq!(click(0, ctrl), [1]);
+    assert_eq!(click(1, ctrl), [0; 0], "none is possible");
+    assert_eq!(click(2, PLAIN), [2]);
+    desk.ui.event(Event::Key(Key::Char('a'), ctrl));
+    assert_eq!(desk.ui.view(list).unwrap().chosen().len(), 20);
+    desk.ui.update_view(list, |list| list.set_rows(rows().into_iter().take(2).collect())).unwrap();
+    assert_eq!(desk.ui.view(list).unwrap().chosen(), [1], "what was selected is gone");
+}
+
+#[test]
 fn a_list_steered_from_elsewhere_looks_alive_and_takes_one_click() {
     let mut desk = Desk::new();
     let entry = desk.ui.add(desk.ui.root(), Entry::new().on_submit(Message::Submitted)).unwrap();
