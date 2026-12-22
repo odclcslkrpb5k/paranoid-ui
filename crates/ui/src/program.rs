@@ -340,6 +340,8 @@ pub struct Program<M> {
     fonts: SharedFonts,
     theme: Theme,
     habits: Habits,
+    desktop: Desktop,
+    on_desktop: Option<M>,
     orders: Vec<Order>,
     drags: BTreeMap<u64, Dragged<M>>,
     last_drag: u64,
@@ -498,6 +500,18 @@ impl<M: Clone + 'static> Program<M> {
         }
     }
 
+    /// What the user has set for the desktop, as it is now. The toolkit follows most of it by itself;
+    /// the icon theme is the application's to follow.
+    #[must_use]
+    pub const fn desktop(&self) -> &Desktop {
+        &self.desktop
+    }
+
+    /// The message each time the user changes any of it. It has no window as its source.
+    pub fn on_desktop(&mut self, message: M) {
+        self.on_desktop = Some(message);
+    }
+
     /// Changes the look of every window, and of those still to come.
     pub fn set_theme(&mut self, theme: Theme) {
         self.theme = theme;
@@ -553,6 +567,8 @@ impl<M: Clone + 'static> Program<M> {
             fonts: SharedFonts::new(fonts),
             theme,
             habits: Habits::default(),
+            desktop: Desktop::default(),
+            on_desktop: None,
             orders: Vec::new(),
             drags: BTreeMap::new(),
             last_drag: 0,
@@ -574,6 +590,11 @@ impl<M: Clone + 'static> Program<M> {
 
     /// Follows what the user has set for the desktop, except for the font.
     pub fn set_desktop(&mut self, desktop: &Desktop) {
+        if self.desktop == *desktop {
+            return;
+        }
+        self.desktop = desktop.clone();
+        self.closed.extend(self.on_desktop.clone().map(|message| (None, message)));
         let usual = Habits::default();
         self.habits = Habits {
             click_time: desktop.double_click_time.unwrap_or(usual.click_time),

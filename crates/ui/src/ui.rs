@@ -23,8 +23,8 @@ use crate::tip::Tip;
 use crate::tree::{Id, Node, Raw, Tree, UiError};
 use crate::view::{Buttons, ViewEvent};
 use crate::widget::{
-    Button, Column, Container, Entry, Kind, Label, Picture, Progress, Text, Toggle, ToggleStyle,
-    Widget,
+    Button, Column, Container, Entry, Kind, Label, Picture, Pictured, Progress, Text, Toggle,
+    ToggleStyle, Widget,
 };
 
 type OnKey<M> = Box<dyn Fn(Key, Modifiers) -> Option<M>>;
@@ -120,6 +120,8 @@ pub struct Ui<M> {
     pub(crate) tip: Tip,
     /// What may be dropped on which widget.
     pub(crate) rules: BTreeMap<Raw, Rule<M>>,
+    /// What a right click on which widget says.
+    menus: BTreeMap<Raw, M>,
     /// What is dragged over the window.
     pub(crate) guest: Option<Guest>,
     /// What a view wants to drag.
@@ -194,6 +196,7 @@ impl<M: Clone + 'static> Ui<M> {
             habits: Habits::default(),
             tip: Tip::default(),
             rules: BTreeMap::new(),
+            menus: BTreeMap::new(),
             guest: None,
             drag: None,
             may_drag: false,
@@ -380,6 +383,63 @@ impl<M: Clone + 'static> Ui<M> {
             label.names = Some(widget.raw);
         }
         Ok(())
+    }
+
+    /// Changes the picture of a button or toggle, or takes it away.
+    ///
+    /// # Errors
+    /// When the widget was removed.
+    pub fn set_icon<W: Pictured>(
+        &mut self,
+        id: Id<W>,
+        icon: Option<Arc<Image>>,
+    ) -> Result<(), UiError> {
+        let node = self.tree.get_mut(id.raw).ok_or(UiError::Gone)?;
+        if let Kind::Button(Button { icon: shown, .. }) | Kind::Toggle(Toggle { icon: shown, .. }) =
+            &mut node.kind
+        {
+            *shown = icon;
+        }
+        self.touch();
+        self.redraw(id.raw);
+        Ok(())
+    }
+
+    /// The message when the user wants a menu of a widget: at a right press on it, or at the Menu key
+    /// while it has the keyboard. `open_menu` then opens it at the right place. On a container it
+    /// covers everything in it that has no menu of its own. It replaces the menu of an entry. A view
+    /// tells of right presses itself.
+    ///
+    /// # Errors
+    /// When the widget was removed.
+    pub fn on_menu<W>(&mut self, id: Id<W>, message: M) -> Result<(), UiError> {
+        self.tree.get(id.raw).ok_or(UiError::Gone)?;
+        // Those of widgets that are gone.
+        self.menus.retain(|&raw, _| self.tree.get(raw).is_some());
+        self.menus.insert(id.raw, message);
+        Ok(())
+    }
+
+    /// Asks for the menu of a widget, or of what it is in. False when there is none, or a nearer one.
+    fn ask_for_menu(&mut self, from: Option<Raw>) -> bool {
+        let mut at = from;
+        while let Some(raw) = at {
+            let Some(node) = self.tree.get(raw).filter(|_| self.tree.usable(raw)) else {
+                return false;
+            };
+            if matches!(node.kind, Kind::View(_)) {
+                return false;
+            }
+            if let Some(message) = self.menus.get(&raw) {
+                self.messages.push(message.clone());
+                return true;
+            }
+            if menu_of(node, raw).is_some() {
+                return false;
+            }
+            at = node.parent;
+        }
+        false
     }
 
     /// Turns a toggle, and the rest of its group for a radio one. Sends no message.
@@ -691,6 +751,14 @@ impl<M: Clone + 'static> Ui<M> {
             self.press_view(raw, at, button, held, count);
             return;
         }
+        if button == MouseButton::Right {
+            let is_here =
+                |raw: &Raw| self.tree.get(*raw).is_some_and(|node| node.rect.contains(at));
+            let deepest = self.tree.walk(self.root).into_iter().rfind(is_here);
+            if self.ask_for_menu(deepest) {
+                return;
+            }
+        }
         let Some(raw) = self.under(at) else {
             return;
         };
@@ -935,6 +1003,13 @@ impl<M: Clone + 'static> Ui<M> {
     /// Opens an entry's menu for the Menu key or Shift+F10. False for anything else.
     fn open_entry_menu(&mut self, raw: Raw, key: Key, held: Modifiers) -> bool {
         let is_menu_key = key == Key::Menu || (key == Key::F(10) && held.shift);
+        if is_menu_key && self.ask_for_menu(Some(raw)) {
+            // Below the widget, as the pointer may be anywhere.
+            let below =
+                self.tree.get(raw).map(|node| Point::new(node.rect.x(), node.rect.bottom()));
+            self.menu_at = below;
+            return true;
+        }
         let node = self.tree.get(raw).filter(|_| is_menu_key);
         let Some((menu, anchor)) = node.and_then(|node| Some((menu_of(node, raw)?, node.rect)))
         else {

@@ -1,6 +1,6 @@
 //! Where everything goes: natural sizes from the leaves up, then rectangles from the root down.
 
-use paranoid_ui_base::{Rect, Size};
+use paranoid_ui_base::{Image, Rect, Size};
 
 use crate::fonts::Fonts;
 use crate::theme::Theme;
@@ -31,9 +31,9 @@ pub(crate) fn measure<M>(tree: &mut Tree<M>, fonts: &mut Fonts, theme: &Theme, r
         }
         Kind::Picture(picture) => picture.image.size(),
         Kind::View(host) => host.min,
-        Kind::Button(button) => control(fonts.bold.width(&button.text), fonts, theme),
+        Kind::Button(button) => push(&button.text, button.icon.as_deref(), fonts, theme),
         Kind::Toggle(toggle) if toggle.style == ToggleStyle::Button => {
-            control(fonts.bold.width(&toggle.text), fonts, theme)
+            push(&toggle.text, toggle.icon.as_deref(), fonts, theme)
         }
         Kind::Toggle(toggle) => {
             let text = fonts.regular.width(&toggle.text);
@@ -83,6 +83,21 @@ fn panel_edge(theme: &Theme, panel: &Panel) -> i32 {
 }
 
 /// A button or field around text this wide.
+/// The size of a push button.
+fn push(text: &str, icon: Option<&Image>, fonts: &mut Fonts, theme: &Theme) -> Size {
+    let icon = icon.map_or_else(Size::default, Image::size);
+    let text = fonts.bold.width(text);
+    let width = icon.w().saturating_add(icon_gap(icon.w(), text, theme)).saturating_add(text);
+    let edge = i32::from(theme.padding).saturating_add(theme.bevel.into());
+    let least = control(width, fonts, theme);
+    Size::new(least.w(), least.h().max(icon.grow(edge).h()))
+}
+
+/// Between a button's picture and its text, if it has both.
+pub(crate) fn icon_gap(icon: i32, text: i32, theme: &Theme) -> i32 {
+    if icon > 0 && text > 0 { theme.spacing.into() } else { 0 }
+}
+
 fn control(text: i32, fonts: &Fonts, theme: &Theme) -> Size {
     let line = fonts.regular.line_height().max(fonts.bold.line_height());
     Size::new(text, line).grow(i32::from(theme.padding).saturating_add(theme.bevel.into()))

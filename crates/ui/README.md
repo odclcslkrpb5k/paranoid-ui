@@ -93,6 +93,11 @@ fn main() -> Result<(), RunError> {
 - **`on_close`** asks before closing; without it the window closes. `Window::on_closed` tells that it has. **`on_key`** sees the keys no
   widget used.
 - **The window** is never smaller than what its widgets need.
+- **Pictures in buttons:** `.icon(image)` and `ui.set_icon`, before the text or alone.
+- **Menus on widgets:** `ui.on_menu(id, message)` tells of a right press or the Menu key on a widget,
+  or on anything in a container. Then `ui.open_menu`.
+- **The desktop's settings:** `program.desktop()`, the icon theme's name among them, and
+  `program.on_desktop(message)` when the user changes any.
 - **Text to select:** `Label::selectable`. The mouse selects, Ctrl+C and a menu copy. Entries and
   these select a word at two clicks, and all at three.
 - **Letters:** `.letter('c')` on a button or toggle, and in a `Dialog`, clicks it at Alt+C and is

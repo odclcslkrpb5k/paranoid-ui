@@ -96,12 +96,16 @@ fn from_values(values: &BTreeMap<String, Value>) -> Desktop {
         Some(Value::Number(number)) => u32::try_from(*number).ok(),
         Some(Value::Text(_)) | None => None,
     };
-    let font = match values.get("Gtk/FontName") {
-        Some(Value::Text(font)) if !font.is_empty() => Some(font.clone()),
+    let text = |name: &str| match values.get(name) {
+        Some(Value::Text(text)) if !text.is_empty() => Some(text.clone()),
         Some(_) | None => None,
     };
+    let is_folder = |name: &String| {
+        !name.starts_with('.') && !name.contains('/') && !name.chars().any(char::is_control)
+    };
     Desktop {
-        font,
+        font: text("Gtk/FontName"),
+        icon_theme: text("Net/IconThemeName").filter(is_folder),
         dpi: number("Xft/DPI").filter(|&dpi| dpi > 0),
         double_click_time: number("Net/DoubleClickTime"),
         double_click_distance: number("Net/DoubleClickDistance"),
@@ -244,6 +248,18 @@ mod tests {
             assert_eq!(desktop.font.as_deref(), Some("Inclusive Sans 10"));
             assert_eq!((desktop.dpi, desktop.double_click_time), (Some(98_304), Some(250)));
             assert_eq!(desktop.drag_threshold, None, "a negative distance is none");
+        }
+    }
+
+    #[test]
+    fn an_icon_theme_is_a_folder_and_leads_nowhere_else() {
+        let named = |name: &str| {
+            let setting = ("Net/IconThemeName", Value::Text(name.into()));
+            from_values(&parse(&written(false, &[setting])).unwrap()).icon_theme
+        };
+        assert_eq!(named("elementary-xfce").as_deref(), Some("elementary-xfce"));
+        for bad in ["", ".", "..", "../../tmp", "/tmp", "a/b", ".hidden", "a\0b", "a\nb"] {
+            assert_eq!(named(bad), None, "{bad:?}");
         }
     }
 

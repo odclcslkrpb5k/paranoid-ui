@@ -1,14 +1,15 @@
 //! Draws the widgets.
 
 use std::ops::Range;
+use std::sync::Arc;
 
-use paranoid_ui_base::{Canvas, Color, Edges, Point, Rect};
+use paranoid_ui_base::{Canvas, Color, Edges, Image, Point, Rect, Size};
 use paranoid_ui_text::{ELLIPSIS, Font};
 
 use crate::entry::Line;
 use crate::fonts::Fonts;
 use crate::host::Attention;
-use crate::layout::title_size;
+use crate::layout::{icon_gap, title_size};
 use crate::scrollbar::Part;
 use crate::theme::Theme;
 use crate::tree::{Raw, Tree};
@@ -91,10 +92,12 @@ pub(crate) fn paint<M: 'static>(
                 canvas.image(x, y, image, if enabled { u8::MAX } else { theme.disabled_alpha });
             }
             Kind::Button(button) => {
-                push(canvas, fonts, theme, node.rect, (&button.text, button.letter), false, look);
+                let face = Face { text: &button.text, letter: button.letter, icon: &button.icon };
+                push(canvas, fonts, theme, node.rect, face, false, look);
             }
             Kind::Toggle(t) if t.style == ToggleStyle::Button => {
-                push(canvas, fonts, theme, node.rect, (&t.text, t.letter), t.on, look);
+                let face = Face { text: &t.text, letter: t.letter, icon: &t.icon };
+                push(canvas, fonts, theme, node.rect, face, t.on, look);
             }
             Kind::Toggle(toggle) => indicator(canvas, fonts, theme, node.rect, toggle, look),
             Kind::Entry(entry) => {
@@ -194,13 +197,21 @@ fn paragraph(canvas: &mut Canvas, font: &mut Font, rect: Rect, lines: &[String],
     }
 }
 
+/// What is on a push button.
+#[derive(Clone, Copy)]
+struct Face<'a> {
+    text: &'a str,
+    letter: Option<char>,
+    icon: &'a Option<Arc<Image>>,
+}
+
 /// A push button, or a toggle that looks like one.
 fn push(
     canvas: &mut Canvas,
     fonts: &mut Fonts,
     theme: &Theme,
     rect: Rect,
-    (text, letter): (&str, Option<char>),
+    Face { text, letter, icon }: Face<'_>,
     on: bool,
     look: Condition,
 ) {
@@ -214,8 +225,16 @@ fn push(
     }
     canvas.thick_bevel(rect.inset(edge), edges, theme.bevel);
     let font = if look.enabled { &mut fonts.bold } else { &mut fonts.italic };
-    let (x, y) = (rect.center(font.width(text)), rect.middle(font.line_height()));
+    let size = icon.as_ref().map_or_else(Size::default, |icon| icon.size());
+    let width = font.width(text);
+    let before = size.w().saturating_add(icon_gap(size.w(), width, theme));
+    let left = rect.center(before.saturating_add(width));
+    let (x, y) = (left.saturating_add(before), rect.middle(font.line_height()));
     canvas.clipped(rect.inset(theme.bevel.into()), |canvas| {
+        if let Some(icon) = icon {
+            let alpha = if look.enabled { u8::MAX } else { theme.disabled_alpha };
+            canvas.image(left, rect.middle(size.h()), icon, alpha);
+        }
         font.draw(canvas, x, y, text, ink);
         if let Some(letter) = letter {
             underline(canvas, font, Point::new(x, y), text, letter, ink);

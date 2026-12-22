@@ -137,12 +137,20 @@ pub struct Button<M> {
     pub(crate) message: M,
     pub(crate) closes: bool,
     pub(crate) letter: Option<char>,
+    pub(crate) icon: Option<Arc<Image>>,
 }
 
 impl<M> Button<M> {
     #[must_use]
     pub fn new(text: impl Into<String>, message: M) -> Self {
-        Self { text: text.into(), message, closes: false, letter: None }
+        Self { text: text.into(), message, closes: false, letter: None, icon: None }
+    }
+
+    /// A picture before the text, or alone if that is empty.
+    #[must_use]
+    pub fn icon(mut self, icon: impl Into<Arc<Image>>) -> Self {
+        self.icon = Some(icon.into());
+        self
     }
 
     /// Alt with this letter does what a click does. The letter is underlined where the text has it.
@@ -174,11 +182,20 @@ pub struct Toggle<M> {
     pub(crate) on: bool,
     pub(crate) on_change: Option<OnToggle<M>>,
     pub(crate) letter: Option<char>,
+    pub(crate) icon: Option<Arc<Image>>,
 }
 
 impl<M> Toggle<M> {
     fn new(text: impl Into<String>, style: ToggleStyle) -> Self {
-        Self { text: text.into(), style, on: false, on_change: None, letter: None }
+        Self { text: text.into(), style, on: false, on_change: None, letter: None, icon: None }
+    }
+
+    /// A picture before the text, or alone if that is empty. A toggle shows it only if it looks like a
+    /// button.
+    #[must_use]
+    pub fn icon(mut self, icon: impl Into<Arc<Image>>) -> Self {
+        self.icon = Some(icon.into());
+        self
     }
 
     /// Alt with this letter does what a click does. The letter is underlined where the text has it.
@@ -497,6 +514,12 @@ impl Container for Panel {}
 
 /// A widget whose text can be replaced: `Label`, `Button`, `Toggle` and `Entry`.
 pub trait Text: sealed::Sealed {}
+
+/// What `Ui::set_icon` changes.
+pub trait Pictured: sealed::Sealed {}
+impl<M> Pictured for Button<M> {}
+impl<M> Pictured for Toggle<M> {}
+
 impl Text for Label {}
 impl<M> Text for Button<M> {}
 impl<M> Text for Toggle<M> {}

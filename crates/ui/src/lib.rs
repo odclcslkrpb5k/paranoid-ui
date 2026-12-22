@@ -45,5 +45,6 @@ pub use view::{
     Axis, Buttons, Context, Measure, Painter, Response, Scroll, TextStyle, View, ViewEvent,
 };
 pub use widget::{
-    Button, Column, Container, Entry, Label, Panel, Picture, Progress, Row, Text, Toggle, Widget,
+    Button, Column, Container, Entry, Label, Panel, Picture, Pictured, Progress, Row, Text, Toggle,
+    Widget,
 };

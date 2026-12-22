@@ -5,6 +5,9 @@
 pub struct Desktop {
     /// A font as Pango writes it: `Inclusive Sans Medium 10`.
     pub font: Option<String>,
+    /// The name of the icon theme. It can be a folder's name, and never leads out of the one it is
+    /// looked up in.
+    pub icon_theme: Option<String>,
     /// Dots per inch, in 1024ths.
     pub dpi: Option<u32>,
     /// Presses this close together, in milliseconds, are a double click.
