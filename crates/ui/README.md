@@ -127,7 +127,7 @@ fn main() -> Result<(), RunError> {
 | `Toggle` | `check`, `radio`, or `button`: one that stays down |
 | `Entry` | one line to type in; `secret` for passwords |
 | `Progress` | how far something has got: `ui.set_progress(id, done, all)`, or `ui.set_busy(id)` |
-| `TabBar` | tabs: `ui.add_tab`, then `ui.set_tab_page` with a `Column` the bar shows and hides |
+| `TabBar` | tabs: `ui.add_tab` or `ui.insert_tab`, then `ui.set_tab_page` with a `Column` the bar shows and hides |
 | `Grid` | columns that line up: labels, and what they name |
 | `Row`, `Column` | children side by side, or stacked |
 | `Panel` | a column with an edge: `titled`, `raised`, `sunken`, or `notice` for an information bar |

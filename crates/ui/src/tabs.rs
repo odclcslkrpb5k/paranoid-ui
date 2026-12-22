@@ -397,18 +397,27 @@ impl<M: Clone + 'static> Ui<M> {
         bar: Id<TabBar<M>>,
         title: impl Into<String>,
     ) -> Result<TabId, UiError> {
+        self.insert_tab(bar, usize::MAX, title)
+    }
+
+    /// Adds a tab before the one that is number `at` from the left, counted from 0, or at the end if
+    /// there are not so many. The selected tab stays selected; the first one is.
+    ///
+    /// # Errors
+    /// When the bar was removed.
+    pub fn insert_tab(
+        &mut self,
+        bar: Id<TabBar<M>>,
+        at: usize,
+        title: impl Into<String>,
+    ) -> Result<TabId, UiError> {
         /// The number of the next tab.
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let (tabs, _) = self.bar(bar.raw).ok_or(UiError::Gone)?;
         let id = TabId(NEXT.fetch_add(1, Ordering::Relaxed));
-        tabs.tabs.push(Tab {
-            id,
-            title: title.into(),
-            page: None,
-            width: 0,
-            is_cut: false,
-            tip: String::new(),
-        });
+        let title = title.into();
+        let tab = Tab { id, title, page: None, width: 0, is_cut: false, tip: String::new() };
+        tabs.tabs.insert(at.min(tabs.tabs.len()), tab);
         tabs.selected = tabs.selected.or(Some(id));
         self.tabs_changed(bar.raw);
         Ok(id)

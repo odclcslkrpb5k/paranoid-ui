@@ -383,3 +383,18 @@ proptest! {
         }
     }
 }
+
+#[test]
+fn a_tab_goes_where_it_is_put_and_the_selected_one_stays() {
+    let mut desk = Desk::new(&["WWWW", "WWWW"]);
+    let [first, last] = desk.tabs[..] else { panic!("two tabs") };
+    desk.ui.select_tab(desk.bar, last).unwrap();
+    let middle = desk.ui.insert_tab(desk.bar, 1, "WWWW").unwrap();
+    let front = desk.ui.insert_tab(desk.bar, 0, "WWWW").unwrap();
+    let end = desk.ui.insert_tab(desk.bar, 99, "WWWW").unwrap();
+    assert_eq!(desk.order(), [front, first, middle, last, end]);
+    assert_eq!(desk.ui.selected_tab(desk.bar), Ok(Some(last)));
+    // It is where it is shown, too.
+    desk.show();
+    assert_eq!(desk.press(2 + 2 * 77 + 5), [Message::Selected(middle)]);
+}

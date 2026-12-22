@@ -25,7 +25,7 @@ paranoid-ui::launch 3
 paranoid-ui::menu 16
 paranoid-ui::program 15
 paranoid-ui::select 8
-paranoid-ui::tabs 11
+paranoid-ui::tabs 12
 paranoid-ui::tips 6
 paranoid-ui::tray 6
 paranoid-ui::ui 23
