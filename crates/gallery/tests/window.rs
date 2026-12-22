@@ -260,6 +260,23 @@ fn menus_open_in_windows_of_their_own_and_hold_the_mouse() {
     assert!(screen.ended().success());
 }
 
+/// The loop once slept over an event that came just before: about 1 menu in 25 was never shown when
+/// the machine was busy (2026-12-22).
+#[test]
+fn every_right_click_brings_a_menu() {
+    let screen = Screen::start(&[]);
+    for click in 0..60 {
+        screen.fake(MOTION_NOTIFY_EVENT, 0, 80 + click, 420);
+        screen.fake(4, 3, 0, 0);
+        screen.fake(5, 3, 0, 0);
+        wait_for("a menu", || popups(&screen).first().copied());
+        screen.fake(MOTION_NOTIFY_EVENT, 0, 690, 590);
+        screen.fake(4, 1, 0, 0);
+        screen.fake(5, 1, 0, 0);
+        wait_for("it to close", || popups(&screen).is_empty().then_some(()));
+    }
+}
+
 #[test]
 fn a_menu_stays_on_the_screen() {
     let screen = Screen::start(&[]);

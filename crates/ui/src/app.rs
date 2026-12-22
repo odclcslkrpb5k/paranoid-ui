@@ -236,7 +236,7 @@ pub fn run<A: App>(
         ui.advance(now.saturating_duration_since(last));
         last = now;
         handle_messages(&mut app, &mut ui)?;
-        let events_left = take_events(&mut display, main, &mut popups, &mut app, &mut ui)?;
+        take_events(&mut display, main, &mut popups, &mut app, &mut ui)?;
         let messages_left = take_inbox(&mut app, &mut ui, &inbox)?;
         if ui.quitting() {
             return Ok(());
@@ -264,9 +264,11 @@ pub fn run<A: App>(
             }
         }
         popups.show(&mut display, main, &mut ui)?;
-        // A layout may have sent messages, and asking the server may have brought events.
-        let more = take_events(&mut display, main, &mut popups, &mut app, &mut ui)?;
-        if !events_left && !messages_left && !more && !ui.has_work() {
+        // Asking the server something may have brought events, which would not end `wait`. What they
+        // changed is still to be drawn, so there is no sleeping after any. A layout may have sent
+        // messages, too.
+        let came = take_events(&mut display, main, &mut popups, &mut app, &mut ui)?;
+        if came == 0 && !messages_left && !ui.has_work() {
             display.wait(woken.as_fd(), ui.next_due())?;
         }
     }
@@ -288,17 +290,17 @@ fn ask_clipboard<M: Clone + 'static>(
 }
 
 /// Feeds what arrived to the widgets, and the messages of each event to the application before the
-/// next: a button that one click disables is disabled for the second. True when there may be more.
+/// next: a button that one click disables is disabled for the second. Returns how many there were.
 fn take_events<A: App>(
     display: &mut Display,
     main: WindowId,
     popups: &mut Popups,
     app: &mut A,
     ui: &mut Ui<A::Message>,
-) -> Result<bool, RunError> {
-    for _ in 0..EVENTS_PER_FRAME {
+) -> Result<usize, RunError> {
+    for count in 0..EVENTS_PER_FRAME {
         match display.next_incoming()? {
-            None => return Ok(false),
+            None => return Ok(count),
             Some(Incoming::Read(number, got)) => ui.clipboard_answer(number, got),
             Some(Incoming::Window(window, event)) if window == main => ui.event(event),
             Some(Incoming::Window(window, event)) => {
@@ -309,10 +311,10 @@ fn take_events<A: App>(
         }
         handle_messages(app, ui)?;
         if ui.quitting() {
-            return Ok(true);
+            break;
         }
     }
-    Ok(true)
+    Ok(EVENTS_PER_FRAME)
 }
 
 /// Empties the pipe that wakes the window. The messages themselves are in the channel.
