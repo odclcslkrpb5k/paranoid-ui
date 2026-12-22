@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use paranoid_ui_base::{Canvas, Color, Rect, Size};
-use paranoid_ui_text::{Fallback, Font, FontError, MAX_FONT_BYTES, Source};
+use paranoid_ui_text::{Fallback, Font, FontError, MAX_FONT_BYTES, Source, TextSize};
 use proptest::prelude::*;
 
 const REGULAR: &[u8] = include_bytes!("../../../fixtures/fonts/LiberationSans-Regular.ttf");
@@ -28,7 +28,7 @@ fn inked(font: &mut Font, text: &str) -> Rect {
 #[test]
 fn widths_and_heights_are_freetypes() {
     for (pixels, widths, ascent, height) in [WIDTHS_13, WIDTHS_20] {
-        let mut font = Font::new(REGULAR.to_vec(), 0, pixels, ()).unwrap();
+        let mut font = Font::new(REGULAR.to_vec(), 0, TextSize::pixels(pixels), ()).unwrap();
         let measured = ["Hello, world", "Save", "WAVE 0123"].map(|text| font.width(text));
         assert_eq!(measured, widths, "{pixels} px");
         assert_eq!((font.ascent(), font.line_height()), (ascent, height), "{pixels} px");
@@ -41,9 +41,19 @@ type Expected = (u16, [i32; 3], i32, i32);
 const WIDTHS_13: Expected = (13, [67, 30, 71], 12, 15);
 const WIDTHS_20: Expected = (20, [103, 45, 108], 19, 24);
 
+/// 10 points at 96 dots per inch, against Pango 1.52. A "w" is left out: the font's own hints, which
+/// Pango does not run by default, make it 9 wide and not 10.
+#[test]
+fn a_size_between_whole_pixels_measures_as_pango_does() {
+    let mut font = Font::new(REGULAR.to_vec(), 0, TextSize::parts(853), ()).unwrap();
+    assert_eq!(font.line_height(), 16);
+    let texts = ["Quick", "fox jumps over the lazy dog"];
+    assert_eq!(texts.map(|text| font.width(text)), [34, 161]);
+}
+
 #[test]
 fn a_letter_stands_on_the_baseline_and_a_descender_hangs_below() {
-    let mut font = Font::new(REGULAR.to_vec(), 0, 20, ()).unwrap();
+    let mut font = Font::new(REGULAR.to_vec(), 0, TextSize::pixels(20), ()).unwrap();
     let baseline = 10 + font.ascent();
     assert_eq!(inked(&mut font, "H").bottom(), baseline);
     assert!(inked(&mut font, "g").bottom() > baseline + 2);
@@ -52,7 +62,7 @@ fn a_letter_stands_on_the_baseline_and_a_descender_hangs_below() {
 
 #[test]
 fn control_characters_take_no_room_and_draw_nothing() {
-    let mut font = Font::new(REGULAR.to_vec(), 0, 13, ()).unwrap();
+    let mut font = Font::new(REGULAR.to_vec(), 0, TextSize::pixels(13), ()).unwrap();
     assert_eq!(font.width("a\n\u{1b}\0b"), font.width("ab"));
     assert!(inked(&mut font, "\n\t\u{7f}").is_empty());
     // A character the font lacks is visible as the font's sign for it.
@@ -62,17 +72,20 @@ fn control_characters_take_no_room_and_draw_nothing() {
 #[test]
 fn what_is_no_font_is_refused() {
     let new = |data: Vec<u8>, face, pixels| Font::new(data, face, pixels, ()).unwrap_err();
-    assert_eq!(new(Vec::new(), 0, 13), FontError::Unreadable);
-    assert_eq!(new(b"GIF89a not a font".to_vec(), 0, 13), FontError::Unreadable);
-    assert_eq!(new(REGULAR.to_vec(), 1, 13), FontError::Unreadable);
-    assert_eq!(new(REGULAR.to_vec(), 0, 0), FontError::Size(0));
-    assert_eq!(new(REGULAR.to_vec(), 0, 257), FontError::Size(257));
-    assert_eq!(new(vec![0; MAX_FONT_BYTES + 1], 0, 13), FontError::TooLarge);
+    assert_eq!(new(Vec::new(), 0, TextSize::pixels(13)), FontError::Unreadable);
+    assert_eq!(new(b"GIF89a not a font".to_vec(), 0, TextSize::pixels(13)), FontError::Unreadable);
+    assert_eq!(new(REGULAR.to_vec(), 1, TextSize::pixels(13)), FontError::Unreadable);
+    assert_eq!(new(REGULAR.to_vec(), 0, TextSize::pixels(0)), FontError::Size(TextSize::pixels(0)));
+    assert_eq!(
+        new(REGULAR.to_vec(), 0, TextSize::pixels(257)),
+        FontError::Size(TextSize::pixels(257))
+    );
+    assert_eq!(new(vec![0; MAX_FONT_BYTES + 1], 0, TextSize::pixels(13)), FontError::TooLarge);
 }
 
 #[test]
 fn ever_new_characters_do_not_break_the_cache() {
-    let mut font = Font::new(REGULAR.to_vec(), 0, 8, ()).unwrap();
+    let mut font = Font::new(REGULAR.to_vec(), 0, TextSize::pixels(8), ()).unwrap();
     let before = font.width("abc");
     let many: String = ('\u{100}'..'\u{2000}').collect();
     font.width(&many);
@@ -97,11 +110,16 @@ fn without_a() -> Vec<u8> {
 #[test]
 fn a_missing_character_comes_from_another_font() {
     let asked = Arc::default();
-    let whole = Font::new(REGULAR.to_vec(), 0, 13, ()).unwrap();
+    let whole = Font::new(REGULAR.to_vec(), 0, TextSize::pixels(13), ()).unwrap();
     let mut whole = whole;
-    let mut font =
-        Font::new(without_a(), 0, 13, Offer(REGULAR.to_vec(), Arc::clone(&asked))).unwrap();
-    let mut alone = Font::new(without_a(), 0, 13, ()).unwrap();
+    let mut font = Font::new(
+        without_a(),
+        0,
+        TextSize::pixels(13),
+        Offer(REGULAR.to_vec(), Arc::clone(&asked)),
+    )
+    .unwrap();
+    let mut alone = Font::new(without_a(), 0, TextSize::pixels(13), ()).unwrap();
     assert_ne!(inked(&mut alone, "A"), inked(&mut whole, "A"));
     assert_eq!(font.width("BAB"), whole.width("BAB"));
     assert_eq!(inked(&mut font, "BAB"), inked(&mut whole, "BAB"));
@@ -115,8 +133,10 @@ fn a_missing_character_comes_from_another_font() {
 
 #[test]
 fn a_fallback_that_is_no_font_is_passed_over() {
-    let mut font = Font::new(without_a(), 0, 13, Offer(b"junk".to_vec(), Arc::default())).unwrap();
-    let mut alone = Font::new(without_a(), 0, 13, ()).unwrap();
+    let mut font =
+        Font::new(without_a(), 0, TextSize::pixels(13), Offer(b"junk".to_vec(), Arc::default()))
+            .unwrap();
+    let mut alone = Font::new(without_a(), 0, TextSize::pixels(13), ()).unwrap();
     assert_eq!(font.width("A"), alone.width("A"));
 }
 
@@ -134,7 +154,7 @@ proptest! {
             data[at] = byte;
         }
         data.truncate(keep);
-        if let Ok(mut font) = Font::new(data, 0, 13, ()) {
+        if let Ok(mut font) = Font::new(data, 0, TextSize::pixels(13), ()) {
             prop_assert!((0..=52).contains(&font.line_height()));
             prop_assert!((0..=26 * 104).contains(&font.width("abcdefghijklmnopqrstuvwxyz")));
             inked(&mut font, "The quick brown fox, 0123456789 @&%");

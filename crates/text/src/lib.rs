@@ -10,5 +10,5 @@ mod font;
 mod raster;
 mod sparse;
 
-pub use font::{Fallback, Font, FontError, MAX_FONT_BYTES};
+pub use font::{Fallback, Font, FontError, MAX_FONT_BYTES, TextSize};
 pub use sparse::Source;

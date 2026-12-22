@@ -4,7 +4,7 @@
 use paranoid_ui::theme::{CLASSIC, Theme};
 use paranoid_ui::{
     Button, Canvas, Color, Column, Entry, Event, FontFiles, Fonts, Id, Key, Label, Modifiers,
-    MouseButton, Panel, Picture, Point, Rect, Row, Size, Toggle, Ui, UiError, from_png,
+    MouseButton, Panel, Picture, Point, Rect, Row, Size, TextSize, Toggle, Ui, UiError, from_png,
 };
 use proptest::prelude::*;
 
@@ -40,7 +40,7 @@ struct Desk {
 )]
 impl Desk {
     fn new() -> Self {
-        let fonts = Fonts::from_files(FILES, 13);
+        let fonts = Fonts::from_files(FILES, TextSize::pixels(13));
         let canvas = Canvas::new(Size::new(300, 200)).unwrap();
         Self { ui: Ui::new(fonts.unwrap()).unwrap(), canvas }
     }
@@ -415,7 +415,7 @@ fn a_theme_changes_colours_and_measures_and_may_change_while_running() {
     assert_eq!([at(0), at(2), at(3)], [NIGHT.light, NIGHT.light, NIGHT.face]);
 
     // Switched to, or there from the start: the same picture.
-    let fonts = Fonts::from_files(FILES, 13).unwrap();
+    let fonts = Fonts::from_files(FILES, TextSize::pixels(13)).unwrap();
     let mut fresh = Desk { ui: Ui::with_theme(fonts, NIGHT).unwrap(), canvas: tall() };
     fill(&mut fresh.ui);
     fresh.show();

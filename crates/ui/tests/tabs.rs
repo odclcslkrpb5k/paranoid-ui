@@ -5,8 +5,8 @@ use std::time::Duration;
 use paranoid_ui::theme::CLASSIC;
 use paranoid_ui::{
     App, Button, Canvas, Color, Column, Desktop, Event, FontFiles, Fonts, Id, Key, Label,
-    Modifiers, MouseButton, Panel, Point, Program, Progress, Rect, Size, TabBar, TabId, Ui,
-    UiError, Window, WindowId,
+    Modifiers, MouseButton, Panel, Point, Program, Progress, Rect, Size, TabBar, TabId, TextSize,
+    Ui, UiError, Window, WindowId,
 };
 use proptest::prelude::*;
 
@@ -41,7 +41,7 @@ struct Desk {
 )]
 impl Desk {
     fn new(titles: &[&str]) -> Self {
-        let mut ui = Ui::new(Fonts::from_files(FILES, 13).unwrap()).unwrap();
+        let mut ui = Ui::new(Fonts::from_files(FILES, TextSize::pixels(13)).unwrap()).unwrap();
         let bar = TabBar::new()
             .on_select(Message::Selected)
             .on_close(Message::Close)
@@ -298,7 +298,7 @@ impl App for Nothing {
 
 #[test]
 fn every_window_follows_the_fonts_and_habits_of_the_desktop() {
-    let fonts = |pixels| Fonts::from_files(FILES, pixels).unwrap();
+    let fonts = |pixels| Fonts::from_files(FILES, TextSize::pixels(pixels)).unwrap();
     let mut program: Program<Message> = Program::new(fonts(13), CLASSIC).unwrap();
     let open = |program: &mut Program<Message>| {
         let build = |ui: &mut Ui<Message>| ui.add(ui.root(), Label::new("Some text"));
@@ -368,7 +368,11 @@ proptest! {
                     }
                 }
                 Step::Wait(time) => desk.ui.advance(Duration::from_millis(time.into())),
-                Step::Size(w) => desk.canvas = Canvas::new(Size::new(w, 120)).unwrap(),
+                // A window gets an empty canvas only with a new size.
+                Step::Size(w) if w != desk.canvas.size().w() => {
+                    desk.canvas = Canvas::new(Size::new(w, 120)).unwrap();
+                }
+                Step::Size(_) => {}
             }
             desk.show();
             let all = Rect::of(desk.canvas.size());

@@ -1,13 +1,13 @@
 //! Shortened and wrapped text, measured with a real font.
 
-use paranoid_ui_text::Font;
+use paranoid_ui_text::{Font, TextSize};
 use proptest::prelude::*;
 
 const REGULAR: &[u8] = include_bytes!("../../../fixtures/fonts/LiberationSans-Regular.ttf");
 
 #[expect(clippy::unwrap_used, reason = "a test helper: a panic is the failure")]
 fn font() -> Font {
-    Font::new(REGULAR.to_vec(), 0, 13, ()).unwrap()
+    Font::new(REGULAR.to_vec(), 0, TextSize::pixels(13), ()).unwrap()
 }
 
 #[test]

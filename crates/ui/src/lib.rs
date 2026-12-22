@@ -28,6 +28,7 @@ pub use paranoid_ui_base::{
     Offer, Point, Rect, Selection, Size, TEXT, Want,
 };
 pub use paranoid_ui_image::{ImageError, from_png};
+pub use paranoid_ui_text::TextSize;
 pub use program::{
     App, Ended, KeepAlive, Moment, Opening, Order, Program, Proxy, Window, WindowId,
 };

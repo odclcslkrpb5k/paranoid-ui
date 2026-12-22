@@ -88,18 +88,20 @@ Its session's requirements, in [quoin.md](quoin.md), set the order.
 - **M3, for Quoin's first usable version, done:** tabs, which can be dragged, closed and scrolled; a
   progress bar; an information bar (`Panel::notice`); fractions of a wheel's step; the desktop's font,
   size, resolution and double click.
-- **M3.5, for its switch:** drag and drop in and out (XDND), launch tokens and startup notification,
-  tooltips, text to select and not edit, underlined letters in dialogs.
+- **M3.5, for its switch:** drag and drop in and out ([design](drag.md)), launch tokens and
+  startup notification, tooltips, text to select and not edit, underlined letters in dialogs.
 - **M4, Jackstay:** a number field, a list, popup windows with grabs.
 - **M5, Galley:** a file dialog, text that wraps and mixes styles.
 
 ## Known gaps
 
 - What a program copied is gone when it ends, unless a clipboard manager keeps it.
-- Fractions of a wheel's step have been tested only as numbers: Xvfb has no device that sends them.
+- Xvfb has no device that scrolls in fractions of a step. Quoin's session tried a touchpad on the
+  owner's desktop (2026-12-22): no step counted twice. A mouse wheel with fine steps is untried.
 - No dead keys or input methods; the first users do not need them (owner, 2026-12-22). Legacy keysyms outside Latin-1 type nothing.
 - No kerning, no right-to-left text.
-- The desktop's choices for smoothing and hinting text are not followed.
+- The desktop's choices for smoothing and hinting text are not followed. With light hinting, GTK's
+  usual, a few letters are a pixel wider there.
 - No accessibility interface.
 - A picture is drawn at its own size only: nothing scales one yet.
 - No fuzz target yet (TS-16). Damaged fonts are covered by a property test only. Fonts are parsed

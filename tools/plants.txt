@@ -48,6 +48,8 @@ guard_ignored|tests|FAIL .*a_guard_keeps_the_program
 late_window_takes_keyboard|tests|FAIL .*a_program_without_a_window_opens_one
 handle_of_another_window|tests|FAIL .*a_handle_of_one_window_finds_nothing
 wheel_loses_its_rest|tests|FAIL .*fractions_of_a_step_add_up
+drift_scrolls_back|tests|FAIL .*fingers_that_drift_sideways
+size_in_whole_pixels|tests|FAIL .*a_size_between_whole_pixels
 settings_length_trusted|tests|FAIL .*settings_cut_short_anywhere_are_none
 drag_jumps_early|tests|FAIL .*a_tab_is_dragged_past_the_middle
 page_left_showing|tests|FAIL .*a_press_selects_a_tab_and_shows_its_page_alone

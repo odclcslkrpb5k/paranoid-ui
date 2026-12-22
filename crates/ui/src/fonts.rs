@@ -11,7 +11,7 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use paranoid_ui_base::Desktop;
-use paranoid_ui_text::{Fallback, Font, FontError, MAX_FONT_BYTES, Source};
+use paranoid_ui_text::{Fallback, Font, FontError, MAX_FONT_BYTES, Source, TextSize};
 
 /// Regular for most text, bold for buttons, italic for what is disabled, and bold italic for an
 /// application's own drawing.
@@ -55,8 +55,7 @@ impl From<FontError> for FontsError {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FontChoice {
     pub family: String,
-    /// Pixels per em. 13 is 10 points at 96 dots per inch.
-    pub pixels: u16,
+    pub size: TextSize,
 }
 
 /// The words of a font's name that are its style and not its family, as Pango writes them. The
@@ -111,7 +110,7 @@ impl FontChoice {
             Length::Points(points) => points * f64::from(dpi) / 1024.0 / 72.0,
             Length::Pixels(pixels) => pixels,
         };
-        Self { family, pixels: whole(pixels.clamp(6.0, 96.0).round()) }
+        Self { family, size: TextSize::parts(whole((pixels.clamp(6.0, 96.0) * 64.0).round())) }
     }
 }
 
@@ -135,7 +134,7 @@ fn size(word: &str) -> Option<Length> {
     clippy::as_conversions,
     clippy::cast_possible_truncation,
     clippy::cast_sign_loss,
-    reason = "clamped to 6..=96 first; NaN becomes 0, which is refused as a size"
+    reason = "clamped to 6..=96 pixels first; NaN becomes 0, which is refused as a size"
 )]
 fn whole(value: f64) -> u16 {
     value as u16
@@ -151,17 +150,17 @@ pub struct FontFiles<'a> {
 }
 
 impl Fonts {
-    /// The styles from font files alone, at `pixels` per em. A character they lack shows as their
+    /// The styles from font files alone, at one size. A character they lack shows as their
     /// sign for one. For tests, whose text must look the same on every machine.
     ///
     /// # Errors
     /// When one of them is no font, or the size is out of range.
-    pub fn from_files(files: FontFiles<'_>, pixels: u16) -> Result<Self, FontsError> {
+    pub fn from_files(files: FontFiles<'_>, size: TextSize) -> Result<Self, FontsError> {
         Ok(Self {
-            regular: Font::new(files.regular, 0, pixels, ())?,
-            bold: Font::new(files.bold, 0, pixels, ())?,
-            italic: Font::new(files.italic, 0, pixels, ())?,
-            bold_italic: Font::new(files.bold_italic, 0, pixels, ())?,
+            regular: Font::new(files.regular, 0, size, ())?,
+            bold: Font::new(files.bold, 0, size, ())?,
+            italic: Font::new(files.italic, 0, size, ())?,
+            bold_italic: Font::new(files.bold_italic, 0, size, ())?,
             generation: next_generation(),
         })
     }
@@ -173,7 +172,7 @@ impl Fonts {
     ///
     /// # Errors
     /// When fontconfig is not installed, or the font it names first cannot be read.
-    pub fn system(family: &str, pixels: u16) -> Result<Self, FontsError> {
+    pub fn system(family: &str, size: TextSize) -> Result<Self, FontsError> {
         // These four mean something else in a fontconfig pattern.
         let family: String = family.chars().filter(|c| !r"\:-,".contains(*c)).collect();
         let ask = |style: &str| {
@@ -201,7 +200,7 @@ impl Fonts {
             })?;
             let data = read(&first.path).map_err(|why| FontsError::Read(first.path, why))?;
             let others = Others(choices.collect());
-            Ok::<_, FontsError>(Font::new(data, first.index, pixels, others)?)
+            Ok::<_, FontsError>(Font::new(data, first.index, size, others)?)
         });
         Ok(Self {
             regular: regular?,
@@ -326,21 +325,24 @@ mod tests {
         let choice = |font: Option<&str>, dpi| {
             let font = font.map(str::to_owned);
             let choice = FontChoice::of_desktop(&Desktop { font, dpi, ..Desktop::default() });
-            (choice.family, choice.pixels)
+            (choice.family, choice.size)
         };
-        let expect = |family: &str, pixels| (family.to_owned(), pixels);
+        let expect = |family: &str, parts| (family.to_owned(), TextSize::parts(parts));
         let dpi = |dpi: u32| Some(dpi * 1024);
-        assert_eq!(choice(Some("Inclusive Sans 10"), dpi(96)), expect("Inclusive Sans", 13));
-        assert_eq!(choice(Some("Noto Sans Bold Italic 9.5"), dpi(120)), expect("Noto Sans", 16));
-        assert_eq!(choice(Some("Cantarell, 15px"), dpi(200)), expect("Cantarell", 15));
-        assert_eq!(choice(Some("Sans"), None), expect("Sans", 13));
-        assert_eq!(choice(None, None), expect("sans-serif", 13));
+        assert_eq!(choice(Some("Inclusive Sans 10"), dpi(96)), expect("Inclusive Sans", 853));
+        assert_eq!(choice(Some("Noto Sans Bold Italic 9.5"), dpi(120)), expect("Noto Sans", 1013));
+        assert_eq!(choice(Some("Cantarell, 15px"), dpi(200)), expect("Cantarell", 960));
+        assert_eq!(choice(Some("Sans"), None), expect("Sans", 853));
+        assert_eq!(choice(None, None), expect("sans-serif", 853));
         // A family may be named like a style, or end in a number.
-        assert_eq!(choice(Some("Black 11"), dpi(96)), expect("Black", 15));
-        assert_eq!(choice(Some("Source Sans 3 12"), dpi(96)), expect("Source Sans 3", 16));
+        assert_eq!(choice(Some("Black 11"), dpi(96)), expect("Black", 939));
+        assert_eq!(choice(Some("Source Sans 3 12"), dpi(96)), expect("Source Sans 3", 1024));
         for odd in ["", " ", "12", "Sans 1e999", "Sans 0", "Sans 0.001"] {
-            let (family, pixels) = choice(Some(odd), Some(u32::MAX));
-            assert!(!family.is_empty() && (6..=96).contains(&pixels), "{odd:?} {family} {pixels}");
+            let (family, size) = choice(Some(odd), Some(u32::MAX));
+            assert!(
+                !family.is_empty() && (TextSize::pixels(6)..=TextSize::pixels(96)).contains(&size),
+                "{odd:?} {family} {size:?}"
+            );
         }
     }
 

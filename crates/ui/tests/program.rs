@@ -6,8 +6,8 @@ use std::thread;
 use paranoid_ui::theme::CLASSIC;
 use paranoid_ui::{
     App, Button, ClipboardAsk, Dialog, Ended, Entry, Event, FontFiles, Fonts, Got, Key, Label,
-    Modifiers, Moment, MouseButton, Offer, Opening, Order, Point, Program, Size, TEXT, UiError,
-    Want, Window, WindowId,
+    Modifiers, Moment, MouseButton, Offer, Opening, Order, Point, Program, Size, TEXT, TextSize,
+    UiError, Want, Window, WindowId,
 };
 
 const FILES: FontFiles<'static> = FontFiles {
@@ -78,7 +78,7 @@ struct Desk {
 #[expect(clippy::unwrap_used, reason = "test helpers: a panic is the failure")]
 impl Desk {
     fn new() -> Self {
-        let fonts = Fonts::from_files(FILES, 13).unwrap();
+        let fonts = Fonts::from_files(FILES, TextSize::pixels(13)).unwrap();
         Self { program: Program::new(fonts, CLASSIC).unwrap(), log: Log::default() }
     }
 

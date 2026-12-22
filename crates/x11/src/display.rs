@@ -660,16 +660,14 @@ impl Display {
             X::XinputMotion(e) => {
                 let at = fixed(e.event_x, e.event_y);
                 let wheels = self.wheels.get_or_insert_default();
-                let scrolled = wheels.moved(e.sourceid, &e.valuator_mask, &e.axisvalues);
-                if scrolled.is_empty() || !self.windows.contains_key(&e.event) {
-                    (e.event, Some(Event::PointerMoved(at)))
-                } else {
+                match wheels.moved(e.sourceid, &e.valuator_mask, &e.axisvalues, e.time) {
+                    None => (e.event, Some(Event::PointerMoved(at))),
                     // Scrolling does not move the pointer.
-                    self.used(e.event, e.time)?;
-                    let (id, held) = (WindowId(e.event), held(&e.mods));
-                    let events = scrolled.into_iter().map(|(_, by)| Event::Wheel(at, by, held));
-                    self.ready.extend(events.map(|event| Incoming::Window(id, event)));
-                    return Ok(None);
+                    Some(0) => return Ok(None),
+                    Some(by) => {
+                        self.used(e.event, e.time)?;
+                        (e.event, Some(Event::Wheel(at, by, held(&e.mods))))
+                    }
                 }
             }
             X::XinputEnter(_) => {

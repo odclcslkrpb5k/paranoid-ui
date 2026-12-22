@@ -2,6 +2,7 @@
 //! its wheel or the fingers on a touchpad have gone since some start, and the server adds a button press
 //! for each whole step for programs that know no better.
 
+use std::cmp::Reverse;
 use std::collections::BTreeMap;
 
 use x11rb::protocol::xinput::{DeviceClass, DeviceClassData, Fp3232, ScrollType, XIDeviceInfo};
@@ -11,6 +12,26 @@ const PARTS: f64 = 120.0;
 
 /// More than this many steps between two events is no turn of a wheel but a new start.
 const MAX_STEPS: f64 = 100.0;
+
+/// Scrolling after this many milliseconds of none is a new gesture.
+const PAUSE: u32 = 150;
+
+/// This much the other way, in 120ths, and the user means it.
+const TURN: u32 = 120;
+
+/// Fingers that move down a touchpad drift sideways too. One way leads, and what goes the other is
+/// dropped until it outweighs the lead.
+#[derive(Clone, Copy, Debug)]
+struct Gesture {
+    device: u16,
+    lead: Way,
+    /// How far it went that way.
+    led: u32,
+    /// How much further it has since gone the other way than this one.
+    rival: u32,
+    /// When it last scrolled, by the server's clock.
+    time: u32,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Way {
@@ -31,7 +52,10 @@ struct Axis {
 
 /// The scroll valuators of every device, by the device and the number of the valuator.
 #[derive(Debug, Default)]
-pub(crate) struct Wheels(BTreeMap<(u16, u16), Axis>);
+pub(crate) struct Wheels {
+    axes: BTreeMap<(u16, u16), Axis>,
+    gesture: Option<Gesture>,
+}
 
 impl Wheels {
     pub(crate) fn new(devices: &[XIDeviceInfo]) -> Self {
@@ -44,7 +68,7 @@ impl Wheels {
 
     /// Takes note of what a device has now.
     pub(crate) fn learn(&mut self, device: u16, classes: &[DeviceClass]) {
-        self.0.retain(|(known, _), _| *known != device);
+        self.axes.retain(|(known, _), _| *known != device);
         for class in classes {
             let DeviceClassData::Scroll(scroll) = &class.data else {
                 continue;
@@ -57,32 +81,75 @@ impl Wheels {
             let increment = real(scroll.increment);
             if increment.abs() > f64::EPSILON {
                 let axis = Axis { way, increment, last: None, rest: 0.0 };
-                self.0.insert((device, scroll.number), axis);
+                self.axes.insert((device, scroll.number), axis);
             }
         }
     }
 
     /// The pointer has been where nobody told of its scrolling.
     pub(crate) fn forget(&mut self) {
-        for axis in self.0.values_mut() {
+        self.gesture = None;
+        for axis in self.axes.values_mut() {
             (axis.last, axis.rest) = (None, 0.0);
         }
     }
 
-    /// How far a movement of the pointer scrolled each way, in 120ths of a step. `mask` says which
+    /// How far a movement of the pointer scrolled, in 120ths of a step. `mask` says which
     /// valuators changed, a bit for each, and `values` has those in order.
+    ///
+    /// `None` when it did not scroll at all, and 0 for scrolling that is not meant.
     pub(crate) fn moved(
         &mut self,
         device: u16,
         mask: &[u32],
         values: &[Fp3232],
-    ) -> Vec<(Way, i32)> {
+        time: u32,
+    ) -> Option<i32> {
+        let mut moved = self.turned(device, mask, values);
+        // Of one event, too, the larger part leads.
+        moved.sort_by_key(|&(_, by)| Reverse(by.unsigned_abs()));
+        let is_scroll = !moved.is_empty();
+        let mut sum = 0_i32;
+        for (way, by) in moved {
+            if self.leads(device, way, by, time) {
+                sum = sum.saturating_add(by);
+            }
+        }
+        is_scroll.then_some(sum)
+    }
+
+    /// Whether this is the way the fingers mean to go.
+    fn leads(&mut self, device: u16, way: Way, by: i32, time: u32) -> bool {
+        let by = by.unsigned_abs();
+        let new = Gesture { device, lead: way, led: by, rival: 0, time };
+        let goes_on =
+            |last: &Gesture| last.device == device && time.wrapping_sub(last.time) < PAUSE;
+        let Some(mut gesture) = self.gesture.filter(goes_on) else {
+            self.gesture = Some(new);
+            return true;
+        };
+        gesture.time = time;
+        if gesture.lead == way {
+            gesture.led = gesture.led.saturating_add(by);
+            gesture.rival = gesture.rival.saturating_sub(by);
+        } else {
+            gesture.rival = gesture.rival.saturating_add(by);
+            if gesture.rival >= gesture.led.min(TURN) {
+                gesture = Gesture { led: gesture.rival, ..new };
+            }
+        }
+        self.gesture = Some(gesture);
+        gesture.lead == way
+    }
+
+    /// How far each scroll valuator went.
+    fn turned(&mut self, device: u16, mask: &[u32], values: &[Fp3232]) -> Vec<(Way, i32)> {
         let bits = mask.iter().flat_map(|word| (0..32).map(move |bit| word >> bit & 1 == 1));
         let numbers =
             (0..=u16::MAX).zip(bits).filter_map(|(number, is_set)| is_set.then_some(number));
         let mut moved = Vec::new();
         for (number, &value) in numbers.zip(values) {
-            let Some(axis) = self.0.get_mut(&(device, number)) else {
+            let Some(axis) = self.axes.get_mut(&(device, number)) else {
                 continue;
             };
             let value = real(value);
@@ -157,7 +224,7 @@ mod tests {
     }
 
     fn down(wheels: &mut Wheels, value: f64) -> Vec<(Way, i32)> {
-        wheels.moved(9, &[0b1000], &[fixed(value)])
+        wheels.turned(9, &[0b1000], &[fixed(value)])
     }
 
     #[test]
@@ -180,13 +247,13 @@ mod tests {
         // Valuators 0 and 1 are the pointer's place.
         let place = [fixed(5.0), fixed(6.0)];
         let all = |right, down| [place[0], place[1], fixed(right), fixed(down)];
-        assert_eq!(wheels.moved(9, &[0b1111], &all(0.0, 0.0)), []);
-        let moved = wheels.moved(9, &[0b1111], &all(15.0, 30.0));
+        assert_eq!(wheels.turned(9, &[0b1111], &all(0.0, 0.0)), []);
+        let moved = wheels.turned(9, &[0b1111], &all(15.0, 30.0));
         assert_eq!(moved, [(Way::Horizontal, -120), (Way::Vertical, 240)]);
-        assert_eq!(wheels.moved(9, &[0b0011], &place), []);
-        assert_eq!(wheels.moved(8, &[0b1000], &[fixed(9.0)]), [], "another device");
-        assert_eq!(wheels.moved(9, &[0, 1], &[fixed(9.0)]), [], "valuator 32");
-        assert_eq!(wheels.moved(9, &[!0], &[]), [], "a mask with no values");
+        assert_eq!(wheels.turned(9, &[0b0011], &place), []);
+        assert_eq!(wheels.turned(8, &[0b1000], &[fixed(9.0)]), [], "another device");
+        assert_eq!(wheels.turned(9, &[0, 1], &[fixed(9.0)]), [], "valuator 32");
+        assert_eq!(wheels.turned(9, &[!0], &[]), [], "a mask with no values");
     }
 
     #[test]
@@ -212,5 +279,48 @@ mod tests {
         let class = DeviceClass { len: 6, sourceid: 9, data: DeviceClassData::Scroll(scroll) };
         wheels.learn(9, &[class]);
         assert_eq!([down(&mut wheels, 0.0), down(&mut wheels, 50.0)].concat(), []);
+    }
+
+    /// What of a gesture gets through. Each event is a way, how far, and the milliseconds since the
+    /// last.
+    fn led(events: &[(Way, i32, u32)]) -> Vec<i32> {
+        let mut wheels = Wheels::default();
+        // The clock runs over within the gesture.
+        let mut time = u32::MAX - 5;
+        let through = events.iter().map(|&(way, by, after)| {
+            time = time.wrapping_add(after);
+            if wheels.leads(9, way, by, time) { by } else { 0 }
+        });
+        through.collect()
+    }
+
+    #[test]
+    fn fingers_that_drift_sideways_do_not_scroll_back() {
+        use Way::{Horizontal as H, Vertical as V};
+        // Both recorded on a touchpad, by Quoin's session.
+        assert_eq!(led(&[(V, 92, 0), (H, -14, 7), (V, 17, 7)]), [92, 0, 17]);
+        let second = [(V, -155, 0), (H, 60, 7), (V, -148, 7), (V, -70, 7)];
+        assert_eq!(led(&second), [-155, 0, -148, -70]);
+        // Drift that comes first leads only until the fingers have really moved.
+        assert_eq!(led(&[(H, 5, 0), (V, 40, 7), (H, 6, 7), (V, 40, 7)]), [5, 40, 0, 40]);
+    }
+
+    #[test]
+    fn a_swipe_the_other_way_is_followed() {
+        use Way::{Horizontal as H, Vertical as V};
+        let turn = [(V, 500, 0), (H, 50, 7), (H, 50, 7), (H, 50, 7), (H, 50, 7), (V, 9, 7)];
+        assert_eq!(led(&turn), [500, 0, 0, 50, 50, 0], "once it has gone a step");
+        assert_eq!(led(&[(V, 500, 0), (H, 50, 150)]), [500, 50], "or after a pause");
+        // A wheel that also tilts does so in whole steps, and none is lost.
+        assert_eq!(led(&[(V, 120, 0), (H, 120, 9), (V, -120, 9)]), [120, 120, -120]);
+    }
+
+    #[test]
+    fn of_one_event_the_larger_part_counts() {
+        let mut wheels = wheels();
+        let both = |right, down| [fixed(right), fixed(down)];
+        assert_eq!(wheels.moved(9, &[0b1100], &both(0.0, 0.0), 0), None);
+        assert_eq!(wheels.moved(9, &[0b1100], &both(-1.0, 15.0), 9), Some(120));
+        assert_eq!(wheels.moved(9, &[0b0100], &[fixed(-2.0)], 18), Some(0), "drift, and no move");
     }
 }

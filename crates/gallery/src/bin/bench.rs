@@ -3,7 +3,7 @@
 
 use std::time::Instant;
 
-use paranoid_ui::{Fonts, Measure, TextStyle};
+use paranoid_ui::{Fonts, Measure, TextSize, TextStyle};
 
 #[expect(clippy::print_stdout, reason = "printing is all this program does")]
 fn say(what: &str, start: Instant) {
@@ -12,7 +12,7 @@ fn say(what: &str, start: Instant) {
 
 fn main() -> Result<(), paranoid_ui::FontsError> {
     let start = Instant::now();
-    let mut fonts = Fonts::system("sans-serif", 13)?;
+    let mut fonts = Fonts::system("sans-serif", TextSize::pixels(13))?;
     say("finding and opening four fonts", start);
 
     let names: Vec<String> = (0..100_000_u32)

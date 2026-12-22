@@ -5,7 +5,7 @@ use std::time::Duration;
 use paranoid_ui::theme::CLASSIC;
 use paranoid_ui::{
     Button, Canvas, ClipboardAsk, Entry, Event, FontFiles, Fonts, Got, Id, Key, Menu, MenuItem,
-    Modifiers, MouseButton, Offer, Point, PopupId, Rect, Selection, Size, TEXT, Ui, Want,
+    Modifiers, MouseButton, Offer, Point, PopupId, Rect, Selection, Size, TEXT, TextSize, Ui, Want,
 };
 use proptest::prelude::*;
 
@@ -58,7 +58,7 @@ const fn item(n: i32) -> Point {
 #[expect(clippy::unwrap_used, reason = "test helpers: a panic is the failure")]
 impl Desk {
     fn new() -> Self {
-        let ui = Ui::new(Fonts::from_files(FILES, 13).unwrap()).unwrap();
+        let ui = Ui::new(Fonts::from_files(FILES, TextSize::pixels(13)).unwrap()).unwrap();
         Self { ui, canvas: Canvas::new(Size::new(300, 200)).unwrap() }
     }
 

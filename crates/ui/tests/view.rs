@@ -5,8 +5,8 @@ use std::time::Duration;
 use paranoid_ui::theme::CLASSIC;
 use paranoid_ui::{
     Axis, Button, Canvas, Color, Context, Event, FontFiles, Fonts, Id, Key, Measure, Modifiers,
-    MouseButton, Painter, Point, Rect, Response, Scroll, Size, TextStyle, Ui, UiError, View,
-    ViewEvent,
+    MouseButton, Painter, Point, Rect, Response, Scroll, Size, TextSize, TextStyle, Ui, UiError,
+    View, ViewEvent,
 };
 use proptest::prelude::*;
 
@@ -202,7 +202,7 @@ struct Desk {
 #[expect(clippy::unwrap_used, reason = "test helpers: a panic is the failure")]
 impl Desk {
     fn new(rows: Rows) -> Self {
-        let mut ui = Ui::new(Fonts::from_files(FILES, 13).unwrap()).unwrap();
+        let mut ui = Ui::new(Fonts::from_files(FILES, TextSize::pixels(13)).unwrap()).unwrap();
         let rows = ui.add_view(ui.root(), rows, Size::new(50, 50)).unwrap();
         let mut desk = Self { ui, canvas: Canvas::new(SCREEN).unwrap(), rows };
         desk.show();

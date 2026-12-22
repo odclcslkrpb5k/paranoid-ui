@@ -158,7 +158,7 @@ impl Screen {
         let chosen = self.font.clone().unwrap_or_else(|| FontChoice::of_desktop(desktop));
         if chosen != self.chosen {
             // With a font that cannot be had, the program keeps the one it has.
-            if let Ok(fonts) = Fonts::system(&chosen.family, chosen.pixels) {
+            if let Ok(fonts) = Fonts::system(&chosen.family, chosen.size) {
                 program.set_fonts(fonts);
             }
             self.chosen = chosen;
@@ -280,7 +280,7 @@ pub fn run<A: App>(
     let mut display = Display::connect(None)?;
     let desktop = display.desktop()?;
     let chosen = font.clone().unwrap_or_else(|| FontChoice::of_desktop(&desktop));
-    let fonts = Fonts::system(&chosen.family, chosen.pixels)?;
+    let fonts = Fonts::system(&chosen.family, chosen.size)?;
     let mut program = Program::new(fonts, theme).map_err(RunError::Wake)?;
     program.set_desktop(&desktop);
     let mut screen = Screen {

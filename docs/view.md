@@ -40,6 +40,7 @@ to draw again, everything to draw again, a new layout, timers, a bell.
 - **The view owns the position.** The scrollbar is a picture of `scroll()`, and moving it sends
   `ScrollTo`. Its lengths are `i64`. The axis may change while running, and the bar moves with it.
 - **The wheel has no direction:** either wheel gives 120ths of a step, positive for further on.
+  Of two fingers on a touchpad, the way they mostly go counts, and what they drift aside is dropped.
 
 ## Pointer
 

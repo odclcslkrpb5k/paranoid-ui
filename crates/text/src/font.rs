@@ -21,11 +21,34 @@ const MAX_PIXELS: u16 = 256;
 /// it without end.
 const MAX_CACHED: usize = 4096;
 
+/// How large text is, in 64ths of a pixel per em: 10 points at 96 dots per inch are 13 pixels and a
+/// third, and a line of whole pixels would be one too low.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct TextSize(u16);
+
+impl TextSize {
+    /// Pixels per em. More than there can be becomes the most there can be, which no font takes.
+    #[must_use]
+    pub const fn pixels(pixels: u16) -> Self {
+        Self(pixels.saturating_mul(64))
+    }
+
+    /// 64ths of a pixel per em.
+    #[must_use]
+    pub const fn parts(parts: u16) -> Self {
+        Self(parts)
+    }
+
+    fn real(self) -> f32 {
+        f32::from(self.0) / 64.0
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FontError {
     TooLarge,
     /// Pixels per em must be 1 to 256.
-    Size(u16),
+    Size(TextSize),
     /// Not a font, or not one with this face.
     Unreadable,
 }
@@ -34,7 +57,9 @@ impl fmt::Display for FontError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::TooLarge => write!(f, "the font file is over {MAX_FONT_BYTES} bytes"),
-            Self::Size(size) => write!(f, "a text size of {size} is not 1 to {MAX_PIXELS} pixels"),
+            Self::Size(size) => {
+                write!(f, "a text size of {} is not 1 to {MAX_PIXELS} pixels", size.real())
+            }
             Self::Unreadable => f.write_str("the font file cannot be read"),
         }
     }
@@ -92,11 +117,11 @@ struct Face {
 }
 
 impl Face {
-    fn new(data: Data, index: u32, pixels: u16) -> Result<(Self, i32, i32), FontError> {
+    fn new(data: Data, index: u32, text: TextSize) -> Result<(Self, i32, i32), FontError> {
         if data.bytes().len() > MAX_FONT_BYTES {
             return Err(FontError::TooLarge);
         }
-        let size = Size::new(f32::from(pixels));
+        let size = Size::new(text.real());
         let font =
             FontRef::from_index(data.bytes(), index).map_err(|_broken| FontError::Unreadable)?;
         let metrics = font.metrics(size, LocationRef::default());
@@ -112,7 +137,7 @@ impl Face {
             HintingInstance::new(&font.outline_glyphs(), size, LocationRef::default(), options)
                 .ok();
         // A line is never taller than four times its text, whatever the font says.
-        let limit = f32::from(pixels) * 2.0;
+        let limit = text.real() * 2.0;
         let ascent = signed(metrics.ascent.clamp(0.0, limit).ceil());
         let descent = signed((-metrics.descent).clamp(0.0, limit).ceil());
         Ok((Self { data, index, size, hinting }, ascent, descent))
@@ -158,7 +183,7 @@ impl Face {
 
 /// One style of text at one size, with other fonts for the characters its own lacks.
 pub struct Font {
-    pixels: u16,
+    size: TextSize,
     ascent: i32,
     descent: i32,
     /// The font itself, then each fallback in the order it was needed.
@@ -171,27 +196,27 @@ pub struct Font {
 
 impl fmt::Debug for Font {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Font").field("pixels", &self.pixels).finish_non_exhaustive()
+        f.debug_struct("Font").field("size", &self.size).finish_non_exhaustive()
     }
 }
 
 impl Font {
-    /// Reads face number `face` (0 unless the file is a collection) at `pixels` per em.
+    /// Reads face number `face` (0 unless the file is a collection) at one size.
     ///
     /// # Errors
     /// When the file is too large or no font, or the size is out of range.
     pub fn new(
         data: impl Into<Arc<[u8]>>,
         face: u32,
-        pixels: u16,
+        size: TextSize,
         fallback: impl Fallback + 'static,
     ) -> Result<Self, FontError> {
-        if !(1..=MAX_PIXELS).contains(&pixels) {
-            return Err(FontError::Size(pixels));
+        if !(TextSize::pixels(1)..=TextSize::pixels(MAX_PIXELS)).contains(&size) {
+            return Err(FontError::Size(size));
         }
-        let (face, ascent, descent) = Face::new(Data::Whole(data.into()), face, pixels)?;
+        let (face, ascent, descent) = Face::new(Data::Whole(data.into()), face, size)?;
         Ok(Self {
-            pixels,
+            size,
             ascent,
             descent,
             faces: vec![face],
@@ -240,7 +265,7 @@ impl Font {
             }
             let next = pen.saturating_add(self.advance(c));
             // An em is room enough for what a glyph shows outside its own advance.
-            let reach = next.saturating_add(self.pixels.into());
+            let reach = next.saturating_add(self.size.0.div_ceil(64).into());
             if reach > canvas.clip().x()
                 && let Some(drawn) = self.drawn(c)
             {
@@ -288,7 +313,7 @@ impl Font {
         if self.faces.len() < MAX_FACES
             && let Some((source, index)) = self.fallback.find(c)
             && let Ok(font) = Sparse::new(source, index, MAX_FONT_BYTES)
-            && let Ok((face, ..)) = Face::new(Data::Parts(font), index, self.pixels)
+            && let Ok((face, ..)) = Face::new(Data::Parts(font), index, self.size)
             && let Some(id) = face.id(c)
         {
             self.faces.push(face);
@@ -326,9 +351,11 @@ mod tests {
         let count = Arc::new(AtomicUsize::new(0));
         let source = Counted(data.to_vec(), Arc::clone(&count));
         let parts = Sparse::new(Box::new(source), index, MAX_FONT_BYTES).unwrap();
-        let (mut parts, ascent, descent) = Face::new(Data::Parts(parts), index, 16).unwrap();
+        let (mut parts, ascent, descent) =
+            Face::new(Data::Parts(parts), index, TextSize::pixels(16)).unwrap();
         let before = count.load(Ordering::Relaxed);
-        let (mut whole, up, down) = Face::new(Data::Whole(data.into()), index, 16).unwrap();
+        let (mut whole, up, down) =
+            Face::new(Data::Whole(data.into()), index, TextSize::pixels(16)).unwrap();
         assert_eq!((ascent, descent), (up, down));
         // The one setting that differs on purpose.
         let font = FontRef::from_index(data, index).unwrap();
