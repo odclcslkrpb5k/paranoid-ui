@@ -122,6 +122,8 @@ impl Side {
                 Incoming::Window(..) | Incoming::Desktop(_) => {}
             }
         }
+        // It waits for an answer, so the server has read whatever this side said.
+        self.display.desktop().unwrap();
     }
 
     fn drag(&mut self, number: u64) {
@@ -140,6 +142,18 @@ fn taken(format: &str) -> Got {
     Got::Data { format: format.into(), bytes: data(format) }
 }
 
+/// Connects, once the server listens: it names its display a moment before.
+fn connect(name: &str) -> RustConnection {
+    let start = Instant::now();
+    loop {
+        match RustConnection::connect(Some(name)) {
+            Ok((x, _)) => return x,
+            Err(why) => assert!(start.elapsed() < PATIENCE, "{why}"),
+        }
+        sleep(Duration::from_millis(5));
+    }
+}
+
 /// Another program, by hand.
 struct Raw {
     x: RustConnection,
@@ -150,7 +164,7 @@ struct Raw {
 #[expect(clippy::unwrap_used, clippy::expect_used, reason = "test helpers: a panic is the failure")]
 impl Raw {
     fn new(server: &Server) -> Self {
-        let (x, _) = RustConnection::connect(Some(&server.1)).unwrap();
+        let x = connect(&server.1);
         let root = x.setup().roots.first().unwrap().root;
         Self { x, root, now: Cell::new(0) }
     }

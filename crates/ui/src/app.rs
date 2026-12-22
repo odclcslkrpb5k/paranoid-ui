@@ -13,6 +13,7 @@ use paranoid_ui_x11::{
 use crate::clipboard::ClipboardAsk;
 use crate::drag::DragPlan;
 use crate::fonts::{FontChoice, Fonts, FontsError};
+use crate::launch::{Launch, VARIABLES};
 use crate::menu::PopupId;
 use crate::program::{App, Moment, Opening, Order, Program, WindowId};
 use crate::theme::{CLASSIC, Theme};
@@ -109,6 +110,8 @@ struct Screen {
     last_read: u64,
     /// What follows the pointer in a drag, with whether it has to be drawn.
     dragged: Option<(Shown, Canvas, bool)>,
+    /// Tokens for the program, by the number it asked under.
+    tokens: Vec<(u64, String)>,
 }
 
 impl Screen {
@@ -159,6 +162,12 @@ impl Screen {
                 self.dragged = panel.zip(picture).map(|(panel, picture)| (panel, picture, true));
             }
             Order::Give(request, bytes) => self.display.give(request, bytes)?,
+            Order::Launch(number, Launch { starting, announced, moment }) => {
+                let starting = announced.then_some(&starting);
+                let id = self.display.launch(starting, moment.map(Moment::time))?;
+                self.tokens.push((number, id));
+            }
+            Order::NotLaunched(id) => self.display.not_launched(&id)?,
         }
         Ok(())
     }
@@ -355,6 +364,9 @@ pub fn run<A: App>(
 ) -> Result<(), RunError> {
     let Options { class, font, theme, icon } = options;
     let mut display = Display::connect(None)?;
+    if let Some(id) = VARIABLES.iter().find_map(|name| std::env::var(name).ok()) {
+        display.started_with(&id);
+    }
     let desktop = display.desktop()?;
     let chosen = font.clone().unwrap_or_else(|| FontChoice::of_desktop(&desktop));
     let fonts = Fonts::system(&chosen.family, chosen.size)?;
@@ -370,6 +382,7 @@ pub fn run<A: App>(
         reads: BTreeMap::new(),
         last_read: 0,
         dragged: None,
+        tokens: Vec::new(),
     };
     let mut app = start(&mut program)?;
     program.settle(&mut app, None)?;
@@ -388,6 +401,11 @@ pub fn run<A: App>(
         }
         for order in program.take_orders() {
             screen.obey(order)?;
+        }
+        // Whoever started us waits for a window, but there may be none.
+        screen.display.started()?;
+        for (number, token) in std::mem::take(&mut screen.tokens) {
+            program.launched(&mut app, number, token)?;
         }
         if !was_held && !messages_left && !program.is_held() {
             return Ok(());

@@ -7,6 +7,7 @@ mod drag;
 mod entry;
 mod fonts;
 mod host;
+mod launch;
 mod layout;
 mod menu;
 mod paint;
@@ -24,6 +25,7 @@ pub use clipboard::ClipboardAsk;
 pub use dialog::Dialog;
 pub use drag::{Accept, Drag, DragPlan, Taking, Verdict, Wanted};
 pub use fonts::{FontChoice, FontFiles, Fonts, FontsError};
+pub use launch::{Launch, LaunchToken, without_token};
 pub use menu::{Menu, MenuItem, PopupId, PopupPlan};
 pub use paranoid_ui_base::{
     Action, Button as MouseButton, Canvas, CanvasError, Color, Desktop, DragEnd, DragOver, Event,

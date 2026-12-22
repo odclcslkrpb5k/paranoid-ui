@@ -48,6 +48,9 @@ guard_ignored|tests|FAIL .*a_guard_keeps_the_program
 late_window_takes_keyboard|tests|FAIL .*a_program_without_a_window_opens_one
 handle_of_another_window|tests|FAIL .*a_handle_of_one_window_finds_nothing
 wheel_loses_its_rest|tests|FAIL .*fractions_of_a_step_add_up
+appears_again_and_again|tests|FAIL .*we_say_once_that_we_appeared
+unused_token_kept|tests|FAIL .*a_token_unused_or_failed_is_taken_back
+quote_ends_a_name|tests|FAIL .*(a_name_cannot_end_its_quotes|a_gtk_program_started_with_our_token)
 drag_loses_its_release|tests|FAIL .*a_program_drags_to_itself
 drop_reported_as_moved|tests|FAIL .*one_program_drags_to_another
 drop_nobody_agreed_to|tests|FAIL .*whoever_has_not_entered_is_not_heard

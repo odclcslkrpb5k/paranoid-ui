@@ -28,29 +28,20 @@ paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::app::Screen>::obey ->
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::app::Screen>::window -> core::option::unwrap_failed
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::app::Screen>::window -> llvm.trap
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::dialog::Dialog<paranoid_ui_gallery::Message>>::default_button::<&str> -> alloc::raw_vec::handle_error
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::dialog::Dialog<paranoid_ui_gallery::Message>>::default_button::<&str> -> core::result::unwrap_failed
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::dialog::Dialog<paranoid_ui_gallery::Message>>::new::<&str, &str> -> alloc::raw_vec::handle_error
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::dialog::Dialog<paranoid_ui_gallery::Message>>::new::<&str, &str> -> core::result::unwrap_failed
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::dialog::Dialog<paranoid_ui_gallery::Message>>::open -> alloc::raw_vec::handle_error
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::dialog::Dialog<paranoid_ui_gallery::Message>>::open -> core::cell::panic_already_borrowed
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::dialog::Dialog<paranoid_ui_gallery::Message>>::open -> core::option::unwrap_failed
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::dialog::Dialog<paranoid_ui_gallery::Message>>::open -> core::result::unwrap_failed
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::dialog::Dialog<paranoid_ui_gallery::Message>>::open -> llvm.trap
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::drag::Accept>::actions -> alloc::raw_vec::handle_error
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::drag::Accept>::first_of -> alloc::alloc::handle_alloc_error
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::drag::Accept>::first_of -> alloc::raw_vec::handle_error
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::drag::Drag<paranoid_ui_gallery::Message>>::text::<&str>::{closure#0} -> alloc::raw_vec::handle_error
-paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::drag::Wanted>::new -> <alloc::vec::Vec<_, _>>::remove::assert_failed
-paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::drag::Wanted>::new -> <std::thread::id::ThreadId>::new::exhausted
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::drag::Wanted>::new -> alloc::alloc::handle_alloc_error
-paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::drag::Wanted>::new -> alloc::raw_vec::handle_error
-paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::drag::Wanted>::new -> core::option::expect_failed
-paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::drag::Wanted>::new -> core::option::unwrap_failed
-paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::drag::Wanted>::new -> core::panicking::panic
-paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::drag::Wanted>::new -> core::panicking::panic_fmt
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::drag::Wanted>::new -> core::result::unwrap_failed
-paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::drag::Wanted>::new -> core::slice::index::slice_index_fail
-paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::drag::Wanted>::new -> llvm.trap
-paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::drag::Wanted>::new -> std::process::abort
-paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::drag::Wanted>::new -> std::sys::thread_local::destructors::list::register::{closure#0}
-paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::drag::Wanted>::new -> std::sys::thread_local::key::unix::fail
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::entry::Line>::insert -> alloc::raw_vec::capacity_overflow
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::entry::Line>::insert -> alloc::raw_vec::handle_error
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::entry::Line>::insert -> core::option::unwrap_failed
@@ -113,18 +104,39 @@ paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::fonts::Others as para
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::fonts::SharedFonts>::new -> alloc::alloc::handle_alloc_error
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::fonts::SharedFonts>::new -> core::option::unwrap_failed
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::fonts::SharedFonts>::new -> llvm.trap
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::launch::LaunchToken>::new -> alloc::alloc::handle_alloc_error
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::launch::LaunchToken>::new -> core::result::unwrap_failed
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::menu::Menu<paranoid_ui_gallery::Message>>::item -> alloc::raw_vec::handle_error
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::menu::Menu<paranoid_ui_gallery::Message>>::item -> core::result::unwrap_failed
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::menu::Menu<paranoid_ui_gallery::Message>>::separator -> alloc::raw_vec::handle_error
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::menu::Menu<paranoid_ui_gallery::Message>>::separator -> core::result::unwrap_failed
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::menu::MenuItem<paranoid_ui_gallery::Message>>::new::<&str> -> alloc::raw_vec::handle_error
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::menu::MenuItem<paranoid_ui_gallery::Message>>::new::<&str> -> core::result::unwrap_failed
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::program::Answers>::send -> <alloc::vec::Vec<_, _>>::remove::assert_failed
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::program::Answers>::send -> <std::thread::id::ThreadId>::new::exhausted
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::program::Answers>::send -> alloc::alloc::handle_alloc_error
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::program::Answers>::send -> alloc::raw_vec::handle_error
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::program::Answers>::send -> core::option::expect_failed
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::program::Answers>::send -> core::option::unwrap_failed
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::program::Answers>::send -> core::panicking::panic
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::program::Answers>::send -> core::panicking::panic_fmt
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::program::Answers>::send -> core::result::unwrap_failed
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::program::Answers>::send -> core::slice::index::slice_index_fail
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::program::Answers>::send -> llvm.trap
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::program::Answers>::send -> std::process::abort
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::program::Answers>::send -> std::sys::thread_local::destructors::list::register::{closure#0}
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::program::Answers>::send -> std::sys::thread_local::key::unix::fail
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::program::Program<paranoid_ui_gallery::Message>>::clipboard_answer::<paranoid_ui_gallery::Gallery> -> alloc::raw_vec::handle_error
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::program::Program<paranoid_ui_gallery::Message>>::clipboard_answer::<paranoid_ui_gallery::Gallery> -> core::panicking::panic
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::program::Program<paranoid_ui_gallery::Message>>::clipboard_answer::<paranoid_ui_gallery::Gallery> -> core::panicking::panic_fmt
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::program::Program<paranoid_ui_gallery::Message>>::clipboard_answer::<paranoid_ui_gallery::Gallery> -> core::result::unwrap_failed
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::program::Program<paranoid_ui_gallery::Message>>::close -> <alloc::vec::Vec<_, _>>::remove::assert_failed
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::program::Program<paranoid_ui_gallery::Message>>::close -> alloc::raw_vec::handle_error
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::program::Program<paranoid_ui_gallery::Message>>::close -> core::option::expect_failed
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::program::Program<paranoid_ui_gallery::Message>>::close -> core::option::unwrap_failed
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::program::Program<paranoid_ui_gallery::Message>>::close -> core::panicking::panic
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::program::Program<paranoid_ui_gallery::Message>>::close -> core::panicking::panic_fmt
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::program::Program<paranoid_ui_gallery::Message>>::close -> core::result::unwrap_failed
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::program::Program<paranoid_ui_gallery::Message>>::close -> llvm.trap
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::program::Program<paranoid_ui_gallery::Message>>::collect_asks -> alloc::alloc::handle_alloc_error
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::program::Program<paranoid_ui_gallery::Message>>::collect_asks -> alloc::raw_vec::handle_error
@@ -134,9 +146,18 @@ paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::program::Program<para
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::program::Program<paranoid_ui_gallery::Message>>::collect_asks -> core::slice::index::slice_index_fail
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::program::Program<paranoid_ui_gallery::Message>>::collect_asks -> llvm.trap
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::program::Program<paranoid_ui_gallery::Message>>::next_due::{closure#0} -> core::option::expect_failed
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::program::Program<paranoid_ui_gallery::Message>>::settle::<paranoid_ui_gallery::Gallery> -> core::result::unwrap_failed
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::program::Program<paranoid_ui_gallery::Message>>::take_inbox::<paranoid_ui_gallery::Gallery> -> <alloc::vec::Vec<_, _>>::remove::assert_failed
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::program::Program<paranoid_ui_gallery::Message>>::take_inbox::<paranoid_ui_gallery::Gallery> -> core::option::unwrap_failed
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::program::Program<paranoid_ui_gallery::Message>>::take_inbox::<paranoid_ui_gallery::Gallery> -> core::result::unwrap_failed
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::program::Program<paranoid_ui_gallery::Message>>::take_orders -> <alloc::vec::Vec<_, _>>::remove::assert_failed
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::program::Program<paranoid_ui_gallery::Message>>::take_orders -> alloc::raw_vec::handle_error
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::program::Program<paranoid_ui_gallery::Message>>::take_orders -> core::option::unwrap_failed
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::program::Program<paranoid_ui_gallery::Message>>::take_orders -> core::result::unwrap_failed
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::program::Program<paranoid_ui_gallery::Message>>::windows -> alloc::raw_vec::handle_error
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::program::Window<paranoid_ui_gallery::Message>>::new::<&str> -> alloc::raw_vec::handle_error
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::tree::Tree<paranoid_ui_gallery::Message>>::add -> alloc::raw_vec::handle_error
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::tree::Tree<paranoid_ui_gallery::Message>>::add -> core::result::unwrap_failed
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::tree::Tree<paranoid_ui_gallery::Message>>::walk -> alloc::alloc::handle_alloc_error
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::tree::Tree<paranoid_ui_gallery::Message>>::walk -> alloc::raw_vec::handle_error
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::ui::Ui<paranoid_ui_gallery::Message>>::accept_drops::<paranoid_ui::widget::Button<paranoid_ui_gallery::Message>, paranoid_ui_gallery::build::{closure#3}> -> alloc::alloc::handle_alloc_error
@@ -146,23 +167,33 @@ paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::ui::Ui<paranoid_ui_ga
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::ui::Ui<paranoid_ui_gallery::Message>>::accept_drops::<paranoid_ui::widget::Button<paranoid_ui_gallery::Message>, paranoid_ui_gallery::build::{closure#3}> -> core::slice::index::slice_index_fail
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::ui::Ui<paranoid_ui_gallery::Message>>::accept_drops::<paranoid_ui::widget::Button<paranoid_ui_gallery::Message>, paranoid_ui_gallery::build::{closure#3}> -> llvm.trap
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::ui::Ui<paranoid_ui_gallery::Message>>::activate -> alloc::raw_vec::handle_error
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::ui::Ui<paranoid_ui_gallery::Message>>::activate -> core::result::unwrap_failed
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::ui::Ui<paranoid_ui_gallery::Message>>::add_tab::<&str> -> alloc::raw_vec::handle_error
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::ui::Ui<paranoid_ui_gallery::Message>>::add_view::<paranoid_ui_gallery::list::List, paranoid_ui::widget::Column> -> alloc::alloc::handle_alloc_error
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::ui::Ui<paranoid_ui_gallery::Message>>::ask_close_tab -> alloc::raw_vec::handle_error
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::ui::Ui<paranoid_ui_gallery::Message>>::ask_close_tab -> core::result::unwrap_failed
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::ui::Ui<paranoid_ui_gallery::Message>>::choose -> alloc::raw_vec::handle_error
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::ui::Ui<paranoid_ui_gallery::Message>>::choose -> core::result::unwrap_failed
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::ui::Ui<paranoid_ui_gallery::Message>>::choose_tab -> alloc::raw_vec::handle_error
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::ui::Ui<paranoid_ui_gallery::Message>>::choose_tab -> core::result::unwrap_failed
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::ui::Ui<paranoid_ui_gallery::Message>>::copy -> alloc::raw_vec::handle_error
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::ui::Ui<paranoid_ui_gallery::Message>>::dismiss_menu -> alloc::raw_vec::handle_error
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::ui::Ui<paranoid_ui_gallery::Message>>::dismiss_menu -> core::result::unwrap_failed
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::ui::Ui<paranoid_ui_gallery::Message>>::drag_left -> alloc::raw_vec::handle_error
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::ui::Ui<paranoid_ui_gallery::Message>>::drag_left -> core::cell::panic_already_borrowed
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::ui::Ui<paranoid_ui_gallery::Message>>::drag_left -> core::result::unwrap_failed
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::ui::Ui<paranoid_ui_gallery::Message>>::drag_over -> alloc::raw_vec::handle_error
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::ui::Ui<paranoid_ui_gallery::Message>>::drag_over -> core::cell::panic_already_borrowed
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::ui::Ui<paranoid_ui_gallery::Message>>::drag_over -> core::result::unwrap_failed
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::ui::Ui<paranoid_ui_gallery::Message>>::edit -> alloc::raw_vec::handle_error
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::ui::Ui<paranoid_ui_gallery::Message>>::give_room -> alloc::raw_vec::handle_error
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::ui::Ui<paranoid_ui_gallery::Message>>::give_room -> core::cell::panic_already_borrowed
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::ui::Ui<paranoid_ui_gallery::Message>>::give_room -> core::result::unwrap_failed
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::ui::Ui<paranoid_ui_gallery::Message>>::insert -> alloc::raw_vec::handle_error
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::ui::Ui<paranoid_ui_gallery::Message>>::insert -> core::result::unwrap_failed
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::ui::Ui<paranoid_ui_gallery::Message>>::light_next -> alloc::raw_vec::handle_error
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::ui::Ui<paranoid_ui_gallery::Message>>::offer_selected -> alloc::raw_vec::handle_error
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::ui::Ui<paranoid_ui_gallery::Message>>::open_menu_by::<paranoid_ui_gallery::list::List> -> core::result::unwrap_failed
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::ui::Ui<paranoid_ui_gallery::Message>>::point_caret -> core::cell::panic_already_borrowed
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::ui::Ui<paranoid_ui_gallery::Message>>::point_caret -> core::option::unwrap_failed
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::ui::Ui<paranoid_ui_gallery::Message>>::point_caret -> core::panicking::panic_bounds_check
@@ -187,15 +218,20 @@ paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::ui::Ui<paranoid_ui_ga
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::ui::Ui<paranoid_ui_gallery::Message>>::selected -> alloc::raw_vec::handle_error
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::ui::Ui<paranoid_ui_gallery::Message>>::set_text::<paranoid_ui::widget::Label> -> alloc::raw_vec::handle_error
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::ui::Ui<paranoid_ui_gallery::Message>>::show_menu -> alloc::raw_vec::handle_error
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::ui::Ui<paranoid_ui_gallery::Message>>::show_menu -> core::result::unwrap_failed
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::ui::Ui<paranoid_ui_gallery::Message>>::tabs_changed -> alloc::raw_vec::handle_error
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::ui::Ui<paranoid_ui_gallery::Message>>::with_shared -> core::option::unwrap_failed
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::ui::Ui<paranoid_ui_gallery::Message>>::with_shared -> core::result::unwrap_failed
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::ui::Ui<paranoid_ui_gallery::Message>>::with_shared -> llvm.trap
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::ui::Ui<paranoid_ui_gallery::Message>>::with_view::<<paranoid_ui::ui::Ui<paranoid_ui_gallery::Message>>::tell::{closure#0}> -> alloc::raw_vec::handle_error
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::ui::Ui<paranoid_ui_gallery::Message>>::with_view::<<paranoid_ui::ui::Ui<paranoid_ui_gallery::Message>>::tell::{closure#0}> -> core::cell::panic_already_borrowed
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::ui::Ui<paranoid_ui_gallery::Message>>::with_view::<<paranoid_ui::ui::Ui<paranoid_ui_gallery::Message>>::tell::{closure#0}> -> core::result::unwrap_failed
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::widget::Button<paranoid_ui_gallery::Message>>::new::<&str> -> alloc::raw_vec::handle_error
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::widget::Button<paranoid_ui_gallery::Message>>::new::<&str> -> core::result::unwrap_failed
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::widget::Entry<paranoid_ui_gallery::Message>>::shown -> alloc::raw_vec::capacity_overflow
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::widget::Entry<paranoid_ui_gallery::Message>>::shown -> alloc::raw_vec::handle_error
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::widget::Entry<paranoid_ui_gallery::Message>>::shown -> core::option::expect_failed
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::widget::Entry<paranoid_ui_gallery::Message>>::value -> core::result::unwrap_failed
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::widget::Label>::lines -> alloc::raw_vec::handle_error
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::widget::Label>::lines -> core::option::unwrap_failed
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::widget::Label>::lines -> core::panicking::panic_bounds_check
@@ -218,14 +254,26 @@ paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_base::clipboard::Got>:
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_base::clipboard::Offer>::text::<alloc::string::String> -> alloc::alloc::handle_alloc_error
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_base::clipboard::Offer>::text::<alloc::string::String> -> alloc::raw_vec::handle_error
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_base::clipboard::Want>::text -> alloc::raw_vec::handle_error
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_gallery::Gallery as paranoid_ui::program::App>::update -> <std::thread::id::ThreadId>::new::exhausted
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_gallery::Gallery as paranoid_ui::program::App>::update -> <std::thread::scoped::ScopeData>::overflow
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_gallery::Gallery as paranoid_ui::program::App>::update -> __rustc::__rust_foreign_exception
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_gallery::Gallery as paranoid_ui::program::App>::update -> alloc::alloc::handle_alloc_error
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_gallery::Gallery as paranoid_ui::program::App>::update -> alloc::raw_vec::capacity_overflow
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_gallery::Gallery as paranoid_ui::program::App>::update -> alloc::raw_vec::handle_error
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_gallery::Gallery as paranoid_ui::program::App>::update -> core::option::unwrap_failed
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_gallery::Gallery as paranoid_ui::program::App>::update -> core::panicking::assert_failed::<i32, i32>
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_gallery::Gallery as paranoid_ui::program::App>::update -> core::panicking::panic
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_gallery::Gallery as paranoid_ui::program::App>::update -> core::panicking::panic_fmt
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_gallery::Gallery as paranoid_ui::program::App>::update -> core::result::unwrap_failed
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_gallery::Gallery as paranoid_ui::program::App>::update -> core::slice::index::slice_index_fail
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_gallery::Gallery as paranoid_ui::program::App>::update -> llvm.trap
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_gallery::Gallery as paranoid_ui::program::App>::update -> std::process::abort
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_gallery::Gallery as paranoid_ui::program::App>::update -> std::sys::thread_local::destructors::list::register::{closure#0}
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_gallery::Gallery as paranoid_ui::program::App>::update -> std::sys::thread_local::key::unix::fail
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_gallery::Gallery>::ask_name -> alloc::raw_vec::handle_error
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_gallery::Gallery>::ask_name -> core::cell::panic_already_borrowed
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_gallery::Gallery>::ask_name -> core::option::unwrap_failed
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_gallery::Gallery>::ask_name -> core::result::unwrap_failed
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_gallery::Gallery>::ask_name -> core::slice::index::slice_index_fail
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_gallery::Gallery>::ask_name -> llvm.trap
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_gallery::Gallery>::open -> alloc::alloc::handle_alloc_error
@@ -239,11 +287,13 @@ paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_gallery::Gallery>::ope
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_gallery::Gallery>::open -> core::slice::index::slice_index_fail
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_gallery::Gallery>::open -> llvm.trap
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_gallery::Message as core::clone::Clone>::clone -> alloc::raw_vec::handle_error
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_gallery::Message as core::clone::Clone>::clone -> llvm.trap
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_gallery::build::{closure#3} as core::ops::function::FnOnce<(paranoid_ui_base::clipboard::Got,)>>::call_once::{shim:vtable#0} -> alloc::raw_vec::handle_error
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_gallery::list::List as paranoid_ui::view::View<paranoid_ui_gallery::Message>>::dropped -> alloc::alloc::handle_alloc_error
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_gallery::list::List as paranoid_ui::view::View<paranoid_ui_gallery::Message>>::dropped -> alloc::raw_vec::handle_error
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_gallery::list::List as paranoid_ui::view::View<paranoid_ui_gallery::Message>>::event -> alloc::alloc::handle_alloc_error
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_gallery::list::List as paranoid_ui::view::View<paranoid_ui_gallery::Message>>::event -> alloc::raw_vec::handle_error
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_gallery::list::List as paranoid_ui::view::View<paranoid_ui_gallery::Message>>::event -> core::result::unwrap_failed
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_gallery::list::List as paranoid_ui::view::View<paranoid_ui_gallery::Message>>::paint -> alloc::raw_vec::capacity_overflow
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_gallery::list::List as paranoid_ui::view::View<paranoid_ui_gallery::Message>>::paint -> alloc::raw_vec::handle_error
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_gallery::list::List as paranoid_ui::view::View<paranoid_ui_gallery::Message>>::paint -> core::panicking::panic_const::panic_const_add_overflow
@@ -554,6 +604,7 @@ paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_x11::display::Display>
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_x11::display::Display>::speak -> core::slice::index::slice_index_fail
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_x11::display::Display>::speak -> core::str::slice_error_fail
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_x11::display::Display>::speak -> llvm.trap
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_x11::display::Display>::started -> alloc::raw_vec::handle_error
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_x11::display::Display>::steer -> alloc::alloc::handle_alloc_error
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_x11::display::Display>::steer -> alloc::raw_vec::capacity_overflow
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_x11::display::Display>::steer -> alloc::raw_vec::handle_error
@@ -929,6 +980,36 @@ paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_x11::settings::Setting
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_x11::settings::Settings>::read -> core::slice::index::slice_index_fail
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_x11::settings::Settings>::read -> core::str::slice_error_fail
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_x11::settings::Settings>::read -> llvm.trap
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_x11::startup::Startups>::new -> alloc::alloc::handle_alloc_error
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_x11::startup::Startups>::new -> alloc::raw_vec::capacity_overflow
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_x11::startup::Startups>::new -> alloc::raw_vec::handle_error
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_x11::startup::Startups>::new -> core::option::expect_failed
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_x11::startup::Startups>::new -> core::option::unwrap_failed
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_x11::startup::Startups>::new -> core::panicking::assert_failed::<u16, u16>
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_x11::startup::Startups>::new -> core::panicking::assert_failed::<usize, usize>
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_x11::startup::Startups>::new -> core::panicking::panic
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_x11::startup::Startups>::new -> core::panicking::panic_bounds_check
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_x11::startup::Startups>::new -> core::panicking::panic_const::panic_const_add_overflow
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_x11::startup::Startups>::new -> core::panicking::panic_const::panic_const_sub_overflow
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_x11::startup::Startups>::new -> core::panicking::panic_fmt
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_x11::startup::Startups>::new -> core::result::unwrap_failed
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_x11::startup::Startups>::new -> core::slice::index::slice_index_fail
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_x11::startup::Startups>::new -> core::str::slice_error_fail
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_x11::startup::Startups>::tell -> alloc::alloc::handle_alloc_error
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_x11::startup::Startups>::tell -> alloc::raw_vec::capacity_overflow
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_x11::startup::Startups>::tell -> alloc::raw_vec::handle_error
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_x11::startup::Startups>::tell -> core::option::expect_failed
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_x11::startup::Startups>::tell -> core::option::unwrap_failed
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_x11::startup::Startups>::tell -> core::panicking::assert_failed::<u16, u16>
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_x11::startup::Startups>::tell -> core::panicking::assert_failed::<usize, usize>
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_x11::startup::Startups>::tell -> core::panicking::panic
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_x11::startup::Startups>::tell -> core::panicking::panic_bounds_check
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_x11::startup::Startups>::tell -> core::panicking::panic_const::panic_const_add_overflow
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_x11::startup::Startups>::tell -> core::panicking::panic_const::panic_const_sub_overflow
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_x11::startup::Startups>::tell -> core::panicking::panic_fmt
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_x11::startup::Startups>::tell -> core::result::unwrap_failed
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_x11::startup::Startups>::tell -> core::slice::index::slice_index_fail
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_x11::startup::Startups>::tell -> core::str::slice_error_fail
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_x11::surface::Surface>::release -> alloc::alloc::handle_alloc_error
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_x11::surface::Surface>::release -> alloc::raw_vec::capacity_overflow
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_x11::surface::Surface>::release -> alloc::raw_vec::handle_error
@@ -950,6 +1031,25 @@ paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_x11::wheel::Wheels>::l
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_x11::wheel::Wheels>::learn -> core::panicking::panic_fmt
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_x11::wheel::Wheels>::learn -> core::slice::index::slice_index_fail
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_x11::wheel::Wheels>::learn -> llvm.trap
+paranoid-ui-gallery bin=paranoid-ui-gallery: <std::thread::lifecycle::spawn_unchecked<paranoid_ui_gallery::start_another::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> __rustc::__rust_foreign_exception
+paranoid-ui-gallery bin=paranoid-ui-gallery: <std::thread::lifecycle::spawn_unchecked<paranoid_ui_gallery::start_another::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> _exit
+paranoid-ui-gallery bin=paranoid-ui-gallery: <std::thread::lifecycle::spawn_unchecked<paranoid_ui_gallery::start_another::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> alloc::alloc::handle_alloc_error
+paranoid-ui-gallery bin=paranoid-ui-gallery: <std::thread::lifecycle::spawn_unchecked<paranoid_ui_gallery::start_another::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> alloc::raw_vec::capacity_overflow
+paranoid-ui-gallery bin=paranoid-ui-gallery: <std::thread::lifecycle::spawn_unchecked<paranoid_ui_gallery::start_another::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> alloc::raw_vec::handle_error
+paranoid-ui-gallery bin=paranoid-ui-gallery: <std::thread::lifecycle::spawn_unchecked<paranoid_ui_gallery::start_another::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> core::option::expect_failed
+paranoid-ui-gallery bin=paranoid-ui-gallery: <std::thread::lifecycle::spawn_unchecked<paranoid_ui_gallery::start_another::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> core::option::unwrap_failed
+paranoid-ui-gallery bin=paranoid-ui-gallery: <std::thread::lifecycle::spawn_unchecked<paranoid_ui_gallery::start_another::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> core::panicking::assert_failed::<[u8; 4], &[u8]>
+paranoid-ui-gallery bin=paranoid-ui-gallery: <std::thread::lifecycle::spawn_unchecked<paranoid_ui_gallery::start_another::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> core::panicking::assert_failed::<u32, u32>
+paranoid-ui-gallery bin=paranoid-ui-gallery: <std::thread::lifecycle::spawn_unchecked<paranoid_ui_gallery::start_another::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> core::panicking::panic
+paranoid-ui-gallery bin=paranoid-ui-gallery: <std::thread::lifecycle::spawn_unchecked<paranoid_ui_gallery::start_another::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> core::panicking::panic_bounds_check
+paranoid-ui-gallery bin=paranoid-ui-gallery: <std::thread::lifecycle::spawn_unchecked<paranoid_ui_gallery::start_another::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> core::panicking::panic_fmt
+paranoid-ui-gallery bin=paranoid-ui-gallery: <std::thread::lifecycle::spawn_unchecked<paranoid_ui_gallery::start_another::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> core::result::unwrap_failed
+paranoid-ui-gallery bin=paranoid-ui-gallery: <std::thread::lifecycle::spawn_unchecked<paranoid_ui_gallery::start_another::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> core::slice::index::slice_index_fail
+paranoid-ui-gallery bin=paranoid-ui-gallery: <std::thread::lifecycle::spawn_unchecked<paranoid_ui_gallery::start_another::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> llvm.trap
+paranoid-ui-gallery bin=paranoid-ui-gallery: <std::thread::lifecycle::spawn_unchecked<paranoid_ui_gallery::start_another::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> std::process::abort
+paranoid-ui-gallery bin=paranoid-ui-gallery: <std::thread::lifecycle::spawn_unchecked<paranoid_ui_gallery::start_another::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> std::sys::thread_local::destructors::list::register::{closure#0}
+paranoid-ui-gallery bin=paranoid-ui-gallery: <std::thread::lifecycle::spawn_unchecked<paranoid_ui_gallery::start_another::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> std::sys::thread_local::key::unix::fail
+paranoid-ui-gallery bin=paranoid-ui-gallery: <std::thread::lifecycle::spawn_unchecked<paranoid_ui_gallery::start_another::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> std::thread::local::panic_access_error
 paranoid-ui-gallery bin=paranoid-ui-gallery: main -> <std::thread::id::ThreadId>::new::exhausted
 paranoid-ui-gallery bin=paranoid-ui-gallery: main -> __rustc::__rust_foreign_exception
 paranoid-ui-gallery bin=paranoid-ui-gallery: main -> abort
@@ -965,7 +1065,6 @@ paranoid-ui-gallery bin=paranoid-ui-gallery: main -> llvm.trap
 paranoid-ui-gallery bin=paranoid-ui-gallery: main -> std::process::abort
 paranoid-ui-gallery bin=paranoid-ui-gallery: main -> std::rt::handle_rt_panic::<isize>
 paranoid-ui-gallery bin=paranoid-ui-gallery: main -> std::rt::lang_start_internal::{closure#0}::{closure#0}::{closure#1}
-paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui::app::run::<paranoid_ui_gallery::Gallery, paranoid_ui_gallery::main::{closure#0}> -> <alloc::vec::Vec<_, _>>::remove::assert_failed
 paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui::app::run::<paranoid_ui_gallery::Gallery, paranoid_ui_gallery::main::{closure#0}> -> <alloc::vec::Vec<_, _>>::swap_remove::assert_failed
 paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui::app::run::<paranoid_ui_gallery::Gallery, paranoid_ui_gallery::main::{closure#0}> -> alloc::alloc::handle_alloc_error
 paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui::app::run::<paranoid_ui_gallery::Gallery, paranoid_ui_gallery::main::{closure#0}> -> alloc::raw_vec::capacity_overflow
@@ -986,6 +1085,7 @@ paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui::app::run::<paranoid_ui
 paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui::app::run::<paranoid_ui_gallery::Gallery, paranoid_ui_gallery::main::{closure#0}> -> core::slice::index::slice_index_fail
 paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui::app::run::<paranoid_ui_gallery::Gallery, paranoid_ui_gallery::main::{closure#0}> -> core::str::slice_error_fail
 paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui::app::run::<paranoid_ui_gallery::Gallery, paranoid_ui_gallery::main::{closure#0}> -> llvm.trap
+paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui::app::run::<paranoid_ui_gallery::Gallery, paranoid_ui_gallery::main::{closure#0}> -> std::process::abort
 paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui::app::take_events::<paranoid_ui_gallery::Gallery> -> alloc::alloc::handle_alloc_error
 paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui::app::take_events::<paranoid_ui_gallery::Gallery> -> alloc::raw_vec::capacity_overflow
 paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui::app::take_events::<paranoid_ui_gallery::Gallery> -> alloc::raw_vec::handle_error
@@ -1008,9 +1108,11 @@ paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui::layout::arrange::<para
 paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui::layout::arrange::<paranoid_ui_gallery::Message> -> core::panicking::panic_const::panic_const_add_overflow
 paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui::layout::visible::<paranoid_ui_gallery::Message> -> alloc::raw_vec::handle_error
 paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui::menu::edit_menu::<paranoid_ui_gallery::Message> -> alloc::raw_vec::handle_error
+paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui::menu::edit_menu::<paranoid_ui_gallery::Message> -> core::result::unwrap_failed
 paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui::paint::paint::<paranoid_ui_gallery::Message> -> core::panicking::panic_const::panic_const_add_overflow
 paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui_gallery::build::{closure#3} -> alloc::raw_vec::handle_error
 paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui_gallery::list_menu -> alloc::raw_vec::handle_error
+paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui_gallery::list_menu -> core::result::unwrap_failed
 paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui_gallery::main -> <std::thread::id::ThreadId>::new::exhausted
 paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui_gallery::main -> alloc::raw_vec::handle_error
 paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui_gallery::main -> core::option::expect_failed
@@ -1079,7 +1181,33 @@ paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui_x11::selection::helper 
 paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui_x11::selection::helper -> core::slice::index::slice_index_fail
 paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui_x11::selection::helper -> core::str::slice_error_fail
 paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui_x11::settings::from_values -> alloc::raw_vec::handle_error
+paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui_x11::startup::part -> alloc::raw_vec::handle_error
+paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui_x11::startup::time_of -> core::panicking::panic_bounds_check
+paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui_x11::startup::time_of -> core::slice::index::slice_index_fail
+paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui_x11::startup::time_of -> core::str::slice_error_fail
 paranoid-ui-gallery bin=paranoid-ui-gallery: rust_eh_personality -> core::panicking::panic_cannot_unwind
+paranoid-ui-gallery bin=paranoid-ui-gallery: std::sys::backtrace::__rust_begin_short_backtrace::<paranoid_ui_gallery::start_another::{closure#0}, ()> -> _exit
+paranoid-ui-gallery bin=paranoid-ui-gallery: std::sys::backtrace::__rust_begin_short_backtrace::<paranoid_ui_gallery::start_another::{closure#0}, ()> -> alloc::alloc::handle_alloc_error
+paranoid-ui-gallery bin=paranoid-ui-gallery: std::sys::backtrace::__rust_begin_short_backtrace::<paranoid_ui_gallery::start_another::{closure#0}, ()> -> alloc::raw_vec::capacity_overflow
+paranoid-ui-gallery bin=paranoid-ui-gallery: std::sys::backtrace::__rust_begin_short_backtrace::<paranoid_ui_gallery::start_another::{closure#0}, ()> -> alloc::raw_vec::handle_error
+paranoid-ui-gallery bin=paranoid-ui-gallery: std::sys::backtrace::__rust_begin_short_backtrace::<paranoid_ui_gallery::start_another::{closure#0}, ()> -> core::option::expect_failed
+paranoid-ui-gallery bin=paranoid-ui-gallery: std::sys::backtrace::__rust_begin_short_backtrace::<paranoid_ui_gallery::start_another::{closure#0}, ()> -> core::option::unwrap_failed
+paranoid-ui-gallery bin=paranoid-ui-gallery: std::sys::backtrace::__rust_begin_short_backtrace::<paranoid_ui_gallery::start_another::{closure#0}, ()> -> core::panicking::assert_failed::<[u8; 4], &[u8]>
+paranoid-ui-gallery bin=paranoid-ui-gallery: std::sys::backtrace::__rust_begin_short_backtrace::<paranoid_ui_gallery::start_another::{closure#0}, ()> -> core::panicking::assert_failed::<u32, u32>
+paranoid-ui-gallery bin=paranoid-ui-gallery: std::sys::backtrace::__rust_begin_short_backtrace::<paranoid_ui_gallery::start_another::{closure#0}, ()> -> core::panicking::panic
+paranoid-ui-gallery bin=paranoid-ui-gallery: std::sys::backtrace::__rust_begin_short_backtrace::<paranoid_ui_gallery::start_another::{closure#0}, ()> -> core::panicking::panic_bounds_check
+paranoid-ui-gallery bin=paranoid-ui-gallery: std::sys::backtrace::__rust_begin_short_backtrace::<paranoid_ui_gallery::start_another::{closure#0}, ()> -> core::panicking::panic_fmt
+paranoid-ui-gallery bin=paranoid-ui-gallery: std::sys::backtrace::__rust_begin_short_backtrace::<paranoid_ui_gallery::start_another::{closure#0}, ()> -> core::result::unwrap_failed
+paranoid-ui-gallery bin=paranoid-ui-gallery: std::sys::backtrace::__rust_begin_short_backtrace::<paranoid_ui_gallery::start_another::{closure#0}, ()> -> core::slice::index::slice_index_fail
+paranoid-ui-gallery bin=paranoid-ui-gallery: std::sys::backtrace::__rust_begin_short_backtrace::<paranoid_ui_gallery::start_another::{closure#0}, ()> -> llvm.trap
+paranoid-ui-gallery bin=paranoid-ui-gallery: std::sys::backtrace::__rust_begin_short_backtrace::<paranoid_ui_gallery::start_another::{closure#0}, ()> -> std::process::abort
+paranoid-ui-gallery bin=paranoid-ui-gallery: std::sys::backtrace::__rust_begin_short_backtrace::<std::thread::lifecycle::spawn_unchecked<paranoid_ui_gallery::start_another::{closure#0}, ()>::{closure#1}::{closure#0}::{closure#0}, ()> -> alloc::raw_vec::handle_error
+paranoid-ui-gallery bin=paranoid-ui-gallery: std::sys::backtrace::__rust_begin_short_backtrace::<std::thread::lifecycle::spawn_unchecked<paranoid_ui_gallery::start_another::{closure#0}, ()>::{closure#1}::{closure#0}::{closure#0}, ()> -> core::panicking::panic_fmt
+paranoid-ui-gallery bin=paranoid-ui-gallery: std::sys::backtrace::__rust_begin_short_backtrace::<std::thread::lifecycle::spawn_unchecked<paranoid_ui_gallery::start_another::{closure#0}, ()>::{closure#1}::{closure#0}::{closure#0}, ()> -> core::slice::index::slice_index_fail
+paranoid-ui-gallery bin=paranoid-ui-gallery: std::sys::backtrace::__rust_begin_short_backtrace::<std::thread::lifecycle::spawn_unchecked<paranoid_ui_gallery::start_another::{closure#0}, ()>::{closure#1}::{closure#0}::{closure#0}, ()> -> std::process::abort
+paranoid-ui-gallery bin=paranoid-ui-gallery: std::sys::backtrace::__rust_begin_short_backtrace::<std::thread::lifecycle::spawn_unchecked<paranoid_ui_gallery::start_another::{closure#0}, ()>::{closure#1}::{closure#0}::{closure#0}, ()> -> std::sys::thread_local::destructors::list::register::{closure#0}
+paranoid-ui-gallery bin=paranoid-ui-gallery: std::sys::backtrace::__rust_begin_short_backtrace::<std::thread::lifecycle::spawn_unchecked<paranoid_ui_gallery::start_another::{closure#0}, ()>::{closure#1}::{closure#0}::{closure#0}, ()> -> std::sys::thread_local::key::unix::fail
+paranoid-ui-gallery bin=paranoid-ui-gallery: std::sys::backtrace::__rust_begin_short_backtrace::<std::thread::lifecycle::spawn_unchecked<paranoid_ui_gallery::start_another::{closure#0}, ()>::{closure#1}::{closure#0}::{closure#0}, ()> -> std::thread::local::panic_access_error
 paranoid-ui-image: paranoid_ui_image::from_png -> alloc::raw_vec::handle_error
 paranoid-ui-text: <alloc::vec::Vec<u8> as paranoid_ui_text::sparse::Source>::read -> core::slice::copy_from_slice_impl::len_mismatch_fail
 paranoid-ui-text: <paranoid_ui_text::font::Face>::new -> alloc::alloc::handle_alloc_error
@@ -1235,6 +1363,12 @@ paranoid-ui-x11: <paranoid_ui_x11::display::Display>::grab -> core::panicking::p
 paranoid-ui-x11: <paranoid_ui_x11::display::Display>::grab -> core::panicking::panic_fmt
 paranoid-ui-x11: <paranoid_ui_x11::display::Display>::grab -> core::result::unwrap_failed
 paranoid-ui-x11: <paranoid_ui_x11::display::Display>::grab -> core::slice::index::slice_index_fail
+paranoid-ui-x11: <paranoid_ui_x11::display::Display>::launch -> alloc::raw_vec::handle_error
+paranoid-ui-x11: <paranoid_ui_x11::display::Display>::launch -> core::panicking::panic
+paranoid-ui-x11: <paranoid_ui_x11::display::Display>::launch -> core::panicking::panic_const::panic_const_sub_overflow
+paranoid-ui-x11: <paranoid_ui_x11::display::Display>::launch -> core::panicking::panic_fmt
+paranoid-ui-x11: <paranoid_ui_x11::display::Display>::launch -> core::result::unwrap_failed
+paranoid-ui-x11: <paranoid_ui_x11::display::Display>::launch -> core::slice::index::slice_index_fail
 paranoid-ui-x11: <paranoid_ui_x11::display::Display>::message -> alloc::raw_vec::handle_error
 paranoid-ui-x11: <paranoid_ui_x11::display::Display>::message -> core::option::expect_failed
 paranoid-ui-x11: <paranoid_ui_x11::display::Display>::message -> core::panicking::assert_failed::<u16, u16>
@@ -1284,6 +1418,7 @@ paranoid-ui-x11: <paranoid_ui_x11::display::Display>::open -> core::panicking::p
 paranoid-ui-x11: <paranoid_ui_x11::display::Display>::open -> core::panicking::panic_fmt
 paranoid-ui-x11: <paranoid_ui_x11::display::Display>::open -> core::result::unwrap_failed
 paranoid-ui-x11: <paranoid_ui_x11::display::Display>::open -> core::slice::index::slice_index_fail
+paranoid-ui-x11: <paranoid_ui_x11::display::Display>::open -> core::str::slice_error_fail
 paranoid-ui-x11: <paranoid_ui_x11::display::Display>::open_popup -> alloc::alloc::handle_alloc_error
 paranoid-ui-x11: <paranoid_ui_x11::display::Display>::open_popup -> alloc::raw_vec::handle_error
 paranoid-ui-x11: <paranoid_ui_x11::display::Display>::open_popup -> core::option::expect_failed
@@ -1410,6 +1545,7 @@ paranoid-ui-x11: <paranoid_ui_x11::display::Display>::speak -> core::panicking::
 paranoid-ui-x11: <paranoid_ui_x11::display::Display>::speak -> core::result::unwrap_failed
 paranoid-ui-x11: <paranoid_ui_x11::display::Display>::speak -> core::slice::index::slice_index_fail
 paranoid-ui-x11: <paranoid_ui_x11::display::Display>::speak -> llvm.trap
+paranoid-ui-x11: <paranoid_ui_x11::display::Display>::started_with -> alloc::raw_vec::handle_error
 paranoid-ui-x11: <paranoid_ui_x11::display::Display>::steer -> alloc::raw_vec::handle_error
 paranoid-ui-x11: <paranoid_ui_x11::display::Display>::steer -> core::option::expect_failed
 paranoid-ui-x11: <paranoid_ui_x11::display::Display>::steer -> core::panicking::assert_failed::<u16, u16>
@@ -1711,6 +1847,30 @@ paranoid-ui-x11: <paranoid_ui_x11::settings::Settings>::read -> core::panicking:
 paranoid-ui-x11: <paranoid_ui_x11::settings::Settings>::read -> core::result::unwrap_failed
 paranoid-ui-x11: <paranoid_ui_x11::settings::Settings>::read -> core::slice::index::slice_index_fail
 paranoid-ui-x11: <paranoid_ui_x11::settings::Settings>::read -> llvm.trap
+paranoid-ui-x11: <paranoid_ui_x11::startup::Startups>::end -> alloc::raw_vec::handle_error
+paranoid-ui-x11: <paranoid_ui_x11::startup::Startups>::new -> alloc::alloc::handle_alloc_error
+paranoid-ui-x11: <paranoid_ui_x11::startup::Startups>::new -> alloc::raw_vec::handle_error
+paranoid-ui-x11: <paranoid_ui_x11::startup::Startups>::new -> core::option::expect_failed
+paranoid-ui-x11: <paranoid_ui_x11::startup::Startups>::new -> core::panicking::assert_failed::<u16, u16>
+paranoid-ui-x11: <paranoid_ui_x11::startup::Startups>::new -> core::panicking::assert_failed::<usize, usize>
+paranoid-ui-x11: <paranoid_ui_x11::startup::Startups>::new -> core::panicking::panic
+paranoid-ui-x11: <paranoid_ui_x11::startup::Startups>::new -> core::panicking::panic_bounds_check
+paranoid-ui-x11: <paranoid_ui_x11::startup::Startups>::new -> core::panicking::panic_const::panic_const_add_overflow
+paranoid-ui-x11: <paranoid_ui_x11::startup::Startups>::new -> core::panicking::panic_const::panic_const_sub_overflow
+paranoid-ui-x11: <paranoid_ui_x11::startup::Startups>::new -> core::panicking::panic_fmt
+paranoid-ui-x11: <paranoid_ui_x11::startup::Startups>::new -> core::result::unwrap_failed
+paranoid-ui-x11: <paranoid_ui_x11::startup::Startups>::new -> core::slice::index::slice_index_fail
+paranoid-ui-x11: <paranoid_ui_x11::startup::Startups>::tell -> alloc::raw_vec::handle_error
+paranoid-ui-x11: <paranoid_ui_x11::startup::Startups>::tell -> core::option::expect_failed
+paranoid-ui-x11: <paranoid_ui_x11::startup::Startups>::tell -> core::panicking::assert_failed::<u16, u16>
+paranoid-ui-x11: <paranoid_ui_x11::startup::Startups>::tell -> core::panicking::assert_failed::<usize, usize>
+paranoid-ui-x11: <paranoid_ui_x11::startup::Startups>::tell -> core::panicking::panic
+paranoid-ui-x11: <paranoid_ui_x11::startup::Startups>::tell -> core::panicking::panic_bounds_check
+paranoid-ui-x11: <paranoid_ui_x11::startup::Startups>::tell -> core::panicking::panic_const::panic_const_add_overflow
+paranoid-ui-x11: <paranoid_ui_x11::startup::Startups>::tell -> core::panicking::panic_const::panic_const_sub_overflow
+paranoid-ui-x11: <paranoid_ui_x11::startup::Startups>::tell -> core::panicking::panic_fmt
+paranoid-ui-x11: <paranoid_ui_x11::startup::Startups>::tell -> core::result::unwrap_failed
+paranoid-ui-x11: <paranoid_ui_x11::startup::Startups>::tell -> core::slice::index::slice_index_fail
 paranoid-ui-x11: <paranoid_ui_x11::surface::Surface>::release -> alloc::raw_vec::handle_error
 paranoid-ui-x11: <paranoid_ui_x11::surface::Surface>::release -> core::option::expect_failed
 paranoid-ui-x11: <paranoid_ui_x11::surface::Surface>::release -> core::panicking::assert_failed::<u16, u16>
@@ -1778,6 +1938,7 @@ paranoid-ui-x11: paranoid_ui_x11::selection::helper -> core::panicking::panic_co
 paranoid-ui-x11: paranoid_ui_x11::selection::helper -> core::panicking::panic_fmt
 paranoid-ui-x11: paranoid_ui_x11::selection::helper -> core::result::unwrap_failed
 paranoid-ui-x11: paranoid_ui_x11::selection::helper -> core::slice::index::slice_index_fail
+paranoid-ui-x11: paranoid_ui_x11::startup::part -> alloc::raw_vec::handle_error
 paranoid-ui: <paranoid_ui::app::RunError as core::convert::From<paranoid_ui_x11::error::Error>>::from -> alloc::alloc::handle_alloc_error
 paranoid-ui: <paranoid_ui::app::Screen>::draw_dragged -> alloc::alloc::handle_alloc_error
 paranoid-ui: <paranoid_ui::app::Screen>::obey -> alloc::alloc::handle_alloc_error
@@ -1791,16 +1952,6 @@ paranoid-ui: <paranoid_ui::app::Screen>::window -> core::option::unwrap_failed
 paranoid-ui: <paranoid_ui::app::Screen>::window -> llvm.trap
 paranoid-ui: <paranoid_ui::drag::Accept>::actions -> alloc::raw_vec::handle_error
 paranoid-ui: <paranoid_ui::drag::Accept>::first_of -> alloc::alloc::handle_alloc_error
-paranoid-ui: <paranoid_ui::drag::Request>::answer -> <alloc::vec::Vec<_, _>>::remove::assert_failed
-paranoid-ui: <paranoid_ui::drag::Request>::answer -> alloc::alloc::handle_alloc_error
-paranoid-ui: <paranoid_ui::drag::Request>::answer -> alloc::raw_vec::handle_error
-paranoid-ui: <paranoid_ui::drag::Request>::answer -> core::option::unwrap_failed
-paranoid-ui: <paranoid_ui::drag::Request>::answer -> core::panicking::panic
-paranoid-ui: <paranoid_ui::drag::Request>::answer -> core::panicking::panic_fmt
-paranoid-ui: <paranoid_ui::drag::Request>::answer -> core::result::unwrap_failed
-paranoid-ui: <paranoid_ui::drag::Request>::answer -> core::slice::index::slice_index_fail
-paranoid-ui: <paranoid_ui::drag::Request>::answer -> llvm.trap
-paranoid-ui: <paranoid_ui::drag::Request>::answer -> std::process::abort
 paranoid-ui: <paranoid_ui::drag::Wanted>::new -> alloc::alloc::handle_alloc_error
 paranoid-ui: <paranoid_ui::drag::Wanted>::new -> core::result::unwrap_failed
 paranoid-ui: <paranoid_ui::entry::Line>::insert -> alloc::raw_vec::handle_error
@@ -1854,6 +2005,18 @@ paranoid-ui: <paranoid_ui::fonts::SharedFonts>::new -> llvm.trap
 paranoid-ui: <paranoid_ui::fonts::SharedFonts>::replace -> core::cell::panic_already_borrowed
 paranoid-ui: <paranoid_ui::fonts::SharedFonts>::replace -> core::option::unwrap_failed
 paranoid-ui: <paranoid_ui::fonts::SharedFonts>::replace -> llvm.trap
+paranoid-ui: <paranoid_ui::launch::LaunchToken>::new -> alloc::alloc::handle_alloc_error
+paranoid-ui: <paranoid_ui::launch::LaunchToken>::new -> core::result::unwrap_failed
+paranoid-ui: <paranoid_ui::program::Answers>::send -> <alloc::vec::Vec<_, _>>::remove::assert_failed
+paranoid-ui: <paranoid_ui::program::Answers>::send -> alloc::alloc::handle_alloc_error
+paranoid-ui: <paranoid_ui::program::Answers>::send -> alloc::raw_vec::handle_error
+paranoid-ui: <paranoid_ui::program::Answers>::send -> core::option::unwrap_failed
+paranoid-ui: <paranoid_ui::program::Answers>::send -> core::panicking::panic
+paranoid-ui: <paranoid_ui::program::Answers>::send -> core::panicking::panic_fmt
+paranoid-ui: <paranoid_ui::program::Answers>::send -> core::result::unwrap_failed
+paranoid-ui: <paranoid_ui::program::Answers>::send -> core::slice::index::slice_index_fail
+paranoid-ui: <paranoid_ui::program::Answers>::send -> llvm.trap
+paranoid-ui: <paranoid_ui::program::Answers>::send -> std::process::abort
 paranoid-ui: <paranoid_ui::program::KeepAlive as core::clone::Clone>::clone -> llvm.trap
 paranoid-ui: <paranoid_ui::program::KeepAlive>::new -> llvm.trap
 paranoid-ui: <paranoid_ui::view::Measure>::shorten -> alloc::raw_vec::handle_error

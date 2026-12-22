@@ -56,3 +56,36 @@ closes and finds windows; each window's widgets are a `Ui`, as before.
 
 Checked by hand with xfwm4 on Xvfb (2026-12-22): the first window and dialogs get the keyboard, a window
 nobody asked for stays behind, and a press on a blocked window leaves its dialog in front.
+
+## Starting other programs
+
+```rust,ignore
+let launch = Launch::new("GIMP").desktop_file("gimp.desktop").announced();
+program.launch(launch, move |token| Message::Start(token, files.clone()));
+// And with the token:
+token.give_to(&mut command);
+if command.spawn().is_err() {
+    token.failed();
+}
+```
+
+- **A token** says when the user asked, so that the window manager can put the new window in front, or
+  leave it behind if they have since turned to something else. It serves one program: ask for one for
+  each.
+- **It comes by message,** since Wayland will take a moment to make one. The message has no window as
+  its source, and comes even if the one that asked has closed.
+- **It answers what the user did just now.** After a download, say `Launch::answers(moment)`, as with
+  windows.
+- **`announced()`** is for programs whose desktop file has `StartupNotify=true`. The desktop then shows
+  that something is starting, until the program says it has appeared, or for 30 seconds.
+- **`failed()`** ends that at once. So does dropping the last copy of a token nobody used.
+- **D-Bus activation** has a place for `token.as_str()`.
+- **`without_token(&mut command)`** is for every other program: a helper, a shell. They inherit the
+  token this program was started with, and could take it for theirs. We cannot take it out of our own
+  environment: that is `unsafe`.
+- **Being started** needs nothing from the application. The first window carries the token, and the
+  desktop is told when it is shown, or that the program runs without one.
+
+Checked by hand with xfwm4 on Xvfb (2026-12-22): a program started from a menu comes up in front. With
+focus stealing prevention on, which is not xfwm4's default, one started for a click long past opens
+behind the window in use.

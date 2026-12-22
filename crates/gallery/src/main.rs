@@ -3,12 +3,12 @@
 mod list;
 
 use std::collections::BTreeMap;
-use std::process::ExitCode;
+use std::process::{Command, ExitCode};
 
 use paranoid_ui::{
-    Accept, Action, App, Button, Column, Dialog, DragEnd, Entry, Got, Id, Label, Menu, MenuItem,
-    Offer, Options, Panel, Program, Progress, Rect, Row, Size, TEXT, TabBar, TabId, Toggle, Ui,
-    UiError, Want, Window, WindowId, run,
+    Accept, Action, App, Button, Column, Dialog, DragEnd, Entry, Got, Id, Label, Launch,
+    LaunchToken, Menu, MenuItem, Offer, Options, Panel, Program, Progress, Rect, Row, Size, TEXT,
+    TabBar, TabId, Toggle, Ui, UiError, Want, Window, WindowId, run,
 };
 
 use list::List;
@@ -35,6 +35,9 @@ enum Message {
     CloseTab(TabId),
     Quit,
     NewWindow,
+    /// Start this program once more, and then with the token for it.
+    NewProcess,
+    Start(LaunchToken),
     About,
     /// Ask for another name for the row, and take it.
     Rename,
@@ -124,6 +127,12 @@ impl App for Gallery {
         if matches!(message, Message::Quit) {
             program.quit();
             return Ok(());
+        } else if matches!(message, Message::NewProcess) {
+            program.launch(Launch::new("Gallery").announced(), Message::Start);
+            return Ok(());
+        } else if let Message::Start(token) = message {
+            start_another(token);
+            return Ok(());
         } else if matches!(message, Message::NewWindow) {
             return self.open(program);
         } else if matches!(message, Message::Renamed) {
@@ -196,12 +205,29 @@ impl App for Gallery {
             Message::Dragged(end) => ui.set_text(status, &format!("{end:?}")),
             // Dealt with above.
             Message::Quit
+            | Message::NewProcess
+            | Message::Start(_)
             | Message::NewWindow
             | Message::Renamed
             | Message::Closed
             | Message::Nothing => Ok(()),
         }
     }
+}
+
+/// Starts this program again. A thread waits for it to end, or it would stay a zombie.
+fn start_another(token: LaunchToken) {
+    std::thread::spawn(move || {
+        let started = std::env::current_exe().and_then(|program| {
+            let mut command = Command::new(program);
+            token.give_to(&mut command);
+            command.spawn()
+        });
+        match started {
+            Ok(mut child) => drop(child.wait()),
+            Err(_) => token.failed(),
+        }
+    });
 }
 
 fn list_menu() -> Menu<Message> {
@@ -219,6 +245,7 @@ fn list_menu() -> Menu<Message> {
         .separator()
         .item(MenuItem::new("Move to Trash", Message::Nothing).shortcut("Delete").enabled(false))
         .item(MenuItem::new("New Window", Message::NewWindow))
+        .item(MenuItem::new("New Process", Message::NewProcess))
         .item(MenuItem::new("About...", Message::About))
         .item(MenuItem::new("Quit", Message::Quit).shortcut("Ctrl+Q"))
         .on_dismiss(Message::Said("Nothing chosen."))

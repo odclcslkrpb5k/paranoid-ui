@@ -36,6 +36,7 @@ use crate::keys::Keymap;
 use crate::place::{Side, place};
 use crate::selection::Selections;
 use crate::settings::Settings;
+use crate::startup::{Starting, Startups, checked, time_of};
 use crate::surface::{Surface, offset, side};
 use crate::wheel::Wheels;
 
@@ -53,6 +54,7 @@ x11rb::atom_manager! {
         _NET_WM_STATE_MODAL,
         _NET_WM_STATE_DEMANDS_ATTENTION,
         _NET_WM_USER_TIME,
+        _NET_STARTUP_ID,
         _NET_ACTIVE_WINDOW,
         _NET_WM_WINDOW_TYPE_POPUP_MENU,
         UTF8_STRING,
@@ -142,6 +144,9 @@ pub struct Display {
     selections: Selections,
     settings: Settings,
     drags: Drags,
+    startups: Startups,
+    /// The id this program was started with, until it has appeared.
+    started_with: Option<String>,
     /// The drag that has the pointer.
     hand: Option<Hand>,
     /// Where fractions of a step come from, if the server can tell.
@@ -177,6 +182,7 @@ impl Display {
         let atoms = Atoms::new(&connection)?.reply()?;
         let keymap = Keymap::load(&connection)?;
         let selections = Selections::new(&connection, root)?;
+        let startups = Startups::new(&connection, root, number)?;
         let drags = Drags::new(&connection)?;
         let settings = Settings::new(&connection, root, number)?;
         let wheels = find_wheels(&connection);
@@ -195,6 +201,8 @@ impl Display {
             selections,
             settings,
             drags,
+            startups,
+            started_with: None,
             hand: None,
             wheels,
             input: CURRENT_TIME,
@@ -211,9 +219,57 @@ impl Display {
         let id = self.create(Rect::of(size), false)?;
         self.describe(id, options)?;
         self.drags.welcome(&self.connection, id.0)?;
+        if let Some(token) = &self.started_with {
+            let (name, kind) = (self.atoms._NET_STARTUP_ID, self.atoms.UTF8_STRING);
+            let bytes = token.as_bytes();
+            self.connection.change_property8(PropMode::REPLACE, id.0, name, kind, bytes)?;
+        }
         self.connection.map_window(id.0)?;
+        self.started()?;
         self.connection.flush()?;
         Ok(id)
+    }
+
+    /// Notes the id this program was started with. Its first window has it.
+    pub fn started_with(&mut self, id: &str) {
+        self.started_with = checked(id).map(str::to_owned);
+    }
+
+    /// Tells whoever started this program that it has appeared, or runs without a window. It does so
+    /// once; showing the first window does it too.
+    ///
+    /// # Errors
+    /// When the connection is lost.
+    pub fn started(&mut self) -> Result<(), Error> {
+        if let Some(id) = self.started_with.take() {
+            self.startups.end(&self.connection, self.selections.owner, &id)?;
+        }
+        Ok(())
+    }
+
+    /// Makes the id for a program that is about to be started, for what the user did at `time`. With
+    /// `starting`, the desktop shows that it is starting until it has appeared.
+    ///
+    /// # Errors
+    /// When the connection is lost.
+    pub fn launch(
+        &mut self,
+        starting: Option<&Starting>,
+        time: Option<u32>,
+    ) -> Result<String, Error> {
+        let (window, time) = (self.selections.owner, time.unwrap_or(0));
+        let id = self.startups.begin(&self.connection, window, starting, time)?;
+        // The desktop has to know of it before the program does.
+        self.connection.flush()?;
+        Ok(id)
+    }
+
+    /// What was to start with this id does not.
+    ///
+    /// # Errors
+    /// When the connection is lost.
+    pub fn not_launched(&mut self, id: &str) -> Result<(), Error> {
+        self.startups.cancel(&self.connection, self.selections.owner, id)
     }
 
     fn create(&mut self, rect: Rect, is_popup: bool) -> Result<WindowId, Error> {
@@ -266,7 +322,8 @@ impl Display {
         }
         // 0 says that no input asked for the window (EWMH, _NET_WM_USER_TIME).
         let input = match options.asked {
-            Asked::Start => None,
+            // When the user asked for this program, if whoever started it knew.
+            Asked::Start => self.started_with.as_deref().and_then(time_of),
             Asked::Input(time) => Some(time),
             Asked::Nobody => Some(0),
         };
@@ -727,6 +784,7 @@ impl Display {
         for surface in self.windows.values_mut() {
             surface.rest(&self.connection)?;
         }
+        self.startups.expire(&self.connection, self.selections.owner)?;
         self.drags.expire(Instant::now());
         self.speak()?;
         loop {
@@ -764,7 +822,8 @@ impl Display {
     pub fn wait(&self, wake: BorrowedFd<'_>, limit: Option<Duration>) -> Result<(), Error> {
         self.connection.flush()?;
         let rests = self.windows.values().filter_map(|surface| surface.rests);
-        let due = rests.chain(self.selections.deadline()).chain(self.drags.due()).min();
+        let due = rests.chain(self.selections.deadline()).chain(self.drags.due());
+        let due = due.chain(self.startups.due()).min();
         let due = due.map(|due| due.saturating_duration_since(Instant::now()));
         let limit = limit.into_iter().chain(due).min().map(|limit| Timespec {
             tv_sec: i64::try_from(limit.as_secs()).unwrap_or(i64::MAX),

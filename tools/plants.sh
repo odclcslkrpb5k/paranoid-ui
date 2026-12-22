@@ -59,6 +59,9 @@ plant_guard_ignored() { sed -i 's/self.held.count.load(Ordering::Acquire) > 0/se
 plant_late_window_takes_keyboard() { sed -i 's/None => Asked::Nobody,/None => Asked::Start,/' crates/ui/src/app.rs; }
 plant_handle_of_another_window() { sed -i 's/slot.node.as_mut().filter(|_| slot.generation == raw.generation)/slot.node.as_mut().filter(|_| slot.generation >= raw.generation)/' crates/ui/src/tree.rs; }
 plant_wheel_loses_its_rest() { sed -i 's/axis.rest = parts - whole;/axis.rest = 0.0 * (parts - whole);/' crates/x11/src/wheel.rs; }
+plant_appears_again_and_again() { sed -i 's/if let Some(id) = self.started_with.take() {/if let Some(id) = self.started_with.clone() {/' "$window"; }
+plant_unused_token_kept() { sed -i 's/if !\*self.is_used.get_mut() {/if *self.is_used.get_mut() {/' crates/ui/src/launch.rs; }
+plant_quote_ends_a_name() { sed -i "s/if c == '\"' || c == /if c == '|' || c == /" crates/x11/src/startup.rs; }
 plant_drag_loses_its_release() { sed -i 's/self.grab(panel, false)?/self.grab(panel, true)?/' "$window"; }
 plant_drop_reported_as_moved() { sed -i 's/let action = if took { self.atoms.XdndActionCopy }/let action = if took { self.atoms.XdndActionMove }/' crates/x11/src/drags.rs; }
 plant_drop_nobody_agreed_to() { sed -i 's/over.seen().filter(|_| over.accepted.is_some())/over.seen().filter(|_| over.last.is_some())/' crates/x11/src/drags.rs; }

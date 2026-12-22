@@ -76,6 +76,7 @@ impl Screen {
         let gallery = Command::new(env!("CARGO_BIN_EXE_paranoid-ui-gallery"))
             .env("DISPLAY", &display)
             .env("FONTCONFIG_FILE", FONTS)
+            .env("DESKTOP_STARTUP_ID", "test_TIME1")
             .spawn()
             .unwrap();
         let window = wait_for("the window", || {
@@ -420,4 +421,12 @@ fn a_lost_server_ends_the_program_with_a_reason() {
     let mut screen = Screen::start(&[]);
     screen.server.kill().unwrap();
     assert_eq!(screen.ended().code(), Some(1));
+}
+
+#[test]
+fn the_first_window_names_what_the_program_was_started_with() {
+    let screen = Screen::start(&[]);
+    let name = screen.x.intern_atom(false, b"_NET_STARTUP_ID").unwrap().reply().unwrap().atom;
+    let id = screen.x.get_property(false, screen.window, name, AtomEnum::ANY, 0, 99).unwrap();
+    assert_eq!(id.reply().unwrap().value, b"test_TIME1");
 }

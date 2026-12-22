@@ -17,6 +17,7 @@ use paranoid_ui_base::{Action, Desktop, DragEnd, DragOver, Event, Got, Size, Wan
 use crate::clipboard::ClipboardAsk;
 use crate::drag::{Drag, DragPlan, Source, Wanted};
 use crate::fonts::{Fonts, SharedFonts};
+use crate::launch::{Launch, LaunchToken};
 use crate::menu::PopupId;
 use crate::theme::Theme;
 use crate::tree::UiError;
@@ -180,6 +181,10 @@ pub enum Order {
     Drag(WindowId, u64, DragPlan),
     /// Answer a request for data of a drag.
     Give(u64, Option<Vec<u8>>),
+    /// Make a token for a program to be started, under this number.
+    Launch(u64, Launch),
+    /// What was to start with this token does not.
+    NotLaunched(String),
 }
 
 /// How a window opens.
@@ -245,17 +250,26 @@ impl Drop for KeepAlive {
     }
 }
 
-/// Where the data of drags goes, from any thread.
+/// What other threads have for the window system.
+#[derive(Debug)]
+pub(crate) enum Answer {
+    /// To a request for data of a drag.
+    Give(u64, Option<Vec<u8>>),
+    /// What was to start with this token does not.
+    NotLaunched(String),
+}
+
+/// Where they go.
 #[derive(Clone)]
-pub(crate) struct Gives {
-    answers: Sender<(u64, Option<Vec<u8>>)>,
+pub(crate) struct Answers {
+    answers: Sender<Answer>,
     held: Arc<Held>,
 }
 
-impl Gives {
-    pub(crate) fn give(&self, request: u64, bytes: Option<Vec<u8>>) {
+impl Answers {
+    pub(crate) fn send(&self, answer: Answer) {
         // Once the program has ended, nobody waits.
-        if self.answers.send((request, bytes)).is_ok() {
+        if self.answers.send(answer).is_ok() {
             self.held.wake();
         }
     }
@@ -312,6 +326,9 @@ struct Entry<M> {
     on_closed: Option<M>,
 }
 
+/// Keeps the program running until the token is there.
+type OnToken<M> = (KeepAlive, Box<dyn FnOnce(LaunchToken) -> M>);
+
 /// The windows of a program, and what it has of its own. `update` is given it.
 pub struct Program<M> {
     /// Oldest first.
@@ -326,10 +343,13 @@ pub struct Program<M> {
     orders: Vec<Order>,
     drags: BTreeMap<u64, Dragged<M>>,
     last_drag: u64,
-    gives: Gives,
-    answered: Receiver<(u64, Option<Vec<u8>>)>,
-    /// The messages of windows that have closed, and of drags.
-    closed: VecDeque<(WindowId, M)>,
+    /// Who waits for a token, and why.
+    launches: BTreeMap<u64, OnToken<M>>,
+    last_launch: u64,
+    answers: Answers,
+    answered: Receiver<Answer>,
+    /// Messages that need no open window: of windows that have closed, of drags and of launches.
+    closed: VecDeque<(Option<WindowId>, M)>,
     /// What the user did that is being handled.
     now: Option<Moment>,
     /// What they did that a read of the clipboard answers.
@@ -437,7 +457,7 @@ impl<M: Clone + 'static> Program<M> {
             }
         }
         self.orders.push(Order::Close(id));
-        self.closed.extend(entry.on_closed.map(|message| (id, message)));
+        self.closed.extend(entry.on_closed.map(|message| (Some(id), message)));
     }
 
     /// The window with the keyboard, if one of this program's has it.
@@ -457,6 +477,18 @@ impl<M: Clone + 'static> Program<M> {
     #[must_use]
     pub const fn moment(&self) -> Option<Moment> {
         self.now
+    }
+
+    /// Asks for a token to start another program with, so that it comes up in front. It comes in the
+    /// message, which like one from another thread has no window as its source.
+    ///
+    /// It counts as the answer to what the user did just now. For one that took another thread, see
+    /// `Launch::answers`; for one nobody asked for, the new window may stay behind.
+    pub fn launch(&mut self, mut launch: Launch, message: impl FnOnce(LaunchToken) -> M + 'static) {
+        launch.moment = launch.moment.or(self.now);
+        self.last_launch = self.last_launch.saturating_add(1);
+        self.launches.insert(self.last_launch, (KeepAlive::new(&self.held), Box::new(message)));
+        self.orders.push(Order::Launch(self.last_launch, launch));
     }
 
     /// Tells the user that something waits in a window, without bringing it forward.
@@ -512,7 +544,7 @@ impl<M: Clone + 'static> Program<M> {
         let (messages, inbox) = channel();
         let (answers, answered) = channel();
         let held = Arc::new(Held { count: AtomicUsize::new(0), wake });
-        let gives = Gives { answers, held: Arc::clone(&held) };
+        let answers = Answers { answers, held: Arc::clone(&held) };
         Ok(Self {
             windows: Vec::new(),
             last: 0,
@@ -524,7 +556,9 @@ impl<M: Clone + 'static> Program<M> {
             orders: Vec::new(),
             drags: BTreeMap::new(),
             last_drag: 0,
-            gives,
+            launches: BTreeMap::new(),
+            last_launch: 0,
+            answers,
             answered,
             closed: VecDeque::new(),
             now: None,
@@ -737,10 +771,30 @@ impl<M: Clone + 'static> Program<M> {
             None => self.orders.push(Order::Give(request, None)),
             Some((_, Source::Now(bytes))) => self.orders.push(Order::Give(request, Some(bytes))),
             Some((window, Source::Later(message))) => {
-                let wanted = Wanted::new(request, format, dropped, self.gives.clone());
-                self.closed.push_back((window, message(wanted)));
+                let wanted = Wanted::new(request, format, dropped, self.answers.clone());
+                self.closed.push_back((Some(window), message(wanted)));
             }
         }
+        self.settle(app, None)
+    }
+
+    /// Hands over the token that an `Order::Launch` asked for.
+    ///
+    /// # Errors
+    /// Those of the application.
+    pub fn launched<A: App<Message = M>>(
+        &mut self,
+        app: &mut A,
+        number: u64,
+        token: String,
+    ) -> Result<(), UiError> {
+        let token = LaunchToken::new(token, self.answers.clone());
+        let Some((keep, message)) = self.launches.remove(&number) else {
+            return Ok(());
+        };
+        self.closed.push_back((None, message(token)));
+        // The message counts as sent before this, so the program does not end without it.
+        drop(keep);
         self.settle(app, None)
     }
 
@@ -755,7 +809,7 @@ impl<M: Clone + 'static> Program<M> {
         end: DragEnd,
     ) -> Result<(), UiError> {
         if let Some(Dragged { window, drag, keep }) = self.drags.remove(&number) {
-            self.closed.extend(drag.end(end).map(|message| (window, message)));
+            self.closed.extend(drag.end(end).map(|message| (Some(window), message)));
             // The message counts as sent before this, so the program does not end without it.
             drop(keep);
         }
@@ -815,8 +869,8 @@ impl<M: Clone + 'static> Program<M> {
         self.now = moment;
         self.collect_asks();
         while !self.quit {
-            if let Some((id, message)) = self.closed.pop_front() {
-                app.update(self, Some(id), message)?;
+            if let Some((from, message)) = self.closed.pop_front() {
+                app.update(self, from, message)?;
             } else if let Some(entry) = self.windows.iter_mut().find(|e| e.ui.has_messages()) {
                 let id = entry.id;
                 for message in entry.ui.take_messages() {
@@ -862,8 +916,10 @@ impl<M: Clone + 'static> Program<M> {
     /// What the window system has to do, in order.
     #[must_use]
     pub fn take_orders(&mut self) -> Vec<Order> {
-        let given = self.answered.try_iter().map(|(request, bytes)| Order::Give(request, bytes));
-        self.orders.extend(given);
+        self.orders.extend(self.answered.try_iter().map(|answer| match answer {
+            Answer::Give(request, bytes) => Order::Give(request, bytes),
+            Answer::NotLaunched(id) => Order::NotLaunched(id),
+        }));
         std::mem::take(&mut self.orders)
     }
 

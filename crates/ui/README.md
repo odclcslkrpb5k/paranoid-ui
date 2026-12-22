@@ -93,6 +93,8 @@ fn main() -> Result<(), RunError> {
 - **`on_close`** asks before closing; without it the window closes. `Window::on_closed` tells that it has. **`on_key`** sees the keys no
   widget used.
 - **The window** is never smaller than what its widgets need.
+- **Starting other programs:** `program.launch` brings a token, and `token.give_to(&mut command)` has
+  the program come up in front. See [windows.md](../../docs/windows.md).
 - **Drag and drop:** a view answers `Moved` with `Response::drag`, and takes drops with `drag_over`
   and `dropped`. Other widgets take them by `ui.accept_drops`. See
   [drag.md](../../docs/drag.md).

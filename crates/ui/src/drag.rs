@@ -11,7 +11,7 @@ use paranoid_ui_base::{
 
 use crate::clipboard::Reader;
 use crate::fonts::Fonts;
-use crate::program::Gives;
+use crate::program::{Answer, Answers};
 use crate::theme::Theme;
 use crate::tree::{Id, Node, Raw, UiError};
 use crate::ui::Ui;
@@ -201,13 +201,13 @@ struct Request {
     format: String,
     dropped: bool,
     is_answered: AtomicBool,
-    gives: Gives,
+    answers: Answers,
 }
 
 impl Request {
     fn answer(&self, bytes: Option<Vec<u8>>) {
         if !self.is_answered.swap(true, Ordering::Relaxed) {
-            self.gives.give(self.number, bytes);
+            self.answers.send(Answer::Give(self.number, bytes));
         }
     }
 }
@@ -242,9 +242,9 @@ impl PartialEq for Wanted {
 impl Eq for Wanted {}
 
 impl Wanted {
-    pub(crate) fn new(number: u64, format: String, dropped: bool, gives: Gives) -> Self {
+    pub(crate) fn new(number: u64, format: String, dropped: bool, answers: Answers) -> Self {
         let is_answered = AtomicBool::new(false);
-        Self(Arc::new(Request { number, format, dropped, is_answered, gives }))
+        Self(Arc::new(Request { number, format, dropped, is_answered, answers }))
     }
 
     #[must_use]

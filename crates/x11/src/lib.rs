@@ -14,6 +14,7 @@ mod keys;
 mod place;
 mod selection;
 mod settings;
+mod startup;
 mod surface;
 mod wheel;
 
@@ -21,3 +22,4 @@ pub use display::{Asked, Display, Incoming, Options, Popup, WindowId};
 pub use drags::DragNews;
 pub use error::Error;
 pub use place::Side;
+pub use startup::Starting;
