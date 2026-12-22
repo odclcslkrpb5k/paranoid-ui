@@ -1,6 +1,7 @@
 //! Every widget in every state, for looking at on a real screen, and an example of an application.
 
 mod rows;
+mod text;
 
 use std::collections::BTreeMap;
 use std::process::{Command, ExitCode};
@@ -13,6 +14,7 @@ use paranoid_ui::{
 };
 
 use rows::Rows;
+use text::Document;
 
 /// Enough for a handful of rows.
 const LIST_HEIGHT: i32 = 130;
@@ -420,7 +422,10 @@ fn build(ui: &mut Ui<Message>) -> Result<Handles, UiError> {
     let row = ui.add(notice, Row::new())?;
     ui.add_expanding(row, Label::new("The folder changed on disk."))?;
     ui.add(row, Button::new("Reload", Message::Said("Reloaded.")))?;
-    ui.add_tab(tabs, "A tab with a title too long to show")?;
+    let third = ui.add_tab(tabs, "A tab with a title too long to show")?;
+    let page = ui.add(root, Column::new())?;
+    ui.set_tab_page(tabs, third, page)?;
+    ui.add_view(page, Document::default(), Size::new(0, LIST_HEIGHT))?;
     let row = ui.add(root, Row::new())?;
     let status = ui.add_expanding(row, Label::new("Ready.").shortened(150).selectable())?;
     let off = ui.add(row, Button::new("Disabled", Message::Quit))?;

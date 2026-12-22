@@ -3,6 +3,8 @@
 # acceptable, and what this list cannot see. A new line is reviewed the same way before it is recorded.
 paranoid-ui-base: <paranoid_ui_base::canvas::Canvas>::disc -> core::panicking::panic_const::panic_const_add_overflow
 paranoid-ui-base: <paranoid_ui_base::canvas::Canvas>::dotted -> core::panicking::panic_const::panic_const_add_overflow
+paranoid-ui-gallery bin=paranoid-ui-gallery: <<std::sync::once::Once>::call_once_force<<std::sync::once_lock::OnceLock<core::result::Result<paranoid_ui::fonts::Typeface, paranoid_ui::fonts::FontsError>>>::initialize<<std::sync::once_lock::OnceLock<core::result::Result<paranoid_ui::fonts::Typeface, paranoid_ui::fonts::FontsError>>>::get_or_init<<paranoid_ui::fonts::Typefaces>::load::{closure#3}>::{closure#0}, !>::{closure#0}>::{closure#0} as core::ops::function::FnOnce<(&std::sync::once::OnceState,)>>::call_once::{shim:vtable#0} -> core::option::unwrap_failed
+paranoid-ui-gallery bin=paranoid-ui-gallery: <<std::sync::once::Once>::call_once_force<<std::sync::once_lock::OnceLock<core::result::Result<paranoid_ui::fonts::Typeface, paranoid_ui::fonts::FontsError>>>::initialize<<std::sync::once_lock::OnceLock<core::result::Result<paranoid_ui::fonts::Typeface, paranoid_ui::fonts::FontsError>>>::get_or_init<<paranoid_ui::fonts::Typefaces>::open::{closure#0}::{closure#0}>::{closure#0}, !>::{closure#0}>::{closure#0} as core::ops::function::FnOnce<(&std::sync::once::OnceState,)>>::call_once::{shim:vtable#0} -> core::option::unwrap_failed
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::app::Popups>::show::<paranoid_ui_gallery::Message> -> alloc::raw_vec::capacity_overflow
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::app::Popups>::show::<paranoid_ui_gallery::Message> -> core::cell::panic_already_borrowed
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::app::Popups>::show::<paranoid_ui_gallery::Message> -> core::option::expect_failed
@@ -36,6 +38,7 @@ paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::dialog::Dialog<parano
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::dialog::Dialog<paranoid_ui_gallery::Message>>::new::<&str, &str> -> core::result::unwrap_failed
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::dialog::Dialog<paranoid_ui_gallery::Message>>::open -> core::cell::panic_already_borrowed
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::dialog::Dialog<paranoid_ui_gallery::Message>>::open -> core::option::unwrap_failed
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::dialog::Dialog<paranoid_ui_gallery::Message>>::open -> core::panicking::panic_fmt
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::dialog::Dialog<paranoid_ui_gallery::Message>>::open -> core::result::unwrap_failed
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::drag::Wanted>::new -> core::result::unwrap_failed
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::entry::Line>::insert -> alloc::raw_vec::capacity_overflow
@@ -75,23 +78,33 @@ paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::fonts::FontChoice>::o
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::fonts::FontChoice>::of_desktop -> core::panicking::panic_bounds_check
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::fonts::FontChoice>::of_desktop -> core::panicking::panic_fmt
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::fonts::FontChoice>::of_desktop -> core::slice::index::slice_index_fail
-paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::fonts::Fonts>::system -> __rustc::__rust_foreign_exception
-paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::fonts::Fonts>::system -> _exit
-paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::fonts::Fonts>::system -> alloc::raw_vec::capacity_overflow
-paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::fonts::Fonts>::system -> core::option::expect_failed
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::fonts::Fonts>::system -> core::option::unwrap_failed
-paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::fonts::Fonts>::system -> core::panicking::assert_failed::<[u8; 4], &[u8]>
-paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::fonts::Fonts>::system -> core::panicking::assert_failed::<u32, u32>
-paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::fonts::Fonts>::system -> core::panicking::panic
-paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::fonts::Fonts>::system -> core::panicking::panic_bounds_check
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::fonts::Fonts>::system -> core::panicking::panic_fmt
-paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::fonts::Fonts>::system -> core::result::unwrap_failed
-paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::fonts::Fonts>::system -> core::slice::index::slice_index_fail
-paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::fonts::Fonts>::system -> std::process::abort
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::fonts::Open as paranoid_ui_text::sparse::Source>::read -> core::slice::index::slice_index_fail
-paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::fonts::Others as paranoid_ui_text::font::Fallback>::find -> <alloc::vec::Vec<_, _>>::remove::assert_failed
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::fonts::Others as paranoid_ui_text::font::Fallback>::find -> alloc::raw_vec::capacity_overflow
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::fonts::Others as paranoid_ui_text::font::Fallback>::find -> core::option::unwrap_failed
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::fonts::Others as paranoid_ui_text::font::Fallback>::find -> core::panicking::panic
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::fonts::Others as paranoid_ui_text::font::Fallback>::find -> core::slice::index::slice_index_fail
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::fonts::SharedFonts>::new -> core::option::unwrap_failed
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::fonts::SharedFonts>::new -> core::panicking::panic_fmt
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::fonts::Typefaces>::ask -> _exit
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::fonts::Typefaces>::ask -> alloc::raw_vec::capacity_overflow
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::fonts::Typefaces>::ask -> core::option::expect_failed
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::fonts::Typefaces>::ask -> core::option::unwrap_failed
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::fonts::Typefaces>::ask -> core::panicking::assert_failed::<[u8; 4], &[u8]>
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::fonts::Typefaces>::ask -> core::panicking::assert_failed::<u32, u32>
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::fonts::Typefaces>::ask -> core::panicking::panic
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::fonts::Typefaces>::ask -> core::panicking::panic_bounds_check
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::fonts::Typefaces>::ask -> core::panicking::panic_fmt
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::fonts::Typefaces>::ask -> core::result::unwrap_failed
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::fonts::Typefaces>::ask -> core::slice::index::slice_index_fail
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::fonts::Typefaces>::ask -> std::process::abort
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::fonts::Typefaces>::open -> __rustc::__rust_foreign_exception
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::fonts::Typefaces>::open -> core::option::unwrap_failed
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::fonts::Typefaces>::open -> core::panicking::panic_fmt
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::fonts::Typesetter as paranoid_ui_text::rich::FindFont>::font -> core::option::unwrap_failed
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::fonts::Typesetter as paranoid_ui_text::rich::FindFont>::font -> core::panicking::panic
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::fonts::Typesetter as paranoid_ui_text::rich::FindFont>::font -> core::slice::index::slice_index_fail
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::launch::LaunchToken>::new -> core::result::unwrap_failed
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::list::List<paranoid_ui_gallery::Message> as paranoid_ui::view::View<paranoid_ui_gallery::Message>>::paint -> core::panicking::panic_const::panic_const_add_overflow
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::list::List<paranoid_ui_gallery::Message>>::activate -> core::result::unwrap_failed
@@ -194,6 +207,7 @@ paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::ui::Ui<paranoid_ui_ga
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::ui::Ui<paranoid_ui_gallery::Message>>::step_number -> core::result::unwrap_failed
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::ui::Ui<paranoid_ui_gallery::Message>>::tip_here -> core::cell::panic_already_borrowed
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::ui::Ui<paranoid_ui_gallery::Message>>::with_shared -> core::option::unwrap_failed
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::ui::Ui<paranoid_ui_gallery::Message>>::with_shared -> core::panicking::panic_fmt
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::ui::Ui<paranoid_ui_gallery::Message>>::with_shared -> core::result::unwrap_failed
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::ui::Ui<paranoid_ui_gallery::Message>>::with_view::<<paranoid_ui::ui::Ui<paranoid_ui_gallery::Message>>::tell::{closure#0}> -> core::cell::panic_already_borrowed
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::ui::Ui<paranoid_ui_gallery::Message>>::with_view::<<paranoid_ui::ui::Ui<paranoid_ui_gallery::Message>>::tell::{closure#0}> -> core::result::unwrap_failed
@@ -236,6 +250,7 @@ paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_gallery::Gallery as pa
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_gallery::Gallery as paranoid_ui::program::App>::update -> std::sys::thread_local::key::unix::fail
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_gallery::Gallery>::ask_name -> core::cell::panic_already_borrowed
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_gallery::Gallery>::ask_name -> core::option::unwrap_failed
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_gallery::Gallery>::ask_name -> core::panicking::panic_fmt
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_gallery::Gallery>::ask_name -> core::result::unwrap_failed
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_gallery::Gallery>::ask_name -> core::slice::index::slice_index_fail
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_gallery::Gallery>::open -> alloc::raw_vec::capacity_overflow
@@ -247,6 +262,24 @@ paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_gallery::Gallery>::ope
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_gallery::Gallery>::open -> core::slice::index::slice_index_fail
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_gallery::rows::Rows as paranoid_ui::view::View<paranoid_ui_gallery::Message>>::event -> core::result::unwrap_failed
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_gallery::rows::Rows as paranoid_ui::view::View<paranoid_ui_gallery::Message>>::paint -> core::panicking::panic_const::panic_const_add_overflow
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_gallery::text::Document as paranoid_ui::view::View<paranoid_ui_gallery::Message>>::event -> core::option::unwrap_failed
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_gallery::text::Document as paranoid_ui::view::View<paranoid_ui_gallery::Message>>::event -> core::panicking::panic_bounds_check
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_gallery::text::Document as paranoid_ui::view::View<paranoid_ui_gallery::Message>>::event -> core::panicking::panic_const::panic_const_add_overflow
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_gallery::text::Document as paranoid_ui::view::View<paranoid_ui_gallery::Message>>::event -> core::panicking::panic_const::panic_const_sub_overflow
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_gallery::text::Document as paranoid_ui::view::View<paranoid_ui_gallery::Message>>::event -> core::panicking::panic_fmt
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_gallery::text::Document as paranoid_ui::view::View<paranoid_ui_gallery::Message>>::event -> core::result::unwrap_failed
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_gallery::text::Document as paranoid_ui::view::View<paranoid_ui_gallery::Message>>::event -> core::slice::index::slice_index_fail
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_gallery::text::Document as paranoid_ui::view::View<paranoid_ui_gallery::Message>>::event -> core::str::slice_error_fail
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_gallery::text::Document as paranoid_ui::view::View<paranoid_ui_gallery::Message>>::layout -> alloc::raw_vec::capacity_overflow
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_gallery::text::Document as paranoid_ui::view::View<paranoid_ui_gallery::Message>>::layout -> core::option::unwrap_failed
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_gallery::text::Document as paranoid_ui::view::View<paranoid_ui_gallery::Message>>::layout -> core::panicking::panic
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_gallery::text::Document as paranoid_ui::view::View<paranoid_ui_gallery::Message>>::layout -> core::panicking::panic_bounds_check
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_gallery::text::Document as paranoid_ui::view::View<paranoid_ui_gallery::Message>>::layout -> core::panicking::panic_const::panic_const_add_overflow
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_gallery::text::Document as paranoid_ui::view::View<paranoid_ui_gallery::Message>>::layout -> core::panicking::panic_const::panic_const_sub_overflow
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_gallery::text::Document as paranoid_ui::view::View<paranoid_ui_gallery::Message>>::layout -> core::panicking::panic_fmt
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_gallery::text::Document as paranoid_ui::view::View<paranoid_ui_gallery::Message>>::layout -> core::slice::index::slice_index_fail
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_gallery::text::Document as paranoid_ui::view::View<paranoid_ui_gallery::Message>>::layout -> core::slice::sort::shared::smallsort::panic_on_ord_violation
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_gallery::text::Document as paranoid_ui::view::View<paranoid_ui_gallery::Message>>::layout -> core::str::slice_error_fail
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_text::font::Face>::id -> __rustc::__rust_foreign_exception
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_text::font::Face>::new -> core::option::expect_failed
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_text::font::Face>::new -> core::option::unwrap_failed
@@ -298,6 +331,15 @@ paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_text::font::Font>::lef
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_text::font::Font>::shorten -> alloc::raw_vec::capacity_overflow
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_text::font::Font>::shorten -> core::option::expect_failed
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_text::font::Font>::shorten -> core::panicking::panic_fmt
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_text::rich::RichText>::look -> core::option::unwrap_failed
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_text::rich::Setter<paranoid_ui::fonts::Typesetter>>::place -> core::option::unwrap_failed
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_text::rich::Setter<paranoid_ui::fonts::Typesetter>>::place -> core::panicking::panic_bounds_check
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_text::rich::Setter<paranoid_ui::fonts::Typesetter>>::place -> core::panicking::panic_const::panic_const_add_overflow
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_text::rich::Setter<paranoid_ui::fonts::Typesetter>>::place -> core::panicking::panic_const::panic_const_sub_overflow
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_text::rich::Setter<paranoid_ui::fonts::Typesetter>>::place -> core::panicking::panic_fmt
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_text::rich::Setter<paranoid_ui::fonts::Typesetter>>::place -> core::result::unwrap_failed
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_text::rich::Setter<paranoid_ui::fonts::Typesetter>>::place -> core::slice::index::slice_index_fail
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_text::rich::Setter<paranoid_ui::fonts::Typesetter>>::place -> core::str::slice_error_fail
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_text::sparse::Sparse>::dict -> core::panicking::panic
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_text::sparse::Sparse>::dict -> core::panicking::panic_bounds_check
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_text::sparse::Sparse>::dict -> core::panicking::panic_const::panic_const_add_overflow
@@ -1003,6 +1045,8 @@ paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_x11::wheel::Wheels>::l
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_x11::wheel::Wheels>::learn -> core::panicking::panic
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_x11::wheel::Wheels>::learn -> core::panicking::panic_fmt
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_x11::wheel::Wheels>::learn -> core::slice::index::slice_index_fail
+paranoid-ui-gallery bin=paranoid-ui-gallery: <std::sync::once::Once>::call_once_force::<<std::sync::once_lock::OnceLock<core::result::Result<paranoid_ui::fonts::Typeface, paranoid_ui::fonts::FontsError>>>::initialize<<std::sync::once_lock::OnceLock<core::result::Result<paranoid_ui::fonts::Typeface, paranoid_ui::fonts::FontsError>>>::get_or_init<<paranoid_ui::fonts::Typefaces>::load::{closure#3}>::{closure#0}, !>::{closure#0}>::{closure#0} -> core::option::unwrap_failed
+paranoid-ui-gallery bin=paranoid-ui-gallery: <std::sync::once::Once>::call_once_force::<<std::sync::once_lock::OnceLock<core::result::Result<paranoid_ui::fonts::Typeface, paranoid_ui::fonts::FontsError>>>::initialize<<std::sync::once_lock::OnceLock<core::result::Result<paranoid_ui::fonts::Typeface, paranoid_ui::fonts::FontsError>>>::get_or_init<<paranoid_ui::fonts::Typefaces>::open::{closure#0}::{closure#0}>::{closure#0}, !>::{closure#0}>::{closure#0} -> core::option::unwrap_failed
 paranoid-ui-gallery bin=paranoid-ui-gallery: <std::thread::lifecycle::spawn_unchecked<paranoid_ui_gallery::start_another::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> __rustc::__rust_foreign_exception
 paranoid-ui-gallery bin=paranoid-ui-gallery: <std::thread::lifecycle::spawn_unchecked<paranoid_ui_gallery::start_another::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> _exit
 paranoid-ui-gallery bin=paranoid-ui-gallery: <std::thread::lifecycle::spawn_unchecked<paranoid_ui_gallery::start_another::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> alloc::raw_vec::capacity_overflow
@@ -1047,6 +1091,11 @@ paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui::app::take_events::<par
 paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui::app::take_events::<paranoid_ui_gallery::Gallery> -> core::slice::index::slice_index_fail
 paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui::app::take_events::<paranoid_ui_gallery::Gallery> -> core::str::slice_error_fail
 paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui::app::take_events::<paranoid_ui_gallery::Gallery> -> std::process::abort
+paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui::fonts::read_answer -> alloc::raw_vec::capacity_overflow
+paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui::fonts::read_answer -> core::panicking::panic_const::panic_const_add_overflow
+paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui::fonts::read_answer -> core::panicking::panic_fmt
+paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui::fonts::read_answer -> core::result::unwrap_failed
+paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui::fonts::read_answer -> core::slice::index::slice_index_fail
 paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui::layout::arrange::<paranoid_ui_gallery::Message> -> core::panicking::panic_const::panic_const_add_overflow
 paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui::menu::edit_menu::<paranoid_ui_gallery::Message> -> core::result::unwrap_failed
 paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui::menu::menu_of::<paranoid_ui_gallery::Message> -> core::result::unwrap_failed
@@ -1072,6 +1121,13 @@ paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui_gallery::main -> core::
 paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui_gallery::main -> core::str::slice_error_fail
 paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui_gallery::main -> std::process::abort
 paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui_gallery::tray -> core::result::unwrap_failed
+paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui_text::rich::whole_letter -> core::option::unwrap_failed
+paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui_text::rich::whole_letter -> core::panicking::panic_bounds_check
+paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui_text::rich::whole_letter -> core::panicking::panic_const::panic_const_add_overflow
+paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui_text::rich::whole_letter -> core::panicking::panic_const::panic_const_sub_overflow
+paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui_text::rich::whole_letter -> core::panicking::panic_fmt
+paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui_text::rich::whole_letter -> core::slice::index::slice_index_fail
+paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui_text::rich::whole_letter -> core::str::slice_error_fail
 paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui_x11::display::find_wheels -> alloc::raw_vec::capacity_overflow
 paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui_x11::display::find_wheels -> core::option::expect_failed
 paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui_x11::display::find_wheels -> core::option::unwrap_failed
@@ -1150,6 +1206,7 @@ paranoid-ui-gallery bin=paranoid-ui-gallery: std::sys::backtrace::__rust_begin_s
 paranoid-ui-gallery bin=paranoid-ui-gallery: std::sys::backtrace::__rust_begin_short_backtrace::<std::thread::lifecycle::spawn_unchecked<paranoid_ui_gallery::start_another::{closure#0}, ()>::{closure#1}::{closure#0}::{closure#0}, ()> -> std::thread::local::panic_access_error
 paranoid-ui-text: <alloc::vec::Vec<u8> as paranoid_ui_text::sparse::Source>::read -> core::slice::copy_from_slice_impl::len_mismatch_fail
 paranoid-ui-text: <paranoid_ui_text::font::Face>::id -> core::panicking::panic_cannot_unwind
+paranoid-ui-text: <paranoid_ui_text::font::Face>::new -> core::panicking::panic_fmt
 paranoid-ui-text: <paranoid_ui_text::font::Face>::outline -> core::panicking::panic_cannot_unwind
 paranoid-ui-text: <paranoid_ui_text::font::Face>::outline -> core::panicking::panic_fmt
 paranoid-ui-text: <paranoid_ui_text::font::Font>::draw -> core::panicking::panic_const::panic_const_add_overflow
@@ -1173,8 +1230,25 @@ paranoid-ui-text: <paranoid_ui_text::font::Font>::wrap -> core::panicking::panic
 paranoid-ui-text: <paranoid_ui_text::font::Font>::wrap -> core::panicking::panic_fmt
 paranoid-ui-text: <paranoid_ui_text::font::Font>::wrap -> core::result::unwrap_failed
 paranoid-ui-text: <paranoid_ui_text::font::Font>::wrap -> core::str::slice_error_fail
+paranoid-ui-text: <paranoid_ui_text::rich::Layout>::index_at -> core::option::unwrap_failed
+paranoid-ui-text: <paranoid_ui_text::rich::Layout>::index_at -> core::panicking::panic_bounds_check
+paranoid-ui-text: <paranoid_ui_text::rich::Layout>::index_at -> core::panicking::panic_const::panic_const_add_overflow
+paranoid-ui-text: <paranoid_ui_text::rich::Layout>::index_at -> core::panicking::panic_const::panic_const_sub_overflow
+paranoid-ui-text: <paranoid_ui_text::rich::Layout>::index_at -> core::panicking::panic_fmt
+paranoid-ui-text: <paranoid_ui_text::rich::Layout>::index_at -> core::result::unwrap_failed
+paranoid-ui-text: <paranoid_ui_text::rich::Layout>::index_at -> core::str::slice_error_fail
+paranoid-ui-text: <paranoid_ui_text::rich::RichText>::look -> core::option::unwrap_failed
+paranoid-ui-text: <paranoid_ui_text::rich::RichText>::looks -> core::option::unwrap_failed
+paranoid-ui-text: <paranoid_ui_text::rich::RichText>::looks -> core::panicking::panic
+paranoid-ui-text: <paranoid_ui_text::rich::RichText>::looks -> core::panicking::panic_fmt
+paranoid-ui-text: <paranoid_ui_text::rich::RichText>::looks -> core::slice::index::slice_index_fail
+paranoid-ui-text: <paranoid_ui_text::rich::RichText>::looks -> core::slice::sort::shared::smallsort::panic_on_ord_violation
 paranoid-ui-text: <paranoid_ui_text::sparse::Sparse>::dict -> core::panicking::panic_bounds_check
 paranoid-ui-text: <paranoid_ui_text::sparse::Sparse>::read_private -> core::panicking::panic_bounds_check
+paranoid-ui-text: paranoid_ui_text::rich::whole_letter -> core::option::unwrap_failed
+paranoid-ui-text: paranoid_ui_text::rich::whole_letter -> core::panicking::panic_const::panic_const_add_overflow
+paranoid-ui-text: paranoid_ui_text::rich::whole_letter -> core::panicking::panic_fmt
+paranoid-ui-text: paranoid_ui_text::rich::whole_letter -> core::str::slice_error_fail
 paranoid-ui-x11: <alloc::collections::btree::map::BTreeMap<u32, paranoid_ui_x11::surface::Surface> as core::fmt::Debug>::fmt -> core::option::unwrap_failed
 paranoid-ui-x11: <alloc::collections::btree::map::IntoIter<u32, paranoid_ui_x11::surface::Surface>>::dying_next -> core::option::unwrap_failed
 paranoid-ui-x11: <paranoid_ui_x11::display::AtomsCookie<x11rb::rust_connection::RustConnection>>::reply -> core::option::expect_failed
@@ -1860,6 +1934,10 @@ paranoid-ui-x11: paranoid_ui_x11::selection::helper -> core::panicking::panic_co
 paranoid-ui-x11: paranoid_ui_x11::selection::helper -> core::panicking::panic_fmt
 paranoid-ui-x11: paranoid_ui_x11::selection::helper -> core::result::unwrap_failed
 paranoid-ui-x11: paranoid_ui_x11::selection::helper -> core::slice::index::slice_index_fail
+paranoid-ui: <<std::sync::once::Once>::call_once_force<<std::sync::once_lock::OnceLock<core::result::Result<paranoid_ui::fonts::Typeface, paranoid_ui::fonts::FontsError>>>::initialize<<std::sync::once_lock::OnceLock<core::result::Result<paranoid_ui::fonts::Typeface, paranoid_ui::fonts::FontsError>>>::get_or_init<<paranoid_ui::fonts::Typefaces>::from_files::{closure#1}>::{closure#0}, !>::{closure#0}>::{closure#0} as core::ops::function::FnOnce<(&std::sync::once::OnceState,)>>::call_once::{shim:vtable#0} -> core::option::unwrap_failed
+paranoid-ui: <<std::sync::once::Once>::call_once_force<<std::sync::once_lock::OnceLock<core::result::Result<paranoid_ui::fonts::Typeface, paranoid_ui::fonts::FontsError>>>::initialize<<std::sync::once_lock::OnceLock<core::result::Result<paranoid_ui::fonts::Typeface, paranoid_ui::fonts::FontsError>>>::get_or_init<<paranoid_ui::fonts::Typefaces>::load::{closure#3}>::{closure#0}, !>::{closure#0}>::{closure#0} as core::ops::function::FnOnce<(&std::sync::once::OnceState,)>>::call_once::{shim:vtable#0} -> core::option::unwrap_failed
+paranoid-ui: <<std::sync::once::Once>::call_once_force<<std::sync::once_lock::OnceLock<core::result::Result<paranoid_ui::fonts::Typeface, paranoid_ui::fonts::FontsError>>>::initialize<<std::sync::once_lock::OnceLock<core::result::Result<paranoid_ui::fonts::Typeface, paranoid_ui::fonts::FontsError>>>::get_or_init<<paranoid_ui::fonts::Typefaces>::open::{closure#0}::{closure#0}>::{closure#0}, !>::{closure#0}>::{closure#0} as core::ops::function::FnOnce<(&std::sync::once::OnceState,)>>::call_once::{shim:vtable#0} -> core::option::unwrap_failed
+paranoid-ui: <alloc::collections::btree::map::Keys<paranoid_ui_text::rich::TextFace, core::option::Option<paranoid_ui_text::font::Font>> as core::fmt::Debug>::fmt -> core::option::unwrap_failed
 paranoid-ui: <paranoid_ui::app::Screen>::obey -> core::option::unwrap_failed
 paranoid-ui: <paranoid_ui::app::Screen>::obey -> core::panicking::panic
 paranoid-ui: <paranoid_ui::app::Screen>::obey -> core::panicking::panic_fmt
@@ -1901,18 +1979,28 @@ paranoid-ui: <paranoid_ui::entry::Line>::select_word -> core::panicking::panic_f
 paranoid-ui: <paranoid_ui::entry::Line>::select_word -> core::str::slice_error_fail
 paranoid-ui: <paranoid_ui::fonts::FontChoice>::of_desktop -> core::option::expect_failed
 paranoid-ui: <paranoid_ui::fonts::FontChoice>::of_desktop -> core::panicking::panic_fmt
-paranoid-ui: <paranoid_ui::fonts::Fonts>::from_files -> core::option::unwrap_failed
-paranoid-ui: <paranoid_ui::fonts::Fonts>::system -> core::option::unwrap_failed
-paranoid-ui: <paranoid_ui::fonts::Fonts>::system -> core::panicking::panic_cannot_unwind
+paranoid-ui: <paranoid_ui::fonts::Fonts>::from_files -> core::panicking::panic_fmt
+paranoid-ui: <paranoid_ui::fonts::Fonts>::of -> core::option::unwrap_failed
+paranoid-ui: <paranoid_ui::fonts::Fonts>::of -> core::panicking::panic_fmt
 paranoid-ui: <paranoid_ui::fonts::Fonts>::system -> core::panicking::panic_fmt
-paranoid-ui: <paranoid_ui::fonts::Fonts>::system -> core::result::unwrap_failed
-paranoid-ui: <paranoid_ui::fonts::Fonts>::system -> core::slice::index::slice_index_fail
 paranoid-ui: <paranoid_ui::fonts::Open as paranoid_ui_text::sparse::Source>::read -> core::slice::index::slice_index_fail
-paranoid-ui: <paranoid_ui::fonts::Others as paranoid_ui_text::font::Fallback>::find -> <alloc::vec::Vec<_, _>>::remove::assert_failed
+paranoid-ui: <paranoid_ui::fonts::Others as paranoid_ui_text::font::Fallback>::find -> core::option::unwrap_failed
+paranoid-ui: <paranoid_ui::fonts::Others as paranoid_ui_text::font::Fallback>::find -> core::panicking::panic
+paranoid-ui: <paranoid_ui::fonts::Others as paranoid_ui_text::font::Fallback>::find -> core::slice::index::slice_index_fail
 paranoid-ui: <paranoid_ui::fonts::SharedFonts>::get -> core::cell::panic_already_borrowed
 paranoid-ui: <paranoid_ui::fonts::SharedFonts>::new -> core::option::unwrap_failed
+paranoid-ui: <paranoid_ui::fonts::SharedFonts>::new -> core::panicking::panic_fmt
 paranoid-ui: <paranoid_ui::fonts::SharedFonts>::replace -> core::cell::panic_already_borrowed
 paranoid-ui: <paranoid_ui::fonts::SharedFonts>::replace -> core::option::unwrap_failed
+paranoid-ui: <paranoid_ui::fonts::SharedFonts>::replace -> core::panicking::panic_fmt
+paranoid-ui: <paranoid_ui::fonts::Typefaces>::ask -> core::option::unwrap_failed
+paranoid-ui: <paranoid_ui::fonts::Typefaces>::open -> core::option::unwrap_failed
+paranoid-ui: <paranoid_ui::fonts::Typefaces>::open -> core::panicking::panic_cannot_unwind
+paranoid-ui: <paranoid_ui::fonts::Typesetter as paranoid_ui_text::rich::FindFont>::font -> core::option::unwrap_failed
+paranoid-ui: <paranoid_ui::fonts::Typesetter as paranoid_ui_text::rich::FindFont>::font -> core::panicking::panic
+paranoid-ui: <paranoid_ui::fonts::Typesetter as paranoid_ui_text::rich::FindFont>::font -> core::slice::index::slice_index_fail
+paranoid-ui: <paranoid_ui::fonts::Typesetter>::lay_out -> core::panicking::panic_bounds_check
+paranoid-ui: <paranoid_ui::fonts::Typesetter>::lay_out -> core::panicking::panic_const::panic_const_add_overflow
 paranoid-ui: <paranoid_ui::launch::LaunchToken>::new -> core::result::unwrap_failed
 paranoid-ui: <paranoid_ui::program::Answers>::send -> <alloc::vec::Vec<_, _>>::remove::assert_failed
 paranoid-ui: <paranoid_ui::program::Answers>::send -> core::option::unwrap_failed
@@ -1921,4 +2009,17 @@ paranoid-ui: <paranoid_ui::program::Answers>::send -> core::panicking::panic_fmt
 paranoid-ui: <paranoid_ui::program::Answers>::send -> core::result::unwrap_failed
 paranoid-ui: <paranoid_ui::program::Answers>::send -> core::slice::index::slice_index_fail
 paranoid-ui: <paranoid_ui::program::Answers>::send -> std::process::abort
-paranoid-ui: <paranoid_ui_text::font::Font>::new::<&[u8], ()> -> core::panicking::panic_cannot_unwind
+paranoid-ui: <paranoid_ui_text::rich::Setter<paranoid_ui::fonts::Typesetter>>::place -> core::option::unwrap_failed
+paranoid-ui: <paranoid_ui_text::rich::Setter<paranoid_ui::fonts::Typesetter>>::place -> core::panicking::panic_bounds_check
+paranoid-ui: <paranoid_ui_text::rich::Setter<paranoid_ui::fonts::Typesetter>>::place -> core::panicking::panic_const::panic_const_add_overflow
+paranoid-ui: <paranoid_ui_text::rich::Setter<paranoid_ui::fonts::Typesetter>>::place -> core::panicking::panic_const::panic_const_sub_overflow
+paranoid-ui: <paranoid_ui_text::rich::Setter<paranoid_ui::fonts::Typesetter>>::place -> core::panicking::panic_fmt
+paranoid-ui: <paranoid_ui_text::rich::Setter<paranoid_ui::fonts::Typesetter>>::place -> core::result::unwrap_failed
+paranoid-ui: <paranoid_ui_text::rich::Setter<paranoid_ui::fonts::Typesetter>>::place -> core::str::slice_error_fail
+paranoid-ui: <std::sync::once::Once>::call_once_force::<<std::sync::once_lock::OnceLock<core::result::Result<paranoid_ui::fonts::Typeface, paranoid_ui::fonts::FontsError>>>::initialize<<std::sync::once_lock::OnceLock<core::result::Result<paranoid_ui::fonts::Typeface, paranoid_ui::fonts::FontsError>>>::get_or_init<<paranoid_ui::fonts::Typefaces>::from_files::{closure#1}>::{closure#0}, !>::{closure#0}>::{closure#0} -> core::option::unwrap_failed
+paranoid-ui: <std::sync::once::Once>::call_once_force::<<std::sync::once_lock::OnceLock<core::result::Result<paranoid_ui::fonts::Typeface, paranoid_ui::fonts::FontsError>>>::initialize<<std::sync::once_lock::OnceLock<core::result::Result<paranoid_ui::fonts::Typeface, paranoid_ui::fonts::FontsError>>>::get_or_init<<paranoid_ui::fonts::Typefaces>::load::{closure#3}>::{closure#0}, !>::{closure#0}>::{closure#0} -> core::option::unwrap_failed
+paranoid-ui: <std::sync::once::Once>::call_once_force::<<std::sync::once_lock::OnceLock<core::result::Result<paranoid_ui::fonts::Typeface, paranoid_ui::fonts::FontsError>>>::initialize<<std::sync::once_lock::OnceLock<core::result::Result<paranoid_ui::fonts::Typeface, paranoid_ui::fonts::FontsError>>>::get_or_init<<paranoid_ui::fonts::Typefaces>::open::{closure#0}::{closure#0}>::{closure#0}, !>::{closure#0}>::{closure#0} -> core::option::unwrap_failed
+paranoid-ui: paranoid_ui::fonts::read_answer -> core::panicking::panic_const::panic_const_add_overflow
+paranoid-ui: paranoid_ui::fonts::read_answer -> core::panicking::panic_fmt
+paranoid-ui: paranoid_ui::fonts::read_answer -> core::result::unwrap_failed
+paranoid-ui: paranoid_ui::fonts::read_answer -> core::slice::index::slice_index_fail

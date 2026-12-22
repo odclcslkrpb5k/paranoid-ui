@@ -28,7 +28,7 @@ pub use app::{Options, RunError, run};
 pub use clipboard::ClipboardAsk;
 pub use dialog::Dialog;
 pub use drag::{Accept, Drag, DragPlan, Taking, Verdict, Wanted};
-pub use fonts::{FontChoice, FontFiles, Fonts, FontsError};
+pub use fonts::{FontChoice, FontFiles, Fonts, FontsError, Typefaces, Typesetter};
 pub use launch::{Launch, LaunchToken, without_token};
 pub use list::{List, ListRow};
 pub use menu::{Menu, MenuItem, PopupId, PopupPlan};
@@ -37,7 +37,7 @@ pub use paranoid_ui_base::{
     Got, Image, Key, Modifiers, Offer, Point, Rect, Selection, Size, TEXT, Want,
 };
 pub use paranoid_ui_image::{ImageError, from_png};
-pub use paranoid_ui_text::TextSize;
+pub use paranoid_ui_text::{Align, Family, Layout, Mark, RichText, TextFace, TextSize};
 pub use program::{
     App, Ended, KeepAlive, Moment, Opening, Order, Program, Proxy, Window, WindowId,
 };

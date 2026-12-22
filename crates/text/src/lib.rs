@@ -8,8 +8,10 @@
 mod fit;
 mod font;
 mod raster;
+mod rich;
 mod sparse;
 
 pub use fit::ELLIPSIS;
 pub use font::{Fallback, Font, FontError, MAX_FONT_BYTES, TextSize};
+pub use rich::{Align, Family, FindFont, Layout, Mark, RichText, TextFace, lay_out};
 pub use sparse::Source;

@@ -6,10 +6,10 @@ use std::fmt;
 use std::time::Duration;
 
 use paranoid_ui_base::{Button, Canvas, Color, DragOver, Image, Key, Modifiers, Point, Rect, Size};
-use paranoid_ui_text::Font;
+use paranoid_ui_text::{Font, Layout, RichText};
 
 use crate::drag::{Drag, Taking, Verdict};
-use crate::fonts::Fonts;
+use crate::fonts::{Fonts, Typefaces};
 use crate::theme::Theme;
 
 /// What an application draws itself. It is given all it may use, so a test needs no display.
@@ -303,6 +303,17 @@ impl<'a> Measure<'a> {
         self.fonts.style(style).wrap(text, room, lines)
     }
 
+    /// Lays out a text of mixed styles in lines of at most `room` pixels, or as wide as it needs.
+    pub fn lay_out(&mut self, text: &RichText, room: Option<i32>) -> Layout {
+        self.fonts.typesetter.lay_out(text, room)
+    }
+
+    /// The font files, for a `Typesetter` on another thread.
+    #[must_use]
+    pub fn typefaces(&self) -> Typefaces {
+        self.fonts.typesetter.typefaces().clone()
+    }
+
     /// Changes when any width may have. Widths kept from before are good while it is the same.
     #[must_use]
     pub const fn generation(&self) -> u64 {
@@ -350,6 +361,13 @@ impl Painter<'_> {
     pub fn text(&mut self, at: Point, style: TextStyle, text: &str, color: Color) {
         let at = self.placed(Rect::new(at.x, at.y, 0, 0));
         self.fonts.style(style).draw(self.canvas, at.x(), at.y(), text, color);
+    }
+
+    /// A text of mixed styles with its top left corner at `at`. What it has rooms for is the caller's to
+    /// draw.
+    pub fn layout(&mut self, at: Point, layout: &Layout) {
+        let at = self.placed(Rect::new(at.x, at.y, 0, 0));
+        self.fonts.typesetter.draw(self.canvas, Point::new(at.x(), at.y()), layout);
     }
 
     pub const fn measure(&mut self) -> Measure<'_> {

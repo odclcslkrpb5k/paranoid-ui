@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use paranoid_ui_base::{Canvas, Color};
 use skrifa::instance::{LocationRef, Size};
+use skrifa::metrics::Decoration;
 use skrifa::outline::{DrawSettings, Engine, HintingInstance, HintingOptions};
 use skrifa::{FontRef, GlyphId, MetadataProvider};
 
@@ -38,6 +39,14 @@ impl TextSize {
     #[must_use]
     pub const fn parts(parts: u16) -> Self {
         Self(parts)
+    }
+
+    /// This many percent of it, and never less than a pixel or more than text may be.
+    #[must_use]
+    pub fn scaled(self, percent: u16) -> Self {
+        let parts = u32::from(self.0).saturating_mul(percent.into()).saturating_add(50) / 100;
+        let parts = u16::try_from(parts).unwrap_or(u16::MAX);
+        Self(parts).clamp(Self::pixels(1), Self::pixels(MAX_PIXELS))
     }
 
     fn real(self) -> f32 {
@@ -115,6 +124,21 @@ fn contained<T>(work: impl FnOnce() -> T) -> Option<T> {
     catch_unwind(AssertUnwindSafe(work)).ok()
 }
 
+/// Where the lines under and through text go: from the baseline down to their tops, and how thick.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Rules {
+    pub(crate) underline: (i32, i32),
+    pub(crate) strike: (i32, i32),
+}
+
+/// What a font says of the height of a line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Vertical {
+    ascent: i32,
+    descent: i32,
+    rules: Rules,
+}
+
 /// One font file at one size.
 struct Face {
     /// The parser gave up in the middle of reading more of it: it has no characters any more.
@@ -126,7 +150,7 @@ struct Face {
 }
 
 impl Face {
-    fn new(data: Data, index: u32, text: TextSize) -> Result<(Self, i32, i32), FontError> {
+    fn new(data: Data, index: u32, text: TextSize) -> Result<(Self, Vertical), FontError> {
         if data.bytes().len() > MAX_FONT_BYTES {
             return Err(FontError::TooLarge);
         }
@@ -149,7 +173,19 @@ impl Face {
         let limit = text.real() * 2.0;
         let ascent = signed(metrics.ascent.clamp(0.0, limit).ceil());
         let descent = signed((-metrics.descent).clamp(0.0, limit).ceil());
-        Ok((Self { is_broken: false, data, index, size, hinting }, ascent, descent))
+        let rule = |rule: Option<Decoration>, offset: f32| {
+            // Of the font's, whose offsets go up. Without any, a fourteenth of the size.
+            let usual = Decoration { offset, thickness: text.real() / 14.0 };
+            let Decoration { offset, thickness } = rule.unwrap_or(usual);
+            let thickness = signed(thickness.clamp(1.0, limit).round());
+            (signed((-offset).clamp(-limit, limit).round()), thickness)
+        };
+        let rules = Rules {
+            underline: rule(metrics.underline, text.real() / -9.0),
+            strike: rule(metrics.strikeout, text.real() / 3.5),
+        };
+        let vertical = Vertical { ascent, descent, rules };
+        Ok((Self { is_broken: false, data, index, size, hinting }, vertical))
     }
 
     fn id(&self, c: char) -> Option<GlyphId> {
@@ -210,8 +246,7 @@ impl Face {
 /// One style of text at one size, with other fonts for the characters its own lacks.
 pub struct Font {
     size: TextSize,
-    ascent: i32,
-    descent: i32,
+    vertical: Vertical,
     /// The font itself, then each fallback in the order it was needed.
     faces: Vec<Face>,
     fallback: Box<dyn Fallback>,
@@ -240,14 +275,13 @@ impl Font {
         if !(TextSize::pixels(1)..=TextSize::pixels(MAX_PIXELS)).contains(&size) {
             return Err(FontError::Size(size));
         }
-        let (face, ascent, descent) = {
+        let (face, vertical) = {
             let data = Data::Whole(data.into());
             contained(|| Face::new(data, face, size)).ok_or(FontError::Unreadable)??
         };
         Ok(Self {
             size,
-            ascent,
-            descent,
+            vertical,
             faces: vec![face],
             fallback: Box::new(fallback),
             ascii: [None; 128],
@@ -258,13 +292,17 @@ impl Font {
     /// From the top of a line to its baseline.
     #[must_use]
     pub const fn ascent(&self) -> i32 {
-        self.ascent
+        self.vertical.ascent
+    }
+
+    pub(crate) const fn rules(&self) -> Rules {
+        self.vertical.rules
     }
 
     /// The font's own, whatever other fonts a line needs: rows of a list are all one height.
     #[must_use]
     pub const fn line_height(&self) -> i32 {
-        self.ascent.saturating_add(self.descent)
+        self.vertical.ascent.saturating_add(self.vertical.descent)
     }
 
     /// The width of a line. It draws nothing, and is cheap enough for every name in a large folder.
@@ -286,7 +324,7 @@ impl Font {
 
     /// Draws one line with its top left corner at `x`, `y`.
     pub fn draw(&mut self, canvas: &mut Canvas, x: i32, y: i32, text: &str, color: Color) {
-        let baseline = y.saturating_add(self.ascent);
+        let baseline = y.saturating_add(self.vertical.ascent);
         let mut pen = x;
         for c in text.chars() {
             if pen >= canvas.clip().right() {
@@ -335,7 +373,7 @@ impl Font {
     /// A font for characters that this one lacks.
     fn open(source: Box<dyn Source>, index: u32, size: TextSize) -> Option<Face> {
         let font = Sparse::new(source, index, MAX_FONT_BYTES).ok()?;
-        Face::new(Data::Parts(font), index, size).ok().map(|(face, ..)| face)
+        Face::new(Data::Parts(font), index, size).ok().map(|(face, _)| face)
     }
 
     /// The face that has `c` and its glyph there: this font, a fallback already open, or a new one.
@@ -385,12 +423,12 @@ mod tests {
         let count = Arc::new(AtomicUsize::new(0));
         let source = Counted(data.to_vec(), Arc::clone(&count));
         let parts = Sparse::new(Box::new(source), index, MAX_FONT_BYTES).unwrap();
-        let (mut parts, ascent, descent) =
+        let (mut parts, of_parts) =
             Face::new(Data::Parts(parts), index, TextSize::pixels(16)).unwrap();
         let before = count.load(Ordering::Relaxed);
-        let (mut whole, up, down) =
+        let (mut whole, of_whole) =
             Face::new(Data::Whole(data.into()), index, TextSize::pixels(16)).unwrap();
-        assert_eq!((ascent, descent), (up, down));
+        assert_eq!(of_parts, of_whole);
         // The one setting that differs on purpose.
         let font = FontRef::from_index(data, index).unwrap();
         let options = HintingOptions { engine: Engine::Interpreter, ..HintingOptions::default() };

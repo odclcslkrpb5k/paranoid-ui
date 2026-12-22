@@ -14,6 +14,7 @@ of the pinned version for the word; no dependency has been audited line by line.
 | `bitflags`, `gethostname` | Come with `rustix` and `x11rb` | 2 lines each |
 | `paranoid-png`, `-inflate`, `-pixels` | PNG files, by the owner's rule | Forbidden in all three |
 | `unicode-segmentation` | Where a caret may stand | Denied |
+| `unicode-linebreak` | Where a line may break (UAX 14, Unicode 15) | None found |
 | `x11rb` | The X protocol without Xlib | Forbidden, as its `allow-unsafe-code` is off |
 | `x11rb-protocol` | Comes with `x11rb` | None found |
 | `rustix`, `linux-raw-sys` | `memfd`, seals, `poll`, sockets | Yes: system calls, no libc wrapper |

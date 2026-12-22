@@ -66,6 +66,9 @@ plant_canvas_kept_by_the_c_library() { sed -i 's/^const ROOMY: usize = 9 << 20;/
 plant_canvas_never_given_back() { sed -i 's/} else if !display.in_use(frame.shown) {/} else if !display.in_use(frame.shown) \&\& size.w() == 0 {/' crates/ui/src/app.rs; }
 plant_more_shown_than_drawn() { sed -i 's/let damage = damage.intersect(Rect::of(canvas.size()));/let damage = Rect::new(0, damage.y(), canvas.size().w(), damage.h());/' crates/x11/src/surface.rs; }
 plant_tab_always_at_the_end() { sed -i 's/insert(at.min(tabs.tabs.len()), tab)/insert(at.max(9).min(tabs.tabs.len()), tab)/' crates/ui/src/tabs.rs; }
+plant_line_breaks_before_an_accent() { sed -i 's/if whole_letter(&rich.text, end).0 != end {/if whole_letter(\&rich.text, end).0 > end {/' crates/text/src/rich.rs; }
+plant_spaces_need_room() { sed -i "s/            if c != ' ' {/            if c != '\\\\t' {/" crates/text/src/rich.rs; }
+plant_clicks_fall_one_letter_late() { sed -i 's/            if x < end {/            if x <= end {/' crates/text/src/rich.rs; }
 plant_popup_keys_go_astray() { sed -i 's/let is_held = self.grab(id, Shared { mouse: true, keys: false })?;/let is_held = self.grab(id, Shared { mouse: true, keys: true })?;/' "$window"; }
 plant_window_stays_too_small() { sed -i 's/fixed.unwrap_or_else(|| now.max(min))/fixed.unwrap_or_else(|| now.max(now))/' "$window"; }
 plant_number_past_its_range() { sed -i 's/number.value = to.clamp(number.least, number.most);/number.value = to.clamp(number.least, number.most.max(9999));/' crates/ui/src/number.rs; }

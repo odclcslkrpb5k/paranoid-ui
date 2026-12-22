@@ -42,6 +42,31 @@ to draw again, everything to draw again, a new layout, timers, a bell.
 - **The wheel has no direction:** either wheel gives 120ths of a step, positive for further on.
   Of two fingers on a touchpad, the way they mostly go counts, and what they drift aside is dropped.
 
+## Text of mixed styles
+
+```rust,ignore
+let rich = RichText::new(text, face, ink).mark(4..9, Mark::Bold).mark(20..26, Mark::Underline);
+let layout = measure.lay_out(&rich, Some(width));   // in `layout`: keep it
+painter.layout(at, &layout);                        // in `paint`
+let byte = layout.index_at(point);                  // in `event`, and it needs no fonts
+```
+
+- **Marks may overlap.** The last given wins, but `Scale` multiplies. `face` names a family: the
+  interface's own, a sans-serif or one with letters of one width. `typefaces().size()` is the size the
+  desktop has set.
+- **Lines break where Unicode says they may** (UAX 14), and within a word only if no line has room for it.
+- **`Room` keeps a place** for a picture. `layout.rooms()` says where they are; the view draws them.
+- **A `Layout` is plain data.** A thread can make it: give it `measure.typefaces()` and it makes a
+  `Typesetter` of its own. Lay out again when `generation()` changed, and to change a colour.
+- **A colour has no opacity:** mix it with what is behind it first (`Color::over`).
+- **Fonts are found when first needed,** which takes some 40 ms for the two families together.
+  `Typefaces::load` does it early, on any thread.
+- **The limits are those of all text here:** one glyph for each character, so no kerning, ligatures,
+  Arabic or Hindi, and no emoji that a font has only in colour.
+
+Measured with `bench` (2026-12-22): 1 MB in 4,000 paragraphs of mixed styles takes 25 ms. Pango took 750
+for the same text and came to the same height; it also shapes the text, which we do not.
+
 ## Pointer
 
 - **Points are the view's own,** from its top left corner, whatever its scroll position. They fall

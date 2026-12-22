@@ -48,6 +48,9 @@ about a thousand places for one, and `x11rb-protocol` over five hundred. Instead
 - **Damaged fonts at full speed:** 218,000 whole ones and 17,000 read whole and in parts, damaged where
   their tables are, from 98 fonts and our fixtures. No panic. Repeat it with the ignored test
   `damaged_fonts_never_panic`.
+- **`unicode-linebreak`** looks up tables with numbers it worked out itself: tried with every character,
+  and with every sequence of four of its 42 kinds of character. No panic.
+- **200,000 random texts with random styles** laid out, drawn and asked about: no panic.
 - **48 million made-up X events**, as another program may send us: no panic. The parser refused only
   kinds that the server lets nobody send, which matters because a refusal ends the program.
 - **2.1 million strings** of joined, combining and unassigned characters, shortened and wrapped: no

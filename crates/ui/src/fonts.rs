@@ -1,17 +1,22 @@
 //! The styles of text the look needs, and finding fonts for them on the system.
 
 use std::cell::{RefCell, RefMut};
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::fs::File;
 use std::io::Read;
 use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock};
 
-use paranoid_ui_base::Desktop;
-use paranoid_ui_text::{Fallback, Font, FontError, MAX_FONT_BYTES, Source, TextSize};
+use paranoid_ui_base::{Canvas, Desktop, Point};
+use paranoid_ui_text::{
+    Fallback, Family, FindFont, Font, FontError, Layout, MAX_FONT_BYTES, RichText, Source,
+    TextFace, TextSize, lay_out,
+};
 
 /// Regular for most text, bold for buttons, italic for what is disabled, and bold italic for an
 /// application's own drawing.
@@ -21,6 +26,8 @@ pub struct Fonts {
     pub(crate) bold: Font,
     pub(crate) italic: Font,
     pub(crate) bold_italic: Font,
+    /// For texts of mixed styles.
+    pub(crate) typesetter: Typesetter,
     /// Another for each `Fonts` made, so that widths kept from one are not used with the next.
     pub(crate) generation: u64,
 }
@@ -44,6 +51,17 @@ impl fmt::Display for FontsError {
 }
 
 impl std::error::Error for FontsError {}
+
+impl FontsError {
+    /// The same once more, for each that asks for a font that could not be had.
+    fn again(&self) -> Self {
+        match self {
+            Self::NotFound(why) => Self::NotFound(why.clone()),
+            Self::Read(path, why) => Self::Read(path.clone(), std::io::Error::from(why.kind())),
+            Self::Font(why) => Self::Font(*why),
+        }
+    }
+}
 
 impl From<FontError> for FontsError {
     fn from(why: FontError) -> Self {
@@ -150,19 +168,13 @@ pub struct FontFiles<'a> {
 }
 
 impl Fonts {
-    /// The styles from font files alone, at one size. A character they lack shows as their
-    /// sign for one. For tests, whose text must look the same on every machine.
+    /// The styles from font files alone, at one size, for every family. A character they lack shows as
+    /// their sign for one. For tests, whose text must look the same on every machine.
     ///
     /// # Errors
     /// When one of them is no font, or the size is out of range.
     pub fn from_files(files: FontFiles<'_>, size: TextSize) -> Result<Self, FontsError> {
-        Ok(Self {
-            regular: Font::new(files.regular, 0, size, ())?,
-            bold: Font::new(files.bold, 0, size, ())?,
-            italic: Font::new(files.italic, 0, size, ())?,
-            bold_italic: Font::new(files.bold_italic, 0, size, ())?,
-            generation: next_generation(),
-        })
+        Self::of(Typefaces::from_files(files, size))
     }
 
     /// The system's fonts for `family`, chosen by fontconfig as for every other program: a family
@@ -173,44 +185,215 @@ impl Fonts {
     /// # Errors
     /// When fontconfig is not installed, or the font it names first cannot be read.
     pub fn system(family: &str, size: TextSize) -> Result<Self, FontsError> {
-        // These four mean something else in a fontconfig pattern.
-        let family: String = family.chars().filter(|c| !r"\:-,".contains(*c)).collect();
-        let ask = |style: &str| {
-            Command::new("fc-match")
-                .args(["-s", "-f", "%{index}\t%{file}\t%{charset}\n", "--"])
-                .arg(format!("{family}:{style}"))
-                .stdin(Stdio::null())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::null())
-                .spawn()
+        Self::of(Typefaces::system(family, size))
+    }
+
+    fn of(typefaces: Typefaces) -> Result<Self, FontsError> {
+        let font = |bold, italic| {
+            let family = Family::Interface;
+            typefaces.open(TextFace { family, bold, italic, size: typefaces.size() })
         };
-        let asked = [
-            "weight=80:slant=0",
-            "weight=200:slant=0",
-            "weight=80:slant=100",
-            "weight=200:slant=100",
-        ]
-        .map(ask);
-        let [regular, bold, italic, bold_italic] = asked.map(|child| {
-            let output = child.and_then(std::process::Child::wait_with_output);
-            let output = output.map_err(|why| FontsError::NotFound(why.to_string()))?;
-            let mut choices = choices(&String::from_utf8_lossy(&output.stdout)).into_iter();
-            let first = choices.next().ok_or_else(|| {
-                FontsError::NotFound(String::from("fc-match printed nothing that names a file"))
-            })?;
-            let data = read(&first.path).map_err(|why| FontsError::Read(first.path, why))?;
-            let others = Others(choices.collect());
-            Ok::<_, FontsError>(Font::new(data, first.index, size, others)?)
-        });
         Ok(Self {
-            regular: regular?,
-            bold: bold?,
-            italic: italic?,
-            bold_italic: bold_italic?,
+            regular: font(false, false)?,
+            bold: font(true, false)?,
+            italic: font(false, true)?,
+            bold_italic: font(true, true)?,
             generation: next_generation(),
+            typesetter: Typesetter::new(typefaces),
         })
     }
 }
+
+const FAMILIES: [Family; 3] = [Family::Interface, Family::Sans, Family::Mono];
+
+/// Not bold and not italic, bold, italic, and both.
+const STYLES_OF_ONE: [(bool, bool); 4] =
+    [(false, false), (true, false), (false, true), (true, true)];
+
+/// The font files of a program: the desktop's family, a sans-serif and one with letters of one
+/// width, each in four styles. Cheap to copy, and any thread may have one. The files are found and
+/// read when they are first needed, which takes some 10 milliseconds each: `load` does it early.
+#[derive(Clone, Debug)]
+pub struct Typefaces(Arc<Files>);
+
+#[derive(Debug)]
+struct Files {
+    /// The desktop's.
+    family: String,
+    size: TextSize,
+    /// By `slot`. One that could not be had holds why.
+    known: [OnceLock<Result<Typeface, FontsError>>; 12],
+}
+
+/// A font file, and what else fontconfig would use for characters it lacks.
+#[derive(Clone, Debug)]
+struct Typeface {
+    data: Arc<[u8]>,
+    index: u32,
+    others: Arc<[Choice]>,
+}
+
+const fn slot(family: Family, (bold, italic): (bool, bool)) -> usize {
+    let family = match family {
+        Family::Interface => 0,
+        Family::Sans => 4,
+        Family::Mono => 8,
+    };
+    let style = match (bold, italic) {
+        (false, false) => 0,
+        (true, false) => 1,
+        (false, true) => 2,
+        (true, true) => 3,
+    };
+    // Below 12 always: no sum here can overflow.
+    usize::saturating_add(family, style)
+}
+
+impl Typefaces {
+    fn from_files(files: FontFiles<'_>, size: TextSize) -> Self {
+        let FontFiles { regular, bold, italic, bold_italic } = files;
+        let faces = [regular, bold, italic, bold_italic].map(|data| Typeface {
+            data: data.into(),
+            index: 0,
+            others: Arc::default(),
+        });
+        let known: [OnceLock<_>; 12] = Default::default();
+        for family in FAMILIES {
+            for (style, face) in STYLES_OF_ONE.into_iter().zip(&faces) {
+                if let Some(place) = known.get(slot(family, style)) {
+                    place.get_or_init(|| Ok(face.clone()));
+                }
+            }
+        }
+        Self(Arc::new(Files { family: String::new(), size, known }))
+    }
+
+    fn system(family: &str, size: TextSize) -> Self {
+        // These four mean something else in a fontconfig pattern.
+        let family = family.chars().filter(|c| !r"\:-,".contains(*c)).collect();
+        let faces = Self(Arc::new(Files { family, size, known: Default::default() }));
+        faces.load(Family::Interface);
+        faces
+    }
+
+    /// The size of the interface's text, by the desktop.
+    #[must_use]
+    pub fn size(&self) -> TextSize {
+        self.0.size
+    }
+
+    /// Reads the four styles of a family, if that has not been done. A program that will need them for
+    /// its first frame has a thread do this, or does it while something else is waited for.
+    pub fn load(&self, family: Family) {
+        // Started together, for fontconfig takes the longest.
+        let asked: Vec<_> = STYLES_OF_ONE
+            .into_iter()
+            .filter_map(|style| self.0.known.get(slot(family, style)).map(|place| (style, place)))
+            .filter(|(_, place)| place.get().is_none())
+            .map(|(style, place)| (place, self.ask(family, style)))
+            .collect();
+        for (place, child) in asked {
+            // If another thread was faster, that one's counts.
+            place.get_or_init(|| read_answer(child));
+        }
+    }
+
+    fn ask(&self, family: Family, (bold, italic): (bool, bool)) -> std::io::Result<Child> {
+        let name = match family {
+            Family::Interface => &self.0.family,
+            Family::Sans => "sans-serif",
+            Family::Mono => "monospace",
+        };
+        let (weight, slant) = (if bold { 200 } else { 80 }, if italic { 100 } else { 0 });
+        Command::new("fc-match")
+            .args(["-s", "-f", "%{index}\t%{file}\t%{charset}\n", "--"])
+            .arg(format!("{name}:weight={weight}:slant={slant}"))
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+    }
+
+    fn open(&self, face: TextFace) -> Result<Font, FontsError> {
+        let style = (face.bold, face.italic);
+        let known = self.0.known.get(slot(face.family, style));
+        let known =
+            known.map(|place| place.get_or_init(|| read_answer(self.ask(face.family, style))));
+        let Some(known) = known else {
+            return Err(FontsError::NotFound(String::from("there is no such style")));
+        };
+        let Typeface { data, index, others } = known.as_ref().map_err(FontsError::again)?;
+        let others = Others { choices: Arc::clone(others), given: BTreeSet::new() };
+        Ok(Font::new(Arc::clone(data), *index, face.size, others)?)
+    }
+}
+
+fn read_answer(child: std::io::Result<Child>) -> Result<Typeface, FontsError> {
+    let output = child.and_then(Child::wait_with_output);
+    let output = output.map_err(|why| FontsError::NotFound(why.to_string()))?;
+    let mut choices = choices(&String::from_utf8_lossy(&output.stdout)).into_iter();
+    let first = choices.next().ok_or_else(|| {
+        FontsError::NotFound(String::from("fc-match printed nothing that names a file"))
+    })?;
+    let data = read(&first.path).map_err(|why| FontsError::Read(first.path, why))?;
+    Ok(Typeface { data: data.into(), index: first.index, others: choices.collect() })
+}
+
+/// Fonts at sizes that a typesetter keeps. Text of one document has some ten; zooming asks for ten
+/// more at each step.
+const MAX_FONTS: usize = 48;
+
+/// Lays out texts of mixed styles. The program has one for its windows; a thread makes its own, over
+/// the same files.
+pub struct Typesetter {
+    typefaces: Typefaces,
+    /// `None` for what cannot be had.
+    fonts: BTreeMap<TextFace, Option<Font>>,
+}
+
+impl fmt::Debug for Typesetter {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Typesetter").field("fonts", &self.fonts.keys()).finish_non_exhaustive()
+    }
+}
+
+impl Typesetter {
+    #[must_use]
+    pub const fn new(typefaces: Typefaces) -> Self {
+        Self { typefaces, fonts: BTreeMap::new() }
+    }
+
+    pub(crate) const fn typefaces(&self) -> &Typefaces {
+        &self.typefaces
+    }
+
+    /// Lays a text out in lines of at most `room` pixels, or as wide as it needs.
+    pub fn lay_out(&mut self, text: &RichText, room: Option<i32>) -> Layout {
+        lay_out(text, room, self)
+    }
+
+    pub(crate) fn draw(&mut self, canvas: &mut Canvas, at: Point, layout: &Layout) {
+        layout.draw(canvas, at, self);
+    }
+}
+
+impl FindFont for Typesetter {
+    fn font(&mut self, face: TextFace) -> Option<&mut Font> {
+        if self.fonts.len() >= MAX_FONTS && !self.fonts.contains_key(&face) {
+            self.fonts.clear();
+        }
+        let Self { typefaces, fonts } = self;
+        let open = || {
+            // A style that cannot be had is shown in the one that every program has.
+            let plain = TextFace { size: face.size, ..PLAIN };
+            typefaces.open(face).or_else(|_missing| typefaces.open(plain)).ok()
+        };
+        fonts.entry(face).or_insert_with(open).as_mut()
+    }
+}
+
+const PLAIN: TextFace =
+    TextFace { family: Family::Interface, bold: false, italic: false, size: TextSize::pixels(13) };
 
 /// The fonts of a program, for all its windows. They are borrowed only by a window at work, and one
 /// is at work at a time: nothing that is given them can reach another window.
@@ -286,17 +469,22 @@ impl Source for Open {
 }
 
 /// Fontconfig's further choices for a style. A file is opened only for a character that needs it.
-struct Others(Vec<Choice>);
+struct Others {
+    choices: Arc<[Choice]>,
+    /// Numbers of those that were given out, or could not be read.
+    given: BTreeSet<usize>,
+}
 
 impl Fallback for Others {
     fn find(&mut self, c: char) -> Option<(Box<dyn Source>, u32)> {
         let c = u32::from(c);
-        let has = |choice: &Choice| {
-            choice.characters.iter().any(|&(first, last)| (first..=last).contains(&c))
+        let has = |(at, choice): &(usize, &Choice)| {
+            let has = choice.characters.iter().any(|&(first, last)| (first..=last).contains(&c));
+            has && !self.given.contains(at)
         };
-        let at = self.0.iter().position(has)?;
+        let (at, choice) = self.choices.iter().enumerate().find(has)?;
         // Given once: the font keeps it, and a file that cannot be read is not tried again.
-        let choice = self.0.remove(at);
+        self.given.insert(at);
         let file = File::open(&choice.path).ok()?;
         let length = file.metadata().ok()?.len();
         Some((Box::new(Open { file, length }), choice.index))
@@ -350,9 +538,10 @@ mod tests {
     fn a_file_is_opened_only_for_a_character_it_has_and_once() {
         let fixture = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/fonts/LICENSE");
         let answer = format!("0\t/does/not/exist\t41\n7\t{fixture}\t42-43\n");
-        let mut others = Others(choices(&answer));
+        let choices = choices(&answer).into();
+        let mut others = Others { choices, given: BTreeSet::new() };
         assert!(others.find('Z').is_none());
-        assert_eq!(others.0.len(), 2, "nobody has it, so nothing was tried");
+        assert_eq!(others.given.len(), 0, "nobody has it, so nothing was tried");
         assert!(others.find('A').is_none(), "it cannot be read");
         assert_eq!(others.find('C').map(|(_, index)| index), Some(7));
         assert!(others.find('B').is_none(), "the font has been given already");
