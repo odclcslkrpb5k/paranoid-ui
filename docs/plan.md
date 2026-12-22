@@ -59,4 +59,3 @@ Its needs set the order, read from its C sources; its own session may correct th
 - No accessibility interface.
 - No fuzz target yet (TS-16). Damaged fonts are covered by a property test only. Fonts are parsed
   in the application's process.
-- No licence. The owner decides.

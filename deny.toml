@@ -14,8 +14,6 @@ ignore = []
 [licenses]
 # A licence not listed here fails until someone has read it.
 allow = ["MIT", "Apache-2.0", "Unicode-3.0", "Zlib"]
-# Our own crates have no licence yet: the owner decides (docs/plan.md).
-private = { ignore = true }
 confidence-threshold = 0.93
 unused-allowed-license = "allow"
 

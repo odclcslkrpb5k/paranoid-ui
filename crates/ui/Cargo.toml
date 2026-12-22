@@ -4,6 +4,7 @@ description = "A small X11 toolkit with hard bevels and no unsafe code"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 publish.workspace = true
 
 [dependencies]

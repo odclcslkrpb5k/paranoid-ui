@@ -30,4 +30,6 @@ docker compose run --build --rm check   # the gate
 docker compose run --rm prove-checks    # plants a bug for each check
 ```
 
-`fixtures/fonts` holds Liberation Sans, for tests only, under the SIL Open Font License.
+## License
+
+MIT. `fixtures/fonts` holds Liberation Sans, for tests only, under the SIL Open Font License.
