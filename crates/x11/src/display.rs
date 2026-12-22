@@ -744,7 +744,13 @@ impl Display {
         self.windows.get(&id.0).is_some_and(Surface::ready)
     }
 
-    /// Shows the rows of `canvas` that `damage` touches.
+    /// Whether a window was drawn to in the last second or so. When that ends, so does `wait`.
+    #[must_use]
+    pub fn in_use(&self, id: WindowId) -> bool {
+        self.windows.get(&id.0).is_some_and(Surface::in_use)
+    }
+
+    /// Shows the part of `canvas` that is `damage`. The rest of it need not be what the window shows.
     ///
     /// # Errors
     /// When the connection is lost.

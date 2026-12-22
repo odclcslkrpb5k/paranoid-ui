@@ -89,7 +89,8 @@ impl From<WindowError> for RunError {
 /// A window on the screen.
 struct Frame {
     shown: Shown,
-    canvas: Canvas,
+    /// `None` while the window rests: it is as large as the window, and only what changed is drawn.
+    canvas: Option<Canvas>,
     /// The size asked for, for a window the user cannot resize.
     fixed: Option<Size>,
     smallest: Size,
@@ -281,9 +282,9 @@ impl Screen {
                 None => Asked::Nobody,
             },
         })?;
-        let canvas = Canvas::new(self.display.size(shown))?;
         let fixed = (!resizable).then_some(size);
-        let frame = Frame { shown, canvas, fixed, smallest: min_size, popups: Popups::default() };
+        let frame =
+            Frame { shown, canvas: None, fixed, smallest: min_size, popups: Popups::default() };
         self.frames.insert(id, frame);
         Ok(())
     }
@@ -307,15 +308,19 @@ impl Screen {
         // Until the server has read the last frame, changes gather for the next one.
         if display.ready(frame.shown) {
             let size = display.size(frame.shown);
-            if frame.canvas.size() != size {
-                frame.canvas = Canvas::new(size)?;
-            }
             ui.layout(size);
             if let Some(verdict) = ui.drag_again() {
                 display.answer_drag(frame.shown, verdict)?;
             }
-            let damage = ui.paint(&mut frame.canvas);
-            display.present(frame.shown, &frame.canvas, damage)?;
+            if !ui.damage(size).is_empty() {
+                let old = frame.canvas.take().filter(|canvas| canvas.size() == size);
+                let mut canvas = old.map_or_else(|| Canvas::new(size), Ok)?;
+                let damage = ui.paint(&mut canvas);
+                display.present(frame.shown, &canvas, damage)?;
+                frame.canvas = Some(canvas);
+            } else if !display.in_use(frame.shown) {
+                frame.canvas = None;
+            }
         }
         frame.popups.show(frame.shown, display, ui)
     }

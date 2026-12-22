@@ -594,8 +594,8 @@ impl<M: Clone + 'static> Ui<M> {
         self.check_tip();
     }
 
-    /// Draws what changed since the last time, and returns the rectangle it lies in.
-    pub fn paint(&mut self, canvas: &mut Canvas) -> Rect {
+    /// The rectangle that what changed since the last `paint` lies in, in a window of this size.
+    pub(crate) fn damage(&mut self, size: Size) -> Rect {
         if let Some((raw, Node { kind: Kind::Entry(entry), rect, .. })) =
             self.focus.and_then(|raw| self.tree.get_mut(raw).map(|node| (raw, node)))
         {
@@ -613,8 +613,14 @@ impl<M: Clone + 'static> Ui<M> {
             }
             self.drawn_held = held;
         }
-        let damage = self.damage.intersect(Rect::of(canvas.size()));
+        self.damage.intersect(Rect::of(size))
+    }
+
+    /// Draws what changed since the last time, and returns the rectangle it lies in.
+    pub fn paint(&mut self, canvas: &mut Canvas) -> Rect {
+        let damage = self.damage(canvas.size());
         self.damage = Rect::default();
+        let held = self.drawn_held;
         let state = State {
             focus: self.focus.filter(|_| self.active),
             held,

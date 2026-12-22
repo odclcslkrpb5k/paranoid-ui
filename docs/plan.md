@@ -53,10 +53,14 @@ Wayland equivalent.
   under a mapping can kill the process. Every glyph of 118 faces was drawn both ways and was the same
   (2026-12-22). Such a font uses only hints of its own, since the automatic hinter would read much of
   it.
-- **The frame shared with the server is given back** after a second without a change. It is as large as
-  the window. The canvas stays, for drawing only what changed.
-- **What is left is mostly the canvas,** 8 MB for a maximised window. Giving that back after a long idle
-  too, and painting again when the server asks, is the next step if one is needed.
+- **The canvas and the frame shared with the server are given back** after a second without a change.
+  Each is as large as the window. The window needs neither to stay as it is: only what changed is drawn
+  and sent, so the next canvas has only that on it.
+- **Why a large canvas asks for 36 MiB of addresses:** glibc gives a block above 32 MiB back to the
+  system at once, and may keep a smaller one. What is not drawn on takes no memory.
+- **Measured with the gallery at 1920x1015 on Xvfb** (2026-12-22): 12.6 MB in use and 5.0 at rest, where
+  it was 12.6 always. A key's effect is on the screen in 0.8 ms as before, and in 1.3 ms instead of 1.1
+  after a rest.
 - **Measured on the owner's desktop** by Quoin's session (2026-12-22, medians, taking turns with its GTK 3
   version, whose figure is first). Memory with 1,000 files: 9.4 and 3.0 MB, maximised 9.5 and 9.5; with
   one Chinese name 11.1 and 5.2, maximised 11.2 and 11.7. A wheel step with 100,000 files reached the

@@ -51,6 +51,9 @@ wheel_loses_its_rest|tests|FAIL .*fractions_of_a_step_add_up
 tray_icon_names_no_size|tests|FAIL .*(the_icon_shows_the_panel_through|it_waits_for_a_panel)
 menu_deaf_to_other_windows|tests|FAIL .*an_open_menu_hears_of_presses_and_keys
 clear_pixels_colour_a_small_image|tests|FAIL .*a_smaller_image_has_the_mean
+canvas_kept_by_the_c_library|tests|FAIL .*a_large_canvas_gives_its_memory_back
+canvas_never_given_back|tests|FAIL .*an_idle_window_gives_its_canvas_back
+more_shown_than_drawn|tests|FAIL .*an_idle_window_gives_its_canvas_back
 popup_keys_go_astray|tests|FAIL .*a_popup_window_is_typed_in
 window_stays_too_small|tests|FAIL .*a_window_grows_when_its_widgets_need
 number_past_its_range|tests|FAIL .*(arrows_and_keys_step_a_number|no_typing_leads_out)

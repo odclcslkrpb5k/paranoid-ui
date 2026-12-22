@@ -62,6 +62,9 @@ plant_wheel_loses_its_rest() { sed -i 's/axis.rest = parts - whole;/axis.rest = 
 plant_tray_icon_names_no_size() { sed -i 's/let hints = WmSizeHints { min_size: least, /let hints = WmSizeHints { base_size: least, /' crates/x11/src/tray.rs; }
 plant_menu_deaf_to_other_windows() { sed -i 's/let Some(ui) = others.find(|ui| ui.menu.is_some()) else {/let Some(ui) = others.find(|ui| ui.menu.is_some() \&\& ui.is_popup) else {/' "$program"; }
 plant_clear_pixels_colour_a_small_image() { sed -i 's/let (weight, alpha) = (tall \* wide, f64::from(a));/let (weight, alpha) = (tall * wide, f64::from(a).max(1.0));/' crates/base/src/image.rs; }
+plant_canvas_kept_by_the_c_library() { sed -i 's/^const ROOMY: usize = 9 << 20;/const ROOMY: usize = 1 << 18;/' "$canvas"; }
+plant_canvas_never_given_back() { sed -i 's/} else if !display.in_use(frame.shown) {/} else if !display.in_use(frame.shown) \&\& size.w() == 0 {/' crates/ui/src/app.rs; }
+plant_more_shown_than_drawn() { sed -i 's/let damage = damage.intersect(Rect::of(canvas.size()));/let damage = Rect::new(0, damage.y(), canvas.size().w(), damage.h());/' crates/x11/src/surface.rs; }
 plant_popup_keys_go_astray() { sed -i 's/let is_held = self.grab(id, Shared { mouse: true, keys: false })?;/let is_held = self.grab(id, Shared { mouse: true, keys: true })?;/' "$window"; }
 plant_window_stays_too_small() { sed -i 's/fixed.unwrap_or_else(|| now.max(min))/fixed.unwrap_or_else(|| now.max(now))/' "$window"; }
 plant_number_past_its_range() { sed -i 's/number.value = to.clamp(number.least, number.most);/number.value = to.clamp(number.least, number.most.max(9999));/' crates/ui/src/number.rs; }

@@ -138,6 +138,7 @@ fn an_image_has_as_many_pixels_as_its_size_says() {
 #[test]
 fn rows_are_whole_rows_in_the_servers_byte_order() {
     let mut c = canvas(2, 3);
+    c.fill(Rect::new(0, 0, 2, 3), BLACK);
     c.fill(Rect::new(0, 1, 1, 1), INK);
     assert_eq!(c.rows(Rect::new(1, 1, 1, 1)), [30, 120, 250, 255, 0, 0, 0, 255]);
     assert_eq!(c.rows(Rect::new(0, -9, 2, 99)).len(), 2 * 3 * 4);
@@ -157,4 +158,26 @@ fn a_picture_has_its_header_and_red_first() {
     let mut c = canvas(1, 1);
     c.fill(Rect::new(0, 0, 1, 1), INK);
     assert_eq!(c.to_ppm(), b"P6\n1 1\n255\n\xfa\x78\x1e");
+}
+
+/// The C library gives the first large block back when it is free, and keeps later ones of its size.
+#[test]
+fn a_large_canvas_gives_its_memory_back_each_time() {
+    let own = || {
+        let all = std::fs::read_to_string("/proc/self/status").unwrap();
+        let line = all.lines().find_map(|line| line.strip_prefix("RssAnon:")).unwrap();
+        line.split_whitespace().next().unwrap().parse::<i32>().unwrap()
+    };
+    let before = own();
+    for round in 0..3 {
+        // 7,617 kB.
+        let mut canvas = Canvas::new(Size::new(1920, 1015)).unwrap();
+        let clear = own().saturating_sub(before);
+        assert!(clear < 1000, "what is not drawn on costs nothing: {clear} kB, round {round}");
+        canvas.fill(Rect::of(canvas.size()), Color::rgb(1, 2, 3));
+        assert!(own().saturating_sub(before) > 7000);
+        drop(canvas);
+        let left = own().saturating_sub(before);
+        assert!(left < 1000, "{left} kB left, round {round}");
+    }
 }

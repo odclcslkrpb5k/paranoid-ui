@@ -32,7 +32,7 @@ pub(crate) struct Surface {
     can_share: bool,
     /// The server is still reading the shared frame.
     busy: bool,
-    /// When the shared frame, unused since the server read it, is given back.
+    /// When the window has not changed for a while: the shared frame is then given back.
     pub(crate) rests: Option<Instant>,
 }
 
@@ -74,17 +74,16 @@ impl Surface {
         canvas: &Canvas,
         damage: Rect,
     ) -> Result<(), Error> {
-        let band = Rect::new(0, damage.y(), canvas.size().w(), damage.h());
-        let band = band.intersect(Rect::of(canvas.size()));
-        if damage.is_empty() || band.is_empty() {
+        let damage = damage.intersect(Rect::of(canvas.size()));
+        if damage.is_empty() {
             return Ok(());
         }
-        let bytes = canvas.rows(band);
+        let bytes = canvas.rows(damage);
         let room = canvas.rows(Rect::of(canvas.size())).len();
         if self.share(connection, room, bytes)? {
-            self.present_shared(connection, band)
+            self.present_shared(connection, damage, canvas.size().w())
         } else {
-            self.present_sent(connection, band, bytes)
+            self.present_sent(connection, damage, (canvas.size().w(), bytes))
         }
     }
 
@@ -113,23 +112,30 @@ impl Surface {
         self.shared.take().map_or(Ok(()), |frame| frame.release(connection))
     }
 
-    fn present_shared(&mut self, connection: &RustConnection, band: Rect) -> Result<(), Error> {
+    /// The shared frame has the whole rows that the damage touches.
+    fn present_shared(
+        &mut self,
+        connection: &RustConnection,
+        damage: Rect,
+        width: i32,
+    ) -> Result<(), Error> {
         let Some(frame) = &self.shared else {
             return Ok(());
         };
-        let (w, h) = (side(band.w()), side(band.h()));
+        let (w, h) = (side(damage.w()), side(damage.h()));
+        let x = offset(damage.x());
         let format = ImageFormat::Z_PIXMAP.into();
         connection.shm_put_image(
             self.window,
             self.gc,
+            side(width),
+            h,
+            side(damage.x()),
+            0,
             w,
             h,
-            0,
-            0,
-            w,
-            h,
-            0,
-            offset(band.y()),
+            x,
+            offset(damage.y()),
             self.depth,
             format,
             true,
@@ -142,23 +148,39 @@ impl Surface {
     }
 
     fn present_sent(
-        &self,
+        &mut self,
         connection: &RustConnection,
-        band: Rect,
-        bytes: &[u8],
+        damage: Rect,
+        (width, bytes): (i32, &[u8]),
     ) -> Result<(), Error> {
-        let stride = usize::try_from(band.w()).unwrap_or(0).saturating_mul(4).max(1);
+        let bytes_of = |pixels: i32| usize::try_from(pixels).unwrap_or(0).saturating_mul(4);
+        let (stride, start) = (bytes_of(width).max(1), bytes_of(damage.x()));
+        let shown = start..start.saturating_add(bytes_of(damage.w()));
         // The request's own header takes 28 bytes at most.
         let room = connection.maximum_request_bytes().saturating_sub(28);
-        let rows = room.checked_div(stride).unwrap_or(1).clamp(1, 1024);
+        let rows = room.checked_div(shown.len()).unwrap_or(1).clamp(1, 1024);
         let format = ImageFormat::Z_PIXMAP;
-        let tops = (band.y()..band.bottom()).step_by(rows);
+        let tops = (damage.y()..damage.bottom()).step_by(rows);
         for (y, part) in tops.zip(bytes.chunks(rows.saturating_mul(stride))) {
             let h = u16::try_from(part.len().checked_div(stride).unwrap_or(0)).unwrap_or(0);
-            let (w, y) = (side(band.w()), offset(y));
-            connection.put_image(format, self.window, self.gc, w, h, 0, y, 0, self.depth, part)?;
+            let (x, y, w) = (offset(damage.x()), offset(y), side(damage.w()));
+            let packed: Vec<u8>;
+            let part = if shown.len() == stride {
+                part
+            } else {
+                let rows = part.chunks_exact(stride).filter_map(|row| row.get(shown.clone()));
+                packed = rows.flatten().copied().collect();
+                &packed
+            };
+            connection.put_image(format, self.window, self.gc, w, h, x, y, 0, self.depth, part)?;
         }
+        self.rests = Instant::now().checked_add(REST);
         Ok(())
+    }
+
+    /// It was drawn to not long ago.
+    pub(crate) const fn in_use(&self) -> bool {
+        self.busy || self.rests.is_some()
     }
 }
 

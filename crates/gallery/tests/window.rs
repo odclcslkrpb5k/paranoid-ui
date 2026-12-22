@@ -110,14 +110,18 @@ impl Screen {
     }
 
     fn key(&self, keysym: u32) {
+        let code = self.code(keysym);
+        self.fake(KEY_PRESS_EVENT, code, 0, 0);
+        self.fake(KEY_RELEASE_EVENT, code, 0, 0);
+    }
+
+    fn code(&self, keysym: u32) -> u8 {
         let setup = self.x.setup();
         let (first, last) = (setup.min_keycode, setup.max_keycode);
         let map = self.x.get_keyboard_mapping(first, last - first + 1).unwrap().reply().unwrap();
         let per_key = usize::from(map.keysyms_per_keycode);
         let at = map.keysyms.chunks(per_key).position(|row| row[0] == keysym).unwrap();
-        let code = first + u8::try_from(at).unwrap();
-        self.fake(KEY_PRESS_EVENT, code, 0, 0);
-        self.fake(KEY_RELEASE_EVENT, code, 0, 0);
+        first + u8::try_from(at).unwrap()
     }
 
     fn ended(&mut self) -> ExitStatus {
@@ -375,6 +379,52 @@ fn an_idle_window_gives_its_shared_frame_back_and_still_draws() {
     screen.key(0xff09);
     wait_for("an amber entry", || (screen.pixels() != before).then_some(()));
     assert_eq!(shared_frames(&screen), 1);
+}
+
+/// The addresses that the gallery has, in kB: a large canvas takes 36 MiB of them, however little is
+/// drawn on it.
+#[expect(clippy::unwrap_used, reason = "a test helper: a panic is the failure")]
+fn addresses(screen: &Screen) -> i32 {
+    let all = std::fs::read_to_string(format!("/proc/{}/status", screen.gallery.id())).unwrap();
+    let line = all.lines().find_map(|line| line.strip_prefix("VmSize:")).unwrap();
+    line.split_whitespace().next().unwrap().parse().unwrap()
+}
+
+/// Each time, and not the first time only: the C library keeps the second block of a size.
+#[expect(clippy::unwrap_used, reason = "a test helper: a panic is the failure")]
+fn canvas_comes_and_goes(extra: &[&str]) {
+    let screen = Screen::start(extra);
+    let change = x11rb::protocol::xproto::ConfigureWindowAux::new().width(700).height(800);
+    screen.x.configure_window(screen.window, &change).unwrap();
+    wait_for("the new corner", || (screen.pixel(698, 798) == FACE).then_some(()));
+    let with = addresses(&screen);
+    let rests = || (addresses(&screen) < with.saturating_sub(36_000)).then_some(());
+    wait_for("the canvas to go", rests);
+    let unfocused = screen.pixels();
+    screen.key(0xff09);
+    wait_for("an amber entry", || (screen.pixels() != unfocused).then_some(()));
+    wait_for("the canvas to go again", rests);
+    let before = screen.pixels();
+    screen.key(0xff09);
+    wait_for("the next entry", || (screen.pixels() != before).then_some(()));
+    wait_for("the canvas to go again", rests);
+    // Back to the first: nothing around the two was lost.
+    let shift = screen.code(0xffe1);
+    screen.fake(KEY_PRESS_EVENT, shift, 0, 0);
+    screen.key(0xff09);
+    screen.fake(KEY_RELEASE_EVENT, shift, 0, 0);
+    wait_for("the old look", || (screen.pixels() == before).then_some(()));
+    wait_for("the canvas to go again", rests);
+}
+
+#[test]
+fn an_idle_window_gives_its_canvas_back_and_still_looks_the_same() {
+    canvas_comes_and_goes(&[]);
+}
+
+#[test]
+fn an_idle_window_gives_its_canvas_back_without_shared_memory_too() {
+    canvas_comes_and_goes(&["-extension", "MIT-SHM"]);
 }
 
 /// The loop once slept over an event that came just before: about 1 menu in 25 was never shown when

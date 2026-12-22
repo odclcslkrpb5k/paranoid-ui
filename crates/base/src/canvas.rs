@@ -106,6 +106,13 @@ impl fmt::Display for CanvasError {
 
 impl std::error::Error for CanvasError {}
 
+/// Pixels, 1 MiB of them. A smaller canvas is not worth the trouble that `ROOMY` is about.
+const LARGE: usize = 1 << 18;
+
+/// Pixels, 36 MiB of them. The C library gives a block above 32 MiB back to the system as soon as it is
+/// free. One below that it may keep for itself: it does so from the second canvas on.
+const ROOMY: usize = 9 << 20;
+
 pub struct Canvas {
     size: Size,
     width: usize,
@@ -123,7 +130,7 @@ impl fmt::Debug for Canvas {
 }
 
 impl Canvas {
-    /// A black canvas.
+    /// A black canvas. A large one takes memory only where it is drawn on.
     ///
     /// # Errors
     /// When a side is longer than `MAX_SIDE`, or memory runs out.
@@ -133,11 +140,16 @@ impl Canvas {
         }
         let (width, height) = (to_usize(size.w()), to_usize(size.h()));
         let count = width.saturating_mul(height);
-        let mut pixels = Vec::new();
-        if pixels.try_reserve_exact(count).is_err() {
+        let room = if count < LARGE { count } else { count.max(ROOMY) };
+        // Only this way of asking can be refused, and only the other gives memory that is clear without
+        // being written to. So a large canvas costs what is drawn on it, and no more.
+        let can_have = |count| Vec::<Pixel>::new().try_reserve_exact(count).is_ok();
+        let room = if can_have(room) { room } else { count };
+        if !can_have(room) {
             return Err(CanvasError::OutOfMemory(size));
         }
-        pixels.resize(count, Color::rgb(0, 0, 0).pixel());
+        let mut pixels = vec![[0; 4]; room];
+        pixels.truncate(count);
         Ok(Self { size, width, pixels, clip: Rect::of(size) })
     }
 
