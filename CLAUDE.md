@@ -18,6 +18,8 @@ A GUI toolkit for X11 in safe Rust. Priorities in order: security, speed, accura
   [paranoid-codecs](https://github.com/odclcslkrpb5k/paranoid-codecs), SVG included. If there is
   none, build it there first; never take another decoder meanwhile. `deny.toml` refuses the usual
   ones.
+- X11 is the target, Wayland a distant one. No public type or method may need what Wayland lacks:
+  `docs/plan.md` lists it. Only `crates/x11` names X11 types.
 - A new dependency needs a row in `docs/dependencies.md`, with its `unsafe` counted.
 - All arithmetic on pixels saturates. All drawing goes through `Canvas::each_row`, which clips.
 - Every colour and measure a theme could want to change is a field of `Theme`, never a number in a

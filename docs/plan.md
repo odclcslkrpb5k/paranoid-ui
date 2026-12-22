@@ -27,6 +27,26 @@ fast, accurate.
 - **The least that works for text.** One glyph per character, whole-pixel advances, hinted. Widths
   equal FreeType's on the strings tested.
 
+## Wayland, some day
+
+X11 is the target. Wayland will be one eventually, perhaps in years (owner, 2026-12-22). Nothing is
+built for it now, but nothing public may assume what Wayland cannot do:
+
+- **No screen positions.** A Wayland client never learns where its windows are. A menu or popup is
+  placed against a widget or the pointer inside a window, and the window system does the rest.
+- **No grabs or global input** in the public interface. A menu closes itself when told it was
+  dismissed, however that was noticed.
+- **Clipboard and drag and drop answer later, by message,** and act only in reply to input.
+- **Launching a program in front** takes an opaque token from the toolkit, never an X11 time.
+- **Window system types stay in their crate.** Today one leaks: `RunError::Window` holds
+  `paranoid_ui_x11::Error`. It goes when M2 changes `run`.
+
+What carries over: `Ui`, drawing and text know no window system, and `wl_shm` takes the same kind of
+memory file in the same pixel format, so it needs no `unsafe` of ours either. What will be real work:
+reading XKB keymaps, which Wayland hands to the client as text, and drawing title bars where the
+compositor does not. Jackstay's popup, which opens at the pointer from a global key, has no plain
+Wayland equivalent.
+
 ## Where the look comes from
 
 The palette and rules are the owner's "Classic" style, from a written description (2026-12-22). No
