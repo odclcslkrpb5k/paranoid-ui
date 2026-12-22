@@ -8,5 +8,7 @@
 mod fit;
 mod font;
 mod raster;
+mod sparse;
 
 pub use font::{Fallback, Font, FontError, MAX_FONT_BYTES};
+pub use sparse::Source;

@@ -33,7 +33,7 @@ git config core.hooksPath .githooks
 step "tool reviews" rust-checks tool-reviews Dockerfile 'PARANOID_TOOLS_REV='
 step "structure" tools/structure
 step "workspace lints" rust-checks workspace-lints
-step "hidden characters" rust-checks hidden-chars --binary 'fixtures/fonts/*.ttf' --binary 'docs/*.png' --binary 'fixtures/images/*.png'
+step "hidden characters" rust-checks hidden-chars --binary 'fixtures/fonts/*.?tf' --binary 'docs/*.png' --binary 'fixtures/images/*.png'
 step "constants" rust-checks constants
 step "secrets" tools/secrets
 step "shell scripts" tools/shell-scripts

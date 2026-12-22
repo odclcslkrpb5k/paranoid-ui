@@ -39,5 +39,7 @@ secret_copied|tests|FAIL .*a_secret_is_never_given_away
 transfer_loses_a_byte|tests|FAIL .*large_data_goes_in_pieces
 stopped_owner_waited_for|tests|FAIL .*an_owner_that_stops_half_way
 menu_takes_focus|tests|FAIL .*menus_open_in_windows_of_their_own
+frame_never_given_back|tests|FAIL .*an_idle_window_gives_its_shared_frame_back
+outlines_not_read|tests|FAIL .*a_font_read_in_parts_draws_every_glyph
 broken_example|documentation|no `Absent` in the root
 lost_test|test floor|paranoid-ui-base::canvas has [0-9]+ tests and a floor of

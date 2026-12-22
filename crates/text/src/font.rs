@@ -4,10 +4,11 @@ use std::sync::Arc;
 
 use paranoid_ui_base::{Canvas, Color};
 use skrifa::instance::{LocationRef, Size};
-use skrifa::outline::{DrawSettings, HintingInstance, HintingOptions};
+use skrifa::outline::{DrawSettings, Engine, HintingInstance, HintingOptions};
 use skrifa::{FontRef, GlyphId, MetadataProvider};
 
 use crate::raster::{Drawn, Outline, signed};
+use crate::sparse::{Source, Sparse};
 
 /// The largest font file read. The largest on an ordinary desktop, CJK collections, are near
 /// 20 MiB.
@@ -44,14 +45,14 @@ impl std::error::Error for FontError {}
 /// Finds fonts for the characters a `Font` lacks. This crate opens no files; whoever makes the font
 /// knows where others are.
 pub trait Fallback {
-    /// The bytes and face number of a font that has `c`. Asked at most once for each character the
-    /// cache does not hold.
-    fn find(&mut self, c: char) -> Option<(Arc<[u8]>, u32)>;
+    /// The file and face number of a font that has `c`. Asked at most once for each character the
+    /// cache does not hold. Only the parts of the file that are needed are read, as they are.
+    fn find(&mut self, c: char) -> Option<(Box<dyn Source>, u32)>;
 }
 
 /// No other fonts: a missing character shows as the font's own sign for one.
 impl Fallback for () {
-    fn find(&mut self, _c: char) -> Option<(Arc<[u8]>, u32)> {
+    fn find(&mut self, _c: char) -> Option<(Box<dyn Source>, u32)> {
         None
     }
 }
@@ -68,30 +69,48 @@ struct Glyph {
     drawn: Option<Drawn>,
 }
 
+enum Data {
+    Whole(Arc<[u8]>),
+    Parts(Sparse),
+}
+
+impl Data {
+    fn bytes(&self) -> &[u8] {
+        match self {
+            Self::Whole(bytes) => bytes,
+            Self::Parts(font) => font.bytes(),
+        }
+    }
+}
+
 /// One font file at one size.
 struct Face {
-    data: Arc<[u8]>,
+    data: Data,
     index: u32,
     size: Size,
     hinting: Option<HintingInstance>,
 }
 
 impl Face {
-    fn new(data: Arc<[u8]>, index: u32, pixels: u16) -> Result<(Self, i32, i32), FontError> {
-        if data.len() > MAX_FONT_BYTES {
+    fn new(data: Data, index: u32, pixels: u16) -> Result<(Self, i32, i32), FontError> {
+        if data.bytes().len() > MAX_FONT_BYTES {
             return Err(FontError::TooLarge);
         }
         let size = Size::new(f32::from(pixels));
-        let font = FontRef::from_index(&data, index).map_err(|_broken| FontError::Unreadable)?;
+        let font =
+            FontRef::from_index(data.bytes(), index).map_err(|_broken| FontError::Unreadable)?;
         let metrics = font.metrics(size, LocationRef::default());
+        // The automatic hinter studies the shapes of many glyphs, which a font read in parts does not
+        // have: only hints of its own are used there.
+        let engine = match &data {
+            Data::Whole(_) => Engine::default(),
+            Data::Parts(_) => Engine::Interpreter,
+        };
+        let options = HintingOptions { engine, ..HintingOptions::default() };
         // A font whose hints cannot run is drawn without them.
-        let hinting = HintingInstance::new(
-            &font.outline_glyphs(),
-            size,
-            LocationRef::default(),
-            HintingOptions::default(),
-        )
-        .ok();
+        let hinting =
+            HintingInstance::new(&font.outline_glyphs(), size, LocationRef::default(), options)
+                .ok();
         // A line is never taller than four times its text, whatever the font says.
         let limit = f32::from(pixels) * 2.0;
         let ascent = signed(metrics.ascent.clamp(0.0, limit).ceil());
@@ -100,14 +119,20 @@ impl Face {
     }
 
     fn id(&self, c: char) -> Option<GlyphId> {
-        let font = FontRef::from_index(&self.data, self.index).ok()?;
+        let font = FontRef::from_index(self.data.bytes(), self.index).ok()?;
         font.charmap().map(c).filter(|&id| id != GlyphId::NOTDEF)
     }
 
     /// The glyph's advance and outline.
-    fn outline(&self, id: GlyphId) -> (i32, Outline) {
+    fn outline(&mut self, id: GlyphId) -> (i32, Outline) {
         let mut outline = Outline::default();
-        let Ok(font) = FontRef::from_index(&self.data, self.index) else {
+        if let Data::Parts(font) = &mut self.data
+            && font.load_glyph(self.index, id).is_err()
+        {
+            // The file went away: a blank of no width.
+            return (0, outline);
+        }
+        let Ok(font) = FontRef::from_index(self.data.bytes(), self.index) else {
             return (0, outline);
         };
         let metrics = font.glyph_metrics(self.size, LocationRef::default());
@@ -164,7 +189,7 @@ impl Font {
         if !(1..=MAX_PIXELS).contains(&pixels) {
             return Err(FontError::Size(pixels));
         }
-        let (face, ascent, descent) = Face::new(data.into(), face, pixels)?;
+        let (face, ascent, descent) = Face::new(Data::Whole(data.into()), face, pixels)?;
         Ok(Self {
             pixels,
             ascent,
@@ -231,7 +256,7 @@ impl Font {
         let glyph = self.glyph(c)?;
         if glyph.drawn.is_none() {
             let (face, id) = (glyph.face, glyph.id);
-            let drawn = self.faces.get(face)?.outline(id).1.draw();
+            let drawn = self.faces.get_mut(face)?.outline(id).1.draw();
             self.glyphs.get_mut(&c)?.drawn = Some(drawn);
         }
         self.glyphs.get(&c)?.drawn.as_ref()
@@ -247,7 +272,7 @@ impl Font {
                 self.glyphs.clear();
             }
             let (face, id) = self.find(c);
-            let advance = self.faces.get(face).map_or(0, |f| f.outline(id).0);
+            let advance = self.faces.get_mut(face).map_or(0, |f| f.outline(id).0);
             self.glyphs.insert(c, Glyph { advance, face, id, drawn: None });
         }
         self.glyphs.get(&c)
@@ -261,13 +286,97 @@ impl Font {
             return found;
         }
         if self.faces.len() < MAX_FACES
-            && let Some((data, index)) = self.fallback.find(c)
-            && let Ok((face, ..)) = Face::new(data, index, self.pixels)
+            && let Some((source, index)) = self.fallback.find(c)
+            && let Ok(font) = Sparse::new(source, index, MAX_FONT_BYTES)
+            && let Ok((face, ..)) = Face::new(Data::Parts(font), index, self.pixels)
             && let Some(id) = face.id(c)
         {
             self.faces.push(face);
             return (self.faces.len().saturating_sub(1), id);
         }
         (0, GlyphId::NOTDEF)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use skrifa::raw::TableProvider;
+
+    use super::*;
+
+    /// Counts what is read of a font.
+    struct Counted(Vec<u8>, Arc<AtomicUsize>);
+
+    impl Source for Counted {
+        fn length(&self) -> u64 {
+            self.0.length()
+        }
+
+        fn read(&self, at: u64, into: &mut [u8]) -> std::io::Result<()> {
+            self.1.fetch_add(into.len(), Ordering::Relaxed);
+            self.0.read(at, into)
+        }
+    }
+
+    /// Draws every glyph of a face from the whole file and from parts of it. Returns how many
+    /// glyphs there are, and how many bytes were read before the first.
+    fn parts_equal_the_whole(data: &[u8], index: u32) -> (u32, usize) {
+        let count = Arc::new(AtomicUsize::new(0));
+        let source = Counted(data.to_vec(), Arc::clone(&count));
+        let parts = Sparse::new(Box::new(source), index, MAX_FONT_BYTES).unwrap();
+        let (mut parts, ascent, descent) = Face::new(Data::Parts(parts), index, 16).unwrap();
+        let before = count.load(Ordering::Relaxed);
+        let (mut whole, up, down) = Face::new(Data::Whole(data.into()), index, 16).unwrap();
+        assert_eq!((ascent, descent), (up, down));
+        // The one setting that differs on purpose.
+        let font = FontRef::from_index(data, index).unwrap();
+        let options = HintingOptions { engine: Engine::Interpreter, ..HintingOptions::default() };
+        let (outlines, location) = (font.outline_glyphs(), LocationRef::default());
+        whole.hinting = HintingInstance::new(&outlines, whole.size, location, options).ok();
+        let glyphs = font.maxp().unwrap().num_glyphs();
+        for id in (0..glyphs).map(GlyphId::from) {
+            let (part, all) = (parts.outline(id), whole.outline(id));
+            assert_eq!(part.0, all.0, "the advance of {id}");
+            let (part, all) = (part.1.draw(), all.1.draw());
+            assert_eq!((part.left, part.top), (all.left, all.top), "the place of {id}");
+            assert!(part.mask == all.mask, "the shape of {id}");
+        }
+        (glyphs.into(), before)
+    }
+
+    #[test]
+    fn a_font_read_in_parts_draws_every_glyph_as_the_whole_does() {
+        // TrueType, with accented letters made of two glyphs.
+        let liberation = include_bytes!("../../../fixtures/fonts/LiberationSans-Regular.ttf");
+        let (glyphs, read) = parts_equal_the_whole(liberation, 0);
+        assert_eq!(glyphs, 2620);
+        assert!(read < liberation.len() / 3, "{read}");
+        // PostScript outlines with several private parts, as fonts for Chinese have.
+        let cjk = include_bytes!("../../../fixtures/fonts/cjk-subset.otf");
+        assert!(parts_equal_the_whole(cjk, 0).0 > 100);
+    }
+
+    #[test]
+    #[ignore = "for a person: every font of this system, named in FONTS, a path to a line"]
+    fn every_font_of_this_system_too() {
+        let list = std::fs::read_to_string(std::env::var("FONTS").unwrap()).unwrap();
+        for path in list.lines() {
+            let data = std::fs::read(path).unwrap();
+            let faces = if data.starts_with(b"ttcf") { 2 } else { 1 };
+            for index in 0..faces {
+                if FontRef::from_index(&data, index).is_ok_and(|font| font.head().is_ok()) {
+                    let (glyphs, read) = parts_equal_the_whole(&data, index);
+                    #[expect(clippy::print_stderr, reason = "a person reads it")]
+                    {
+                        eprintln!(
+                            "{path} {index}: {glyphs} glyphs, {read} of {} bytes",
+                            data.len()
+                        );
+                    }
+                }
+            }
+        }
     }
 }

@@ -1,5 +1,7 @@
 //! One window's pixels on their way to the server.
 
+use std::time::{Duration, Instant};
+
 use paranoid_ui_base::{Canvas, Rect, Size};
 use x11rb::connection::RequestConnection;
 use x11rb::protocol::shm::ConnectionExt as _;
@@ -19,8 +21,14 @@ pub(crate) struct Surface {
     shared: Option<SharedFrame>,
     can_share: bool,
     /// The server is still reading the shared frame.
-    pub(crate) busy: bool,
+    busy: bool,
+    /// When the shared frame, unused since the server read it, is given back.
+    pub(crate) rests: Option<Instant>,
 }
+
+/// A window that has not changed for this long is not being scrolled or typed in. Its shared frame, as
+/// large as the window, is only a copy: making another takes less than a millisecond.
+const REST: Duration = Duration::from_secs(1);
 
 impl Surface {
     pub(crate) const fn new(
@@ -29,7 +37,35 @@ impl Surface {
         is_popup: bool,
         (gc, depth, can_share): (Gcontext, u8, bool),
     ) -> Self {
-        Self { window, size, is_popup, gc, depth, shared: None, can_share, busy: false }
+        Self {
+            window,
+            size,
+            is_popup,
+            gc,
+            depth,
+            shared: None,
+            can_share,
+            busy: false,
+            rests: None,
+        }
+    }
+
+    pub(crate) const fn ready(&self) -> bool {
+        !self.busy
+    }
+
+    /// The server has read the shared frame.
+    pub(crate) fn read(&mut self) {
+        self.busy = false;
+        self.rests = Instant::now().checked_add(REST);
+    }
+
+    /// Gives the shared frame back once it has rested long enough.
+    pub(crate) fn rest(&mut self, connection: &RustConnection) -> Result<(), Error> {
+        if self.rests.is_some_and(|due| due <= Instant::now()) {
+            self.release(connection)?;
+        }
+        Ok(())
     }
 
     pub(crate) fn present(
@@ -73,6 +109,7 @@ impl Surface {
     }
 
     pub(crate) fn release(&mut self, connection: &RustConnection) -> Result<(), Error> {
+        self.rests = None;
         self.shared.take().map_or(Ok(()), |frame| frame.release(connection))
     }
 
@@ -100,6 +137,7 @@ impl Surface {
             0,
         )?;
         self.busy = true;
+        self.rests = None;
         Ok(())
     }
 

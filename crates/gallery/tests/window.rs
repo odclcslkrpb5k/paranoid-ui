@@ -260,6 +260,25 @@ fn menus_open_in_windows_of_their_own_and_hold_the_mouse() {
     assert!(screen.ended().success());
 }
 
+/// How many frames the program shares with the server now.
+#[expect(clippy::unwrap_used, reason = "a test helper: a panic is the failure")]
+fn shared_frames(screen: &Screen) -> usize {
+    let files = std::fs::read_dir(format!("/proc/{}/fd", screen.gallery.id())).unwrap();
+    let names = files.filter_map(|file| std::fs::read_link(file.ok()?.path()).ok());
+    names.filter(|name| name.to_string_lossy().contains("memfd:paranoid-ui")).count()
+}
+
+#[test]
+fn an_idle_window_gives_its_shared_frame_back_and_still_draws() {
+    let screen = Screen::start(&[]);
+    assert_eq!(shared_frames(&screen), 1);
+    wait_for("the frame to go", || (shared_frames(&screen) == 0).then_some(()));
+    let before = screen.pixels();
+    screen.key(0xff09);
+    wait_for("an amber entry", || (screen.pixels() != before).then_some(()));
+    assert_eq!(shared_frames(&screen), 1);
+}
+
 /// The loop once slept over an event that came just before: about 1 menu in 25 was never shown when
 /// the machine was busy (2026-12-22).
 #[test]

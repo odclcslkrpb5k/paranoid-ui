@@ -324,7 +324,7 @@ impl Display {
     /// it; an event then arrives and ends `wait`.
     #[must_use]
     pub fn ready(&self, id: WindowId) -> bool {
-        self.windows.get(&id.0).is_some_and(|surface| !surface.busy)
+        self.windows.get(&id.0).is_some_and(Surface::ready)
     }
 
     /// Shows the rows of `canvas` that `damage` touches.
@@ -363,6 +363,9 @@ impl Display {
     /// When the connection is lost, or the server refused an earlier request.
     pub fn next_incoming(&mut self) -> Result<Option<Incoming>, Error> {
         self.selections.give_up(&self.connection)?;
+        for surface in self.windows.values_mut() {
+            surface.rest(&self.connection)?;
+        }
         loop {
             if let Some((token, got)) = self.selections.take_done() {
                 return Ok(Some(Incoming::Read(token, got)));
@@ -385,9 +388,10 @@ impl Display {
     /// When the system refuses to wait.
     pub fn wait(&self, wake: BorrowedFd<'_>, limit: Option<Duration>) -> Result<(), Error> {
         self.connection.flush()?;
-        let transfers = self.selections.deadline();
-        let transfers = transfers.map(|due| due.saturating_duration_since(Instant::now()));
-        let limit = limit.into_iter().chain(transfers).min().map(|limit| Timespec {
+        let rests = self.windows.values().filter_map(|surface| surface.rests);
+        let due = rests.chain(self.selections.deadline()).min();
+        let due = due.map(|due| due.saturating_duration_since(Instant::now()));
+        let limit = limit.into_iter().chain(due).min().map(|limit| Timespec {
             tv_sec: i64::try_from(limit.as_secs()).unwrap_or(i64::MAX),
             tv_nsec: limit.subsec_nanos().into(),
         });
@@ -429,7 +433,7 @@ impl Display {
             _ if made_up => return Ok(None),
             X::ShmCompletion(e) => {
                 if let Some(surface) = self.windows.get_mut(&e.drawable) {
-                    surface.busy = false;
+                    surface.read();
                 }
                 return Ok(None);
             }

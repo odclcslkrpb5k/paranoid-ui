@@ -46,6 +46,19 @@ reading XKB keymaps, which Wayland hands to the client as text, and drawing titl
 compositor does not. Jackstay's popup, which opens at the pointer from a global key, has no plain
 Wayland equivalent.
 
+## Memory
+
+- **A fallback font is read in parts** (`crates/text/src/sparse.rs`): 2.3 MB of the 19.5 MB of Noto Sans
+  CJK, and each outline as it is needed. Mapping the file would need `unsafe`, and a file that changes
+  under a mapping can kill the process. Every glyph of 118 faces was drawn both ways and was the same
+  (2026-12-22). Such a font uses only hints of its own, since the automatic hinter would read much of
+  it.
+- **The frame shared with the server is given back** after a second without a change. It is as large as
+  the window. The canvas stays, for drawing only what changed.
+- **Speed on the owner's desktop,** measured by Quoin's session against its GTK 3 version (100,000
+  names, xfwm4, medians): a wheel step reached the screen in 1.9 ms against 18.8, and maximised in 8.5
+  against 47.
+
 ## Where the look comes from
 
 The palette and rules are the owner's "Classic" style, from a written description (2026-12-22). No
@@ -82,9 +95,6 @@ Its session's requirements, in [quoin.md](quoin.md), set the order.
 - No kerning, no right-to-left text.
 - `Xft.dpi` and the desktop's font are not read; the application gives both.
 - No accessibility interface.
-- A fallback font is held in memory whole, since mapping a file needs `unsafe`: 17 MB for the
-  Chinese font on the test machine, once a program shows a Chinese character. The
-  gallery's 22 MB would be about 5 MB without it, by subtraction (2026-12-22).
 - A picture is drawn at its own size only: nothing scales one yet.
 - No fuzz target yet (TS-16). Damaged fonts are covered by a property test only. Fonts are parsed
   in the application's process.

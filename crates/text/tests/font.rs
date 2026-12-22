@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use paranoid_ui_base::{Canvas, Color, Rect, Size};
-use paranoid_ui_text::{Fallback, Font, FontError, MAX_FONT_BYTES};
+use paranoid_ui_text::{Fallback, Font, FontError, MAX_FONT_BYTES, Source};
 use proptest::prelude::*;
 
 const REGULAR: &[u8] = include_bytes!("../../../fixtures/fonts/LiberationSans-Regular.ttf");
@@ -83,9 +83,9 @@ fn ever_new_characters_do_not_break_the_cache() {
 struct Offer(Vec<u8>, Arc<std::sync::atomic::AtomicUsize>);
 
 impl Fallback for Offer {
-    fn find(&mut self, _c: char) -> Option<(Arc<[u8]>, u32)> {
+    fn find(&mut self, _c: char) -> Option<(Box<dyn Source>, u32)> {
         self.1.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        Some((self.0.clone().into(), 0))
+        Some((Box::new(self.0.clone()), 0))
     }
 }
 

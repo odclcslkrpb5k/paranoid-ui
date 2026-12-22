@@ -1,15 +1,14 @@
 //! The styles of text the look needs, and finding fonts for them on the system.
 
-use std::collections::BTreeMap;
 use std::fmt;
 use std::fs::File;
 use std::io::Read;
+use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
 
-use paranoid_ui_text::{Fallback, Font, FontError, MAX_FONT_BYTES};
+use paranoid_ui_text::{Fallback, Font, FontError, MAX_FONT_BYTES, Source};
 
 /// Regular for most text, bold for buttons, italic for what is disabled, and bold italic for an
 /// application's own drawing.
@@ -100,7 +99,6 @@ impl Fonts {
             "weight=200:slant=100",
         ]
         .map(ask);
-        let files = Files::default();
         let [regular, bold, italic, bold_italic] = asked.map(|child| {
             let output = child.and_then(std::process::Child::wait_with_output);
             let output = output.map_err(|why| FontsError::NotFound(why.to_string()))?;
@@ -108,8 +106,8 @@ impl Fonts {
             let first = choices.next().ok_or_else(|| {
                 FontsError::NotFound(String::from("fc-match printed nothing that names a file"))
             })?;
-            let data = files.read(&first.path).map_err(|why| FontsError::Read(first.path, why))?;
-            let others = Others { choices: choices.collect(), files: files.clone() };
+            let data = read(&first.path).map_err(|why| FontsError::Read(first.path, why))?;
+            let others = Others(choices.collect());
             Ok::<_, FontsError>(Font::new(data, first.index, pixels, others)?)
         });
         Ok(Self {
@@ -152,41 +150,45 @@ fn choices(answer: &str) -> Vec<Choice> {
     answer.lines().filter_map(choice).collect()
 }
 
-/// Font files already read, so that the four styles share one large fallback font.
-#[derive(Clone, Default)]
-struct Files(Arc<Mutex<BTreeMap<PathBuf, Arc<[u8]>>>>);
+/// Reads a whole font file, or as much of it as shows that it is too large.
+fn read(path: &Path) -> std::io::Result<Vec<u8>> {
+    let limit = u64::try_from(MAX_FONT_BYTES).unwrap_or(u64::MAX).saturating_add(1);
+    let mut data = Vec::new();
+    File::open(path)?.take(limit).read_to_end(&mut data)?;
+    Ok(data)
+}
 
-impl Files {
-    fn read(&self, path: &Path) -> std::io::Result<Arc<[u8]>> {
-        let mut known = self.0.lock().map_err(|_poisoned| std::io::ErrorKind::Other)?;
-        if let Some(data) = known.get(path) {
-            return Ok(Arc::clone(data));
-        }
-        let limit = u64::try_from(MAX_FONT_BYTES).unwrap_or(u64::MAX).saturating_add(1);
-        let mut data = Vec::new();
-        File::open(path)?.take(limit).read_to_end(&mut data)?;
-        let data: Arc<[u8]> = data.into();
-        known.insert(path.to_owned(), Arc::clone(&data));
-        Ok(data)
+/// An open font file, read where it is needed.
+struct Open {
+    file: File,
+    length: u64,
+}
+
+impl Source for Open {
+    fn length(&self) -> u64 {
+        self.length
+    }
+
+    fn read(&self, at: u64, into: &mut [u8]) -> std::io::Result<()> {
+        self.file.read_exact_at(into, at)
     }
 }
 
 /// Fontconfig's further choices for a style. A file is opened only for a character that needs it.
-struct Others {
-    choices: Vec<Choice>,
-    files: Files,
-}
+struct Others(Vec<Choice>);
 
 impl Fallback for Others {
-    fn find(&mut self, c: char) -> Option<(Arc<[u8]>, u32)> {
+    fn find(&mut self, c: char) -> Option<(Box<dyn Source>, u32)> {
         let c = u32::from(c);
         let has = |choice: &Choice| {
             choice.characters.iter().any(|&(first, last)| (first..=last).contains(&c))
         };
-        let at = self.choices.iter().position(has)?;
+        let at = self.0.iter().position(has)?;
         // Given once: the font keeps it, and a file that cannot be read is not tried again.
-        let choice = self.choices.remove(at);
-        Some((self.files.read(&choice.path).ok()?, choice.index))
+        let choice = self.0.remove(at);
+        let file = File::open(&choice.path).ok()?;
+        let length = file.metadata().ok()?.len();
+        Some((Box::new(Open { file, length }), choice.index))
     }
 }
 
@@ -211,9 +213,9 @@ mod tests {
     fn a_file_is_opened_only_for_a_character_it_has_and_once() {
         let fixture = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/fonts/LICENSE");
         let answer = format!("0\t/does/not/exist\t41\n7\t{fixture}\t42-43\n");
-        let mut others = Others { choices: choices(&answer), files: Files::default() };
+        let mut others = Others(choices(&answer));
         assert!(others.find('Z').is_none());
-        assert_eq!(others.choices.len(), 2, "nobody has it, so nothing was tried");
+        assert_eq!(others.0.len(), 2, "nobody has it, so nothing was tried");
         assert!(others.find('A').is_none(), "it cannot be read");
         assert_eq!(others.find('C').map(|(_, index)| index), Some(7));
         assert!(others.find('B').is_none(), "the font has been given already");

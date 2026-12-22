@@ -28,7 +28,7 @@ plant_debug_only() { printf '\n#[cfg(not(debug_assertions))]\ncompile_error!("pl
 plant_new_panic() { sed -i 's/^    let below = 255_u32/    assert_ne!(alpha, 77);\n&/' "$canvas"; }
 plant_bevel_lit_from_below() { sed -i "s/w, h.min(1)), edges.top_left/w, h.min(1)), edges.bottom_right/" "$canvas"; }
 plant_clip_ignored() { sed -i 's/^        let rect = rect.intersect(self.clip);/        let rect = rect.intersect(Rect::of(self.size));/' "$canvas"; }
-plant_click_anywhere() { sed -i '/fn release(/,/^    }/s/self.pointer_to(at);/self.pointer_to(if at.x < 0 { at } else { self.pointer });/' "$ui"; }
+plant_click_anywhere() { sed -i 's/^        self.pressed.filter(over)$/        self.pressed.filter(over).or(self.pressed)/' "$ui"; }
 plant_focus_not_redrawn() { sed -i '/fn move_focus(/,/^    }/s/self.redraw(raw);/self.redraw(to.unwrap_or(raw));/' "$ui"; }
 plant_stale_handle_works() { sed -i 's/slot.generation = slot.generation.saturating_add(1);/slot.generation = slot.generation.saturating_add(0);/' crates/ui/src/tree.rs; }
 plant_secret_printed() { sed -i 's/if self.secret { "(secret)" }/if self.text().is_empty() { "(secret)" }/' crates/ui/src/widget.rs; }
@@ -48,4 +48,6 @@ plant_secret_copied() { sed -i 's/(!entry.secret \&\& !text.is_empty())/(!text.i
 plant_transfer_loses_a_byte() { sed -i 's/send.sent = send.sent.saturating_add(part.len());/send.sent = send.sent.saturating_add(part.len()).saturating_add(1);/' "$selection"; }
 plant_stopped_owner_waited_for() { sed -i 's/|read| read.deadline <= now)/|read| read.deadline > now)/' "$selection"; }
 plant_menu_takes_focus() { sed -i 's/^    mode != NotifyMode::GRAB$/    mode != NotifyMode::WHILE_GRABBED/' "$window"; }
+plant_frame_never_given_back() { sed -i 's/self.rests = Instant::now().checked_add(REST);/self.rests = Instant::now().checked_add(REST.saturating_mul(99));/' crates/x11/src/surface.rs; }
+plant_outlines_not_read() { sed -i 's/if depth < MAX_DEPTH {/if depth > MAX_DEPTH {/' crates/text/src/sparse.rs; }
 plant_lost_test() { sed -i 'N;/^#\[test\]\nfn a_picture_has_its_header/s/^#\[test\]\n//;P;D' crates/base/tests/canvas.rs; sed -i 's/^fn a_picture_has_its_header/#[expect(dead_code, reason = "planted")]\n&/' crates/base/tests/canvas.rs; }

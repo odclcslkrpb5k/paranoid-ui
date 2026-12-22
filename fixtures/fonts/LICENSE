@@ -1,3 +1,7 @@
+no-capital-a.ttf is a subset of Liberation Sans, renamed as its licence asks. cjk-subset.otf is a
+subset of Noto Sans CJK, (c) 2014-2021 Adobe, under the same licence, the SIL Open Font License 1.1.
+What follows is about the Liberation fonts, and holds the licence's text.
+
 Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
 Upstream-Name: Liberation Fonts
 Source: https://github.com/liberationfonts
