@@ -5,15 +5,20 @@ use paranoid_ui_base::{Rect, Size};
 use crate::fonts::Fonts;
 use crate::theme::Theme;
 use crate::tree::{Raw, Tree};
-use crate::widget::{Kind, Panel, ToggleStyle};
+use crate::widget::{Kind, Look, Panel, ToggleStyle};
 
 /// Asks each node below `raw` how much room it wants. A hidden one wants none.
 pub(crate) fn measure<M>(tree: &mut Tree<M>, fonts: &mut Fonts, theme: &Theme, raw: Raw) -> Size {
-    let Some(node) = tree.get(raw).filter(|node| node.visible) else {
+    let children = visible(tree, raw);
+    let Some(node) = tree.get_mut(raw).filter(|node| node.visible) else {
         return Size::default();
     };
-    let children = visible(tree, raw);
-    let natural = match &node.kind {
+    let natural = match &mut node.kind {
+        Kind::Tabs(bar) => bar.measure(fonts, theme),
+        Kind::Progress(_) => {
+            let high = i32::from(theme.scrollbar);
+            Size::new(high.saturating_mul(8), high)
+        }
         Kind::Label(label) => {
             let font = if label.bold { &mut fonts.bold } else { &mut fonts.regular };
             let line = font.line_height();
@@ -50,9 +55,10 @@ pub(crate) fn measure<M>(tree: &mut Tree<M>, fonts: &mut Fonts, theme: &Theme, r
         }
         Kind::Panel(panel) => {
             let title = title_size(panel, fonts);
+            let edge = panel_edge(theme, panel);
             let inside = stack(tree, fonts, theme, &children, theme.spacing.into());
             let inside = Size::new(inside.w().max(title.w()), inside.h());
-            let whole = inside.grow(panel_edge(theme));
+            let whole = inside.grow(edge);
             Size::new(whole.w(), whole.h().saturating_add(title.h()))
         }
     };
@@ -68,8 +74,9 @@ fn own(spacing: Option<u16>, theme: &Theme) -> i32 {
 }
 
 /// From a panel's outside to what it holds: its bevel, twice for a groove, and the padding.
-fn panel_edge(theme: &Theme) -> i32 {
-    i32::from(theme.bevel).saturating_mul(2).saturating_add(theme.panel_padding.into())
+fn panel_edge(theme: &Theme, panel: &Panel) -> i32 {
+    let padding = if panel.look == Look::Notice { theme.padding } else { theme.panel_padding };
+    i32::from(theme.bevel).saturating_mul(2).saturating_add(padding.into())
 }
 
 /// A button or field around text this wide.
@@ -132,13 +139,15 @@ pub(crate) fn arrange<M>(
         | Kind::Button(_)
         | Kind::Toggle(_)
         | Kind::Entry(_)
-        | Kind::View(_) => {
+        | Kind::View(_)
+        | Kind::Progress(_)
+        | Kind::Tabs(_) => {
             return damage;
         }
         Kind::Column(column) => (rect, own(column.spacing, theme), false),
         Kind::Row(row) => (rect, own(row.spacing, theme), true),
         Kind::Panel(panel) => {
-            let edge = panel_edge(theme);
+            let edge = panel_edge(theme, panel);
             (rect.skip_top(title_size(panel, fonts).h()).inset(edge), theme.spacing.into(), false)
         }
     };

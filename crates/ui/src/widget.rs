@@ -8,6 +8,7 @@ use paranoid_ui_text::Font;
 
 use crate::entry::{Line, MAX_BYTES};
 use crate::host::Host;
+use crate::tabs::TabBar;
 
 type OnToggle<M> = Box<dyn Fn(bool) -> M>;
 type OnEdit<M> = Box<dyn Fn(&str) -> M>;
@@ -268,9 +269,42 @@ macro_rules! spaced {
 spaced!(Column);
 spaced!(Row);
 
+/// How far something has got.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Progress {
+    /// Out of `WHOLE`; `None` while nobody knows.
+    pub(crate) done: Option<u16>,
+}
+
+impl Progress {
+    /// All of it.
+    pub(crate) const WHOLE: u16 = 10_000;
+
+    /// At nothing yet.
+    #[must_use]
+    pub const fn new() -> Self {
+        Self { done: Some(0) }
+    }
+
+    /// Moving, but nobody knows how far it has to go.
+    #[must_use]
+    pub const fn busy() -> Self {
+        Self { done: None }
+    }
+
+    /// `done` parts of `all`. Of nothing, it is all done.
+    pub(crate) fn share(done: u64, all: u64) -> Self {
+        let whole = u128::from(Self::WHOLE);
+        let share = u128::from(done).saturating_mul(whole).checked_div(all.into());
+        let share = share.map_or(whole, |share| share.min(whole));
+        Self { done: Some(u16::try_from(share).unwrap_or(Self::WHOLE)) }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Look {
     Groove,
+    Notice,
     Raised,
     Sunken,
 }
@@ -295,6 +329,13 @@ impl Panel {
         Self { title: String::new(), look: Look::Raised }
     }
 
+    /// Stands out of the window, close around one line: something to tell the user, with its
+    /// buttons, above or below what it is about. Hide it until there is something to tell.
+    #[must_use]
+    pub const fn notice() -> Self {
+        Self { title: String::new(), look: Look::Notice }
+    }
+
     /// Pushed into the window.
     #[must_use]
     pub const fn sunken() -> Self {
@@ -314,16 +355,23 @@ pub enum Kind<M> {
     Row(Row),
     Panel(Panel),
     View(Host<M>),
+    Progress(Progress),
+    Tabs(TabBar<M>),
 }
 
 impl<M> Kind<M> {
     /// Whether the keyboard can go to it.
     pub(crate) const fn takes_focus(&self) -> bool {
         match self {
-            Self::Button(_) | Self::Toggle(_) | Self::Entry(_) | Self::View(_) => true,
-            Self::Label(_) | Self::Picture(_) | Self::Column(_) | Self::Row(_) | Self::Panel(_) => {
-                false
+            Self::Button(_) | Self::Toggle(_) | Self::Entry(_) | Self::View(_) | Self::Tabs(_) => {
+                true
             }
+            Self::Label(_)
+            | Self::Picture(_)
+            | Self::Column(_)
+            | Self::Row(_)
+            | Self::Panel(_)
+            | Self::Progress(_) => false,
         }
     }
 }
@@ -375,6 +423,8 @@ widget!(Entry, Entry<M>, M);
 widget!(Column, Column);
 widget!(Row, Row);
 widget!(Panel, Panel);
+widget!(Progress, Progress);
+widget!(Tabs, TabBar<M>, M);
 
 impl<M> fmt::Debug for Button<M> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

@@ -11,6 +11,7 @@ mod menu;
 mod paint;
 mod program;
 mod scrollbar;
+mod tabs;
 pub mod theme;
 mod tree;
 mod ui;
@@ -20,16 +21,17 @@ mod widget;
 pub use app::{Options, RunError, run};
 pub use clipboard::ClipboardAsk;
 pub use dialog::Dialog;
-pub use fonts::{FontFiles, Fonts, FontsError};
+pub use fonts::{FontChoice, FontFiles, Fonts, FontsError};
 pub use menu::{Menu, MenuItem, PopupId, PopupPlan};
 pub use paranoid_ui_base::{
-    Button as MouseButton, Canvas, CanvasError, Color, Event, Got, Image, Key, Modifiers, Offer,
-    Point, Rect, Selection, Size, TEXT, Want,
+    Button as MouseButton, Canvas, CanvasError, Color, Desktop, Event, Got, Image, Key, Modifiers,
+    Offer, Point, Rect, Selection, Size, TEXT, Want,
 };
 pub use paranoid_ui_image::{ImageError, from_png};
 pub use program::{
     App, Ended, KeepAlive, Moment, Opening, Order, Program, Proxy, Window, WindowId,
 };
+pub use tabs::{TabBar, TabId};
 pub use theme::Theme;
 pub use tree::{Id, UiError};
 pub use ui::{EntryId, ToggleId, Ui};
@@ -37,5 +39,5 @@ pub use view::{
     Axis, Buttons, Context, Measure, Painter, Response, Scroll, TextStyle, View, ViewEvent,
 };
 pub use widget::{
-    Button, Column, Container, Entry, Label, Panel, Picture, Row, Text, Toggle, Widget,
+    Button, Column, Container, Entry, Label, Panel, Picture, Progress, Row, Text, Toggle, Widget,
 };

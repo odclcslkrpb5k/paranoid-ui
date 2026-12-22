@@ -93,6 +93,7 @@ fn main() -> Result<(), RunError> {
 - **`on_close`** asks before closing; without it the window closes. `Window::on_closed` tells that it has. **`on_key`** sees the keys no
   widget used.
 - **The window** is never smaller than what its widgets need.
+- **The font** is the desktop's, and changes with it, unless `Options::font` names another.
 - **Themes** are values: `Options::theme` at the start, `Ui::set_theme` while running. The default,
   and the only official one, is `theme::CLASSIC`; `Theme`'s documentation shows how to derive one.
 
@@ -103,8 +104,10 @@ fn main() -> Result<(), RunError> {
 | `Button` | sends its message on a click, Space or Enter |
 | `Toggle` | `check`, `radio`, or `button`: one that stays down |
 | `Entry` | one line to type in; `secret` for passwords |
+| `Progress` | how far something has got: `ui.set_progress(id, done, all)`, or `ui.set_busy(id)` |
+| `TabBar` | tabs: `ui.add_tab`, then `ui.set_tab_page` with a `Column` the bar shows and hides |
 | `Row`, `Column` | children side by side, or stacked |
-| `Panel` | a column with an edge: `titled`, `raised` or `sunken` |
+| `Panel` | a column with an edge: `titled`, `raised`, `sunken`, or `notice` for an information bar |
 | a `View` of your own | whatever you draw, with a scrollbar: lists, files, documents |
 
 `docs/view.md` in the repository says what a `View` may count on, and `crates/gallery/src/list.rs` is a

@@ -6,8 +6,9 @@ use std::collections::BTreeMap;
 use std::process::ExitCode;
 
 use paranoid_ui::{
-    App, Button, Dialog, Entry, Got, Id, Label, Menu, MenuItem, Offer, Options, Panel, Program,
-    Rect, Row, Size, Toggle, Ui, UiError, Want, Window, WindowId, run,
+    App, Button, Column, Dialog, Entry, Got, Id, Label, Menu, MenuItem, Offer, Options, Panel,
+    Program, Progress, Rect, Row, Size, TabBar, TabId, Toggle, Ui, UiError, Want, Window, WindowId,
+    run,
 };
 
 use list::List;
@@ -27,6 +28,7 @@ enum Message {
     PasteInto(Got),
     Paste,
     Said(&'static str),
+    CloseTab(TabId),
     Quit,
     NewWindow,
     About,
@@ -47,6 +49,7 @@ struct Handles {
     status: Id<Label>,
     details: Id<Panel>,
     list: Id<List>,
+    tabs: Id<TabBar<Message>>,
 }
 
 /// Every gallery window, and the window to rename in while there is one.
@@ -134,7 +137,7 @@ impl App for Gallery {
         let Some(ui) = program.window(id) else {
             return Ok(());
         };
-        let Handles { name, greet, status, details, list } = handles;
+        let Handles { name, greet, status, details, list, tabs } = handles;
         match message {
             Message::About => {
                 let window = Window::new("About the Gallery").follows(id).modal();
@@ -175,6 +178,7 @@ impl App for Gallery {
                 let text = got.text().unwrap_or_else(|| String::from("(nothing to paste)"));
                 ui.set_text(status, text.lines().next().unwrap_or_default())
             }
+            Message::CloseTab(tab) => ui.remove_tab(tabs, tab),
             Message::Said(what) => ui.set_text(status, what),
             // Dealt with above.
             Message::Quit
@@ -245,14 +249,30 @@ fn build(ui: &mut Ui<Message>) -> Result<Handles, UiError> {
         5 => format!("A name far too long to show whole, so its middle goes {}.tar.gz", "and ".repeat(20)),
         _ => format!("Row {n} of a thousand"),
     });
-    let list = ui.add_view(root, List::new(names.collect()), Size::new(0, LIST_HEIGHT))?;
+    let bar = TabBar::new().on_close(Message::CloseTab).on_move(|_, _| Message::Said("Moved."));
+    let tabs = ui.add(root, bar)?;
+    let first = ui.add_tab(tabs, "A list")?;
+    let page = ui.add_expanding(root, Column::new())?;
+    ui.set_tab_page(tabs, first, page)?;
+    let list = ui.add_view(page, List::new(names.collect()), Size::new(0, LIST_HEIGHT))?;
+    let second = ui.add_tab(tabs, "Progress")?;
+    let page = ui.add(root, Column::new())?;
+    ui.set_tab_page(tabs, second, page)?;
+    let some = ui.add(page, Progress::new())?;
+    ui.set_progress(some, 2, 5)?;
+    ui.add(page, Progress::busy())?;
+    let notice = ui.add(page, Panel::notice())?;
+    let row = ui.add(notice, Row::new())?;
+    ui.add_expanding(row, Label::new("The folder changed on disk."))?;
+    ui.add(row, Button::new("Reload", Message::Said("Reloaded.")))?;
+    ui.add_tab(tabs, "A tab with a title too long to show")?;
     let row = ui.add(root, Row::new())?;
     let status = ui.add_expanding(row, Label::new("Ready."))?;
     let off = ui.add(row, Button::new("Disabled", Message::Quit))?;
     ui.set_enabled(off, false)?;
     let greet = ui.add(row, Button::new("Greet", Message::Greet))?;
     ui.add(row, Button::new("Quit", Message::Quit))?;
-    Ok(Handles { name, greet, status, details, list })
+    Ok(Handles { name, greet, status, details, list, tabs })
 }
 
 fn main() -> ExitCode {

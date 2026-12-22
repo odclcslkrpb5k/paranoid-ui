@@ -4,14 +4,14 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::time::Instant;
 
-use paranoid_ui_base::{Canvas, CanvasError, Event, Image, Size};
+use paranoid_ui_base::{Canvas, CanvasError, Desktop, Event, Image, Size};
 use paranoid_ui_x11::{
     Asked, Display, Error as WindowError, Incoming, Options as WindowOptions, Popup, Side,
     WindowId as Shown,
 };
 
 use crate::clipboard::ClipboardAsk;
-use crate::fonts::{Fonts, FontsError};
+use crate::fonts::{FontChoice, Fonts, FontsError};
 use crate::menu::PopupId;
 use crate::program::{App, Moment, Opening, Order, Program, WindowId};
 use crate::theme::{CLASSIC, Theme};
@@ -26,9 +26,8 @@ const EVENTS_PER_FRAME: usize = 256;
 pub struct Options {
     /// The application's name for the window manager (`WM_CLASS`), as in its desktop file.
     pub class: String,
-    pub font: String,
-    /// Text size in pixels per em. 13 is 10 points at 96 dots per inch.
-    pub font_pixels: u16,
+    /// Without one, the desktop's font, followed when the user changes it.
+    pub font: Option<FontChoice>,
     /// `theme::CLASSIC`, unless the application has its own.
     pub theme: Theme,
     /// For the task bar.
@@ -38,13 +37,7 @@ pub struct Options {
 impl Options {
     #[must_use]
     pub fn new(class: impl Into<String>) -> Self {
-        Self {
-            class: class.into(),
-            font: String::from("sans-serif"),
-            font_pixels: 13,
-            theme: CLASSIC,
-            icon: None,
-        }
+        Self { class: class.into(), font: None, theme: CLASSIC, icon: None }
     }
 }
 
@@ -106,6 +99,9 @@ struct Screen {
     display: Display,
     class: String,
     icon: Option<Image>,
+    /// The application's own font, and the one in use.
+    font: Option<FontChoice>,
+    chosen: FontChoice,
     frames: BTreeMap<WindowId, Frame>,
     /// The windows that wait for the clipboard, by the number their question got here.
     reads: BTreeMap<u64, (WindowId, u64)>,
@@ -154,6 +150,19 @@ impl Screen {
             }
         }
         Ok(())
+    }
+
+    /// The user changed the desktop's settings.
+    fn follow<M: Clone + 'static>(&mut self, program: &mut Program<M>, desktop: &Desktop) {
+        program.set_desktop(desktop);
+        let chosen = self.font.clone().unwrap_or_else(|| FontChoice::of_desktop(desktop));
+        if chosen != self.chosen {
+            // With a font that cannot be had, the program keeps the one it has.
+            if let Ok(fonts) = Fonts::system(&chosen.family, chosen.pixels) {
+                program.set_fonts(fonts);
+            }
+            self.chosen = chosen;
+        }
     }
 
     fn open(&mut self, id: WindowId, opening: Opening) -> Result<(), RunError> {
@@ -267,11 +276,17 @@ pub fn run<A: App>(
     options: Options,
     start: impl FnOnce(&mut Program<A::Message>) -> Result<A, UiError>,
 ) -> Result<(), RunError> {
-    let Options { class, font, font_pixels, theme, icon } = options;
-    let fonts = Fonts::system(&font, font_pixels)?;
+    let Options { class, font, theme, icon } = options;
+    let mut display = Display::connect(None)?;
+    let desktop = display.desktop()?;
+    let chosen = font.clone().unwrap_or_else(|| FontChoice::of_desktop(&desktop));
+    let fonts = Fonts::system(&chosen.family, chosen.pixels)?;
     let mut program = Program::new(fonts, theme).map_err(RunError::Wake)?;
+    program.set_desktop(&desktop);
     let mut screen = Screen {
-        display: Display::connect(None)?,
+        display,
+        font,
+        chosen,
         class,
         icon,
         frames: BTreeMap::new(),
@@ -330,6 +345,7 @@ fn take_events<A: App>(
         }
         match screen.display.next_incoming()? {
             None => return Ok(count),
+            Some(Incoming::Desktop(desktop)) => screen.follow(program, &desktop),
             Some(Incoming::Read(number, got)) => {
                 if let Some((id, number)) = screen.reads.remove(&number) {
                     program.clipboard_answer(app, id, number, got)?;

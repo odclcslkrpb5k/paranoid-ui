@@ -9,7 +9,7 @@ use crate::layout::title_size;
 use crate::scrollbar::Part;
 use crate::theme::Theme;
 use crate::tree::{Raw, Tree};
-use crate::widget::{Entry, Kind, Look, Panel, Picture, Toggle, ToggleStyle};
+use crate::widget::{Entry, Kind, Look, Panel, Picture, Progress, Toggle, ToggleStyle};
 
 /// What of a widget's look its node does not say.
 #[derive(Clone, Copy, Debug)]
@@ -23,6 +23,9 @@ pub(crate) struct State {
     /// The part of which view's scrollbar is held down.
     pub(crate) bar: Option<(Raw, Part)>,
     pub(crate) default: Option<Raw>,
+    /// How far the block of a busy progress bar is on its way to and fro, out of `Progress::WHOLE`.
+    pub(crate) phase: u16,
+    pub(crate) drag_threshold: i32,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -86,6 +89,8 @@ pub(crate) fn paint<M: 'static>(
                 let font = if enabled { &mut fonts.regular } else { &mut fonts.italic };
                 field(canvas, font, theme, node.rect, entry, look);
             }
+            Kind::Progress(progress) => bar(canvas, theme, node.rect, *progress, state.phase),
+            Kind::Tabs(tabs) => tabs.paint(canvas, fonts, theme, node.rect, enabled, look.outlined),
             Kind::View(host) => {
                 let attention = Attention {
                     focused: look.focused,
@@ -93,6 +98,7 @@ pub(crate) fn paint<M: 'static>(
                     captured: state.capture == Some(raw),
                     pointer: state.pointer,
                     bar: state.bar.filter(|bar| bar.0 == raw).map(|bar| bar.1),
+                    drag_threshold: state.drag_threshold,
                 };
                 host.paint(canvas, fonts, theme, node.rect, attention, enabled);
             }
@@ -241,7 +247,7 @@ fn field<M>(
 
 fn edge(canvas: &mut Canvas, fonts: &mut Fonts, theme: &Theme, rect: Rect, panel: &Panel) {
     match panel.look {
-        Look::Raised => canvas.thick_bevel(rect, theme.raised(), theme.bevel),
+        Look::Raised | Look::Notice => canvas.thick_bevel(rect, theme.raised(), theme.bevel),
         Look::Sunken => canvas.thick_bevel(rect, theme.sunken(), theme.bevel),
         Look::Groove => {
             let title = title_size(panel, fonts);
@@ -259,6 +265,26 @@ fn edge(canvas: &mut Canvas, fonts: &mut Fonts, theme: &Theme, rect: Rect, panel
             }
         }
     }
+}
+
+/// A trough with a block in it as long as the share that is done, or a short one on the move.
+fn bar(canvas: &mut Canvas, theme: &Theme, rect: Rect, progress: Progress, phase: u16) {
+    canvas.fill(rect, theme.trough);
+    canvas.thick_bevel(rect, theme.sunken(), theme.bevel);
+    let inside = rect.inset(theme.bevel.into());
+    let part = |whole: i32, share: u16| {
+        let part = whole.saturating_mul(share.into());
+        part.checked_div(Progress::WHOLE.into()).unwrap_or(0)
+    };
+    let block = if let Some(done) = progress.done {
+        Rect::new(inside.x(), inside.y(), part(inside.w(), done), inside.h())
+    } else {
+        let length = inside.w() / 4;
+        let along = part(inside.w().saturating_sub(length), phase);
+        Rect::new(inside.x().saturating_add(along), inside.y(), length, inside.h())
+    };
+    canvas.fill(block, theme.selected);
+    canvas.thick_bevel(block, theme.raised(), theme.bevel);
 }
 
 /// Keeps the caret of a field in sight: how far its text is to be scrolled.

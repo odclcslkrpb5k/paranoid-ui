@@ -1,13 +1,13 @@
 //! The connection, and the windows on it.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
 use std::os::fd::{AsFd, BorrowedFd};
 use std::time::{Duration, Instant};
 
 use paranoid_ui_base::{
-    Button, Canvas, Event, Got, Image, MAX_SIDE, Modifiers, Offer, Point, Rect, Selection, Size,
-    Want,
+    Button, Canvas, Desktop, Event, Got, Image, MAX_SIDE, Modifiers, Offer, Point, Rect, Selection,
+    Size, Want,
 };
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::io::Errno;
@@ -15,6 +15,10 @@ use x11rb::connection::Connection;
 use x11rb::protocol::Event as X;
 use x11rb::protocol::randr::ConnectionExt as _;
 use x11rb::protocol::shm::ConnectionExt as _;
+use x11rb::protocol::xinput::{
+    ConnectionExt as _, Device, EventMask as XiMask, GrabOwner, ModifierInfo, PointerEventFlags,
+    XIEventMask,
+};
 use x11rb::protocol::xproto::{
     Atom, AtomEnum, ClientMessageEvent, ConfigureWindowAux, ConnectionExt as _, CreateGCAux,
     CreateWindowAux, EventMask, Gcontext, GrabMode, GrabStatus, Gravity, ImageOrder, KeyButMask,
@@ -28,7 +32,9 @@ use crate::Error;
 use crate::keys::Keymap;
 use crate::place::{Side, place};
 use crate::selection::Selections;
+use crate::settings::Settings;
 use crate::surface::{Surface, offset, side};
+use crate::wheel::Wheels;
 
 x11rb::atom_manager! {
     Atoms: AtomsCookie {
@@ -101,6 +107,8 @@ pub enum Incoming {
     Window(WindowId, Event),
     /// The answer to `read` with this token.
     Read(u64, Got),
+    /// The user changed the desktop's settings.
+    Desktop(Desktop),
 }
 
 /// The connection to the X server, with everything on it.
@@ -114,8 +122,13 @@ pub struct Display {
     keymap: Keymap,
     windows: BTreeMap<u32, Surface>,
     selections: Selections,
+    settings: Settings,
+    /// Where fractions of a step come from, if the server can tell.
+    wheels: Option<Wheels>,
     /// When the user last did something, by the server's clock.
     input: Timestamp,
+    /// Found out, and not yet told.
+    ready: VecDeque<Incoming>,
 }
 
 impl fmt::Debug for Display {
@@ -130,9 +143,9 @@ impl Display {
     /// # Errors
     /// When no server answers, or its pixels have a format not known here.
     pub fn connect(name: Option<&str>) -> Result<Self, Error> {
-        let (connection, screen) = RustConnection::connect(name)?;
+        let (connection, number) = RustConnection::connect(name)?;
         let setup = connection.setup();
-        let screen = setup.roots.get(screen).ok_or(Error::PixelFormat)?;
+        let screen = setup.roots.get(number).ok_or(Error::PixelFormat)?;
         if !supported(setup.image_byte_order, &setup.pixmap_formats, screen) {
             return Err(Error::PixelFormat);
         }
@@ -143,6 +156,8 @@ impl Display {
         let atoms = Atoms::new(&connection)?.reply()?;
         let keymap = Keymap::load(&connection)?;
         let selections = Selections::new(&connection, root)?;
+        let settings = Settings::new(&connection, root, number)?;
+        let wheels = find_wheels(&connection);
         let can_share = connection.shm_query_version().is_ok_and(|cookie| {
             cookie.reply().is_ok_and(|v| (v.major_version, v.minor_version) >= (1, 2))
         });
@@ -156,7 +171,10 @@ impl Display {
             keymap,
             windows: BTreeMap::new(),
             selections,
+            settings,
+            wheels,
             input: CURRENT_TIME,
+            ready: VecDeque::new(),
         })
     }
 
@@ -186,6 +204,12 @@ impl Display {
         self.connection
             .create_window(0, window, self.root, x, y, w, h, 0, class, 0, &look)?
             .check()?;
+        if self.wheels.is_some() {
+            // These come in place of the core protocol's.
+            let mask = pointer_events() | XIEventMask::ENTER | XIEventMask::DEVICE_CHANGED;
+            let masks = [XiMask { deviceid: Device::ALL_MASTER.into(), mask: vec![mask] }];
+            self.connection.xinput_xi_select_events(window, &masks)?;
+        }
         let drawing = (self.gc, self.depth, self.can_share);
         self.windows.insert(window, Surface::new(window, rect.size(), is_popup, drawing));
         Ok(WindowId(window))
@@ -275,14 +299,27 @@ impl Display {
     /// windows; everything else names the popup, with a point outside it.
     fn grab(&self, id: WindowId) -> Result<bool, Error> {
         let mode = GrabMode::ASYNC;
-        // Only events a pointer grab may ask for.
-        let events =
-            EventMask::BUTTON_PRESS | EventMask::BUTTON_RELEASE | EventMask::POINTER_MOTION;
         let time = self.input;
-        let pointer =
-            self.connection.grab_pointer(true, id.0, events, mode, mode, NONE, NONE, time)?;
         let keyboard = self.connection.grab_keyboard(true, id.0, time, mode, mode)?;
-        let pointer = pointer.reply()?.status == GrabStatus::SUCCESS;
+        // While the button that opened a menu is down, its press holds the pointer already, and the
+        // server lets only a grab of the same kind take over.
+        let pointer = if self.wheels.is_some() {
+            let device = self.pointer()?;
+            let mask = [u32::from(pointer_events())];
+            let owner = GrabOwner::OWNER;
+            let grab = self
+                .connection
+                .xinput_xi_grab_device(id.0, time, NONE, device, mode, mode, owner, &mask)?;
+            grab.reply()?.status
+        } else {
+            // Only events a pointer grab may ask for.
+            let events =
+                EventMask::BUTTON_PRESS | EventMask::BUTTON_RELEASE | EventMask::POINTER_MOTION;
+            let grab =
+                self.connection.grab_pointer(true, id.0, events, mode, mode, NONE, NONE, time)?;
+            grab.reply()?.status
+        };
+        let pointer = pointer == GrabStatus::SUCCESS;
         let keyboard = keyboard.reply()?.status == GrabStatus::SUCCESS;
         if !(pointer && keyboard) {
             self.ungrab()?;
@@ -290,8 +327,17 @@ impl Display {
         Ok(pointer && keyboard)
     }
 
+    /// The pointer that clicks for this program.
+    fn pointer(&self) -> Result<u16, Error> {
+        Ok(self.connection.xinput_xi_get_client_pointer(NONE)?.reply()?.deviceid)
+    }
+
     fn ungrab(&self) -> Result<(), Error> {
-        self.connection.ungrab_pointer(CURRENT_TIME)?;
+        if self.wheels.is_some() {
+            self.connection.xinput_xi_ungrab_device(CURRENT_TIME, self.pointer()?)?;
+        } else {
+            self.connection.ungrab_pointer(CURRENT_TIME)?;
+        }
         self.connection.ungrab_keyboard(CURRENT_TIME)?;
         Ok(())
     }
@@ -459,6 +505,14 @@ impl Display {
         Ok(())
     }
 
+    /// The desktop's settings now. `Incoming::Desktop` tells of changes from here on.
+    ///
+    /// # Errors
+    /// When the connection is lost.
+    pub fn desktop(&mut self) -> Result<Desktop, Error> {
+        self.settings.read(&self.connection)
+    }
+
     /// The next thing that has arrived, without waiting.
     ///
     /// # Errors
@@ -471,6 +525,9 @@ impl Display {
         loop {
             if let Some((token, got)) = self.selections.take_done() {
                 return Ok(Some(Incoming::Read(token, got)));
+            }
+            if let Some(incoming) = self.ready.pop_front() {
+                return Ok(Some(incoming));
             }
             let Some(event) = self.connection.poll_for_event()? else {
                 // Whoever waits for an answer from us gets it now.
@@ -525,6 +582,13 @@ impl Display {
                 self.keymap = Keymap::load(&self.connection)?;
                 return Ok(None);
             }
+            X::ClientMessage(e) if e.type_ == self.settings.manager => {
+                // The second number is the selection that has a new owner (ICCCM 2.8).
+                if e.data.as_data32().get(1).is_some_and(|&it| self.settings.is_daemon(it)) {
+                    self.settings_changed()?;
+                }
+                return Ok(None);
+            }
             X::ClientMessage(e) => (e.window, self.message(&e)?),
             X::SelectionNotify(e) => {
                 self.selections.answered(&self.connection, &e)?;
@@ -547,6 +611,10 @@ impl Display {
                 self.selections.asked(&self.connection, &e)?;
                 return Ok(None);
             }
+            X::PropertyNotify(e) if self.settings.is_change(e.window, e.atom) => {
+                self.settings_changed()?;
+                return Ok(None);
+            }
             X::PropertyNotify(e) => {
                 self.selections.property_changed(&self.connection, &e)?;
                 return Ok(None);
@@ -556,28 +624,95 @@ impl Display {
                 let key = self.keymap.key(e.detail, e.state.into());
                 (e.event, key.map(|(key, held)| Event::Key(key, held)))
             }
+            other => return self.translate_pointer(other),
+        };
+        Ok(self.of_open_window(window, event))
+    }
+
+    /// The pointer's events, in the core protocol and in `XInput` 2.
+    #[expect(clippy::wildcard_enum_match_arm, reason = "x11rb names every event of X11")]
+    fn translate_pointer(&mut self, event: X) -> Result<Option<(u32, Event)>, Error> {
+        let (window, event) = match event {
             X::MotionNotify(e) => (e.event, Some(Event::PointerMoved(at(e.event_x, e.event_y)))),
             X::ButtonPress(e) => {
-                self.used(e.event, e.time)?;
                 let (at, held) = (at(e.event_x, e.event_y), modifiers(e.state));
-                let event = match e.detail {
-                    // Up and left, then down and right.
-                    4 | 6 => Some(Event::Wheel(at, -STEP, held)),
-                    5 | 7 => Some(Event::Wheel(at, STEP, held)),
-                    other => button(other).map(|b| Event::Pressed(at, b, held, e.time)),
-                };
-                (e.event, event)
+                (e.event, self.pressed(e.event, e.detail.into(), at, held, e.time)?)
             }
             X::ButtonRelease(e) => {
                 self.used(e.event, e.time)?;
                 let at = at(e.event_x, e.event_y);
+                (e.event, button(e.detail.into()).map(|b| Event::Released(at, b)))
+            }
+            X::XinputButtonPress(e) => {
+                // A whole step of a wheel whose fractions have been told already.
+                let is_repeated = e.flags.contains(PointerEventFlags::POINTER_EMULATED);
+                if is_repeated && (4..=7).contains(&e.detail) {
+                    return Ok(None);
+                }
+                let (at, held) = (fixed(e.event_x, e.event_y), held(&e.mods));
+                (e.event, self.pressed(e.event, e.detail, at, held, e.time)?)
+            }
+            X::XinputButtonRelease(e) => {
+                self.used(e.event, e.time)?;
+                let at = fixed(e.event_x, e.event_y);
                 (e.event, button(e.detail).map(|b| Event::Released(at, b)))
+            }
+            X::XinputMotion(e) => {
+                let at = fixed(e.event_x, e.event_y);
+                let wheels = self.wheels.get_or_insert_default();
+                let scrolled = wheels.moved(e.sourceid, &e.valuator_mask, &e.axisvalues);
+                if scrolled.is_empty() || !self.windows.contains_key(&e.event) {
+                    (e.event, Some(Event::PointerMoved(at)))
+                } else {
+                    // Scrolling does not move the pointer.
+                    self.used(e.event, e.time)?;
+                    let (id, held) = (WindowId(e.event), held(&e.mods));
+                    let events = scrolled.into_iter().map(|(_, by)| Event::Wheel(at, by, held));
+                    self.ready.extend(events.map(|event| Incoming::Window(id, event)));
+                    return Ok(None);
+                }
+            }
+            X::XinputEnter(_) => {
+                self.wheels.get_or_insert_default().forget();
+                return Ok(None);
+            }
+            X::XinputDeviceChanged(e) => {
+                self.wheels.get_or_insert_default().learn(e.sourceid, &e.classes);
+                return Ok(None);
             }
             _ => return Ok(None),
         };
-        // An event may still come for a window that has just been closed.
+        Ok(self.of_open_window(window, event))
+    }
+
+    /// An event may still come for a window that has just been closed.
+    fn of_open_window(&self, window: u32, event: Option<Event>) -> Option<(u32, Event)> {
         let is_open = self.windows.contains_key(&window);
-        Ok(event.filter(|_| is_open).map(|event| (window, event)))
+        event.filter(|_| is_open).map(|event| (window, event))
+    }
+
+    fn settings_changed(&mut self) -> Result<(), Error> {
+        let desktop = self.settings.read(&self.connection)?;
+        self.ready.push_back(Incoming::Desktop(desktop));
+        Ok(())
+    }
+
+    /// What a press of a button means, the wheel's among them.
+    fn pressed(
+        &mut self,
+        window: u32,
+        detail: u32,
+        at: Point,
+        held: Modifiers,
+        time: Timestamp,
+    ) -> Result<Option<Event>, Error> {
+        self.used(window, time)?;
+        Ok(match detail {
+            // Up and left, then down and right.
+            4 | 6 => Some(Event::Wheel(at, -STEP, held)),
+            5 | 7 => Some(Event::Wheel(at, STEP, held)),
+            other => button(other).map(|b| Event::Pressed(at, b, held, time)),
+        })
     }
 
     /// Notes the user's input, for the window manager too: it lets a new window take the keyboard
@@ -660,7 +795,32 @@ fn real_focus(mode: NotifyMode, detail: NotifyDetail) -> bool {
         && detail != NotifyDetail::INFERIOR
 }
 
-const fn button(detail: u8) -> Option<Button> {
+/// What the pointer does, as `XInput` 2 tells it.
+fn pointer_events() -> XIEventMask {
+    XIEventMask::BUTTON_PRESS | XIEventMask::BUTTON_RELEASE | XIEventMask::MOTION
+}
+
+/// The devices that scroll in fractions of a step, if the server knows `XInput` 2.1 or later.
+fn find_wheels(connection: &RustConnection) -> Option<Wheels> {
+    let version = connection.xinput_xi_query_version(2, 1).ok()?.reply().ok()?;
+    if (version.major_version, version.minor_version) < (2, 1) {
+        return None;
+    }
+    let devices = connection.xinput_xi_query_device(Device::ALL).ok()?.reply().ok()?;
+    Some(Wheels::new(&devices.infos))
+}
+
+fn held(mods: &ModifierInfo) -> Modifiers {
+    // The same bits as the core protocol's.
+    modifiers(KeyButMask::from(u16::try_from(mods.effective & 0xff).unwrap_or(0)))
+}
+
+/// A point in 65,536ths of a pixel.
+fn fixed(x: i32, y: i32) -> Point {
+    Point::new(x >> 16, y >> 16)
+}
+
+const fn button(detail: u32) -> Option<Button> {
     match detail {
         1 => Some(Button::Left),
         2 => Some(Button::Middle),

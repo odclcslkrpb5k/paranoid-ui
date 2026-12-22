@@ -85,20 +85,21 @@ Its session's requirements, in [quoin.md](quoin.md), set the order.
   100,000 names, timers, menus within menus, the clipboard.
 - **M2.5, windows, done:** several windows, dialogs, a program that outlives them
   ([windows.md](windows.md)), text that wraps.
-- **M3, for Quoin's first usable version,** in its order: tabs, a progress bar, an information bar,
-  touchpad scrolling, the desktop's font and size.
+- **M3, for Quoin's first usable version, done:** tabs, which can be dragged, closed and scrolled; a
+  progress bar; an information bar (`Panel::notice`); fractions of a wheel's step; the desktop's font,
+  size, resolution and double click.
 - **M3.5, for its switch:** drag and drop in and out (XDND), launch tokens and startup notification,
-  tooltips, text to select and not edit, tabs that move and scroll, underlined letters in dialogs.
+  tooltips, text to select and not edit, underlined letters in dialogs.
 - **M4, Jackstay:** a number field, a list, popup windows with grabs.
 - **M5, Galley:** a file dialog, text that wraps and mixes styles.
 
 ## Known gaps
 
 - What a program copied is gone when it ends, unless a clipboard manager keeps it.
-- The wheel counts whole steps: a touchpad's fractions need XInput 2.
+- Fractions of a wheel's step have been tested only as numbers: Xvfb has no device that sends them.
 - No dead keys or input methods; the first users do not need them (owner, 2026-12-22). Legacy keysyms outside Latin-1 type nothing.
 - No kerning, no right-to-left text.
-- `Xft.dpi` and the desktop's font are not read; the application gives both.
+- The desktop's choices for smoothing and hinting text are not followed.
 - No accessibility interface.
 - A picture is drawn at its own size only: nothing scales one yet.
 - No fuzz target yet (TS-16). Damaged fonts are covered by a property test only. Fonts are parsed

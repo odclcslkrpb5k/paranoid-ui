@@ -13,6 +13,7 @@ rustix.workspace = true
 x11rb.workspace = true
 
 [dev-dependencies]
+proptest.workspace = true
 x11rb.workspace = true
 
 [lints]

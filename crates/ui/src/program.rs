@@ -12,14 +12,14 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::Duration;
 
-use paranoid_ui_base::{Event, Got, Size};
+use paranoid_ui_base::{Desktop, Event, Got, Size};
 
 use crate::clipboard::ClipboardAsk;
 use crate::fonts::{Fonts, SharedFonts};
 use crate::menu::PopupId;
 use crate::theme::Theme;
 use crate::tree::UiError;
-use crate::ui::Ui;
+use crate::ui::{Habits, Ui};
 
 /// Messages of other threads handled between two frames, so that a flood of them cannot keep the
 /// windows from drawing.
@@ -293,6 +293,7 @@ pub struct Program<M> {
     focused: Option<WindowId>,
     fonts: SharedFonts,
     theme: Theme,
+    habits: Habits,
     orders: Vec<Order>,
     /// The messages of windows that have closed.
     closed: VecDeque<(WindowId, M)>,
@@ -342,6 +343,7 @@ impl<M: Clone + 'static> Program<M> {
             ui.on_close(message);
         }
         ui.escape_closes(bond.is_some());
+        ui.habits = self.habits;
         let made = build(&mut ui)?;
         let min_size = ui.natural_size();
         self.last = self.last.saturating_add(1);
@@ -439,6 +441,14 @@ impl<M: Clone + 'static> Program<M> {
         }
     }
 
+    /// Changes the fonts of every window, and of those still to come.
+    pub fn set_fonts(&mut self, fonts: Fonts) {
+        self.fonts.replace(fonts);
+        for entry in &mut self.windows {
+            entry.ui.fonts_changed();
+        }
+    }
+
     #[must_use]
     pub fn proxy(&self) -> Proxy<M> {
         Proxy { messages: self.messages.clone(), held: Arc::clone(&self.held) }
@@ -474,6 +484,7 @@ impl<M: Clone + 'static> Program<M> {
             focused: None,
             fonts: SharedFonts::new(fonts),
             theme,
+            habits: Habits::default(),
             orders: Vec::new(),
             closed: VecDeque::new(),
             now: None,
@@ -485,6 +496,19 @@ impl<M: Clone + 'static> Program<M> {
             started: false,
             quit: false,
         })
+    }
+
+    /// Follows what the user has set for the desktop, except for the font.
+    pub fn set_desktop(&mut self, desktop: &Desktop) {
+        let usual = Habits::default();
+        self.habits = Habits {
+            click_time: desktop.double_click_time.unwrap_or(usual.click_time),
+            click_distance: desktop.double_click_distance.unwrap_or(usual.click_distance),
+            drag_threshold: desktop.drag_threshold.unwrap_or(usual.drag_threshold),
+        };
+        for entry in &mut self.windows {
+            entry.ui.habits = self.habits;
+        }
     }
 
     /// Readable when another thread has something for the program.

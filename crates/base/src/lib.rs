@@ -3,12 +3,14 @@
 
 mod canvas;
 mod clipboard;
+mod desktop;
 mod geom;
 mod image;
 mod input;
 
 pub use canvas::{Canvas, CanvasError, Color, Edges, MAX_SIDE, Mask};
 pub use clipboard::{Got, Offer, Selection, TEXT, Want};
+pub use desktop::Desktop;
 pub use geom::{Point, Rect, Size};
 pub use image::Image;
 pub use input::{Button, Event, Key, Modifiers};

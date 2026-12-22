@@ -76,7 +76,9 @@ pub struct Theme {
     pub indicator: u8,
     /// Around each item of a menu.
     pub menu_padding: u8,
-    /// How wide a scrollbar is.
+    /// The widest a tab gets.
+    pub tab_width: u8,
+    /// How wide a scrollbar is, and how high a progress bar.
     pub scrollbar: u8,
     /// On each side of a panel's title, between it and the edge it interrupts.
     pub title_gap: u8,
@@ -138,6 +140,7 @@ pub const CLASSIC: Theme = Theme {
     spacing: 6,
     indicator: 13,
     menu_padding: 4,
+    tab_width: 180,
     scrollbar: 15,
     title_gap: 4,
     title_indent: 8,

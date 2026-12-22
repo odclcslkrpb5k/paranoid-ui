@@ -1,5 +1,5 @@
-//! The clipboard on a real X server, with ourselves, `xclip` and a GTK 3 program on the other side,
-//! and with programs that stop half way.
+//! What other programs on a real X server tell us. The clipboard, with ourselves, `xclip` and a GTK 3
+//! program on the other side, and with programs that stop half way; and the desktop's settings.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::process::{Child, Command, Stdio};
@@ -11,8 +11,8 @@ use paranoid_ui_x11::{Display, Incoming};
 use x11rb::connection::Connection;
 use x11rb::protocol::Event;
 use x11rb::protocol::xproto::{
-    AtomEnum, ConnectionExt as _, CreateWindowAux, EventMask, PropMode, SELECTION_NOTIFY_EVENT,
-    SelectionNotifyEvent, WindowClass,
+    AtomEnum, ClientMessageEvent, ConnectionExt as _, CreateWindowAux, EventMask, PropMode,
+    SELECTION_NOTIFY_EVENT, SelectionNotifyEvent, WindowClass,
 };
 use x11rb::rust_connection::RustConnection;
 use x11rb::wrapper::ConnectionExt as _;
@@ -90,7 +90,7 @@ fn pump<T>(
                 let is_over = incoming.is_none();
                 let read = match incoming {
                     Some(Incoming::Read(token, got)) => Some((token, got)),
-                    Some(Incoming::Window(..)) | None => None,
+                    Some(Incoming::Window(..) | Incoming::Desktop(_)) | None => None,
                 };
                 if let Some(value) = done(read) {
                     return value;
@@ -314,6 +314,58 @@ fn a_reader_that_dies_half_way_does_us_no_harm() {
     }
     let mut other = server.connect();
     assert_text(&read(&mut [&mut other, &mut ours], Want::text()), &large());
+}
+
+/// The settings a daemon has: a font, in the bytes of the XSETTINGS specification.
+#[expect(clippy::unwrap_used, reason = "a panic is the failure")]
+fn settings(font: &str) -> Vec<u8> {
+    let long = |n: usize| u32::try_from(n).unwrap().to_le_bytes();
+    // Least byte first; the first version, of one setting; text, with a name of 12 bytes.
+    let mut bytes = [[0; 4], long(1), long(1), [1, 0, 12, 0]].concat();
+    bytes.extend(b"Gtk/FontName");
+    bytes.extend([long(1), long(font.len())].concat());
+    bytes.extend(font.as_bytes());
+    bytes.resize(bytes.len().next_multiple_of(4), 0);
+    bytes
+}
+
+#[test]
+fn the_desktops_settings_are_followed_while_their_daemon_comes_changes_and_goes() {
+    let server = Server::start();
+    let mut ours = server.connect();
+    assert_eq!(ours.desktop().unwrap().font, None);
+    let next = |ours: &mut Display| {
+        let start = Instant::now();
+        loop {
+            if let Some(Incoming::Desktop(desktop)) = ours.next_incoming().unwrap() {
+                return desktop.font;
+            }
+            assert!(start.elapsed() < PATIENCE, "waited too long");
+            sleep(Duration::from_millis(1));
+        }
+    };
+    let daemon = Raw::new(&server);
+    let (selection, kind) = (daemon.atom("_XSETTINGS_S0"), daemon.atom("_XSETTINGS_SETTINGS"));
+    let write = |font| {
+        let (x, window, replace) = (&daemon.x, daemon.window, PropMode::REPLACE);
+        x.change_property8(replace, window, kind, kind, &settings(font)).unwrap();
+        x.sync().unwrap();
+    };
+    write("Inclusive Sans 10");
+    daemon.x.set_selection_owner(daemon.window, selection, 0_u32).unwrap();
+    let root = daemon.x.setup().roots.first().unwrap().root;
+    let data = [0, selection, daemon.window, 0, 0];
+    let news = ClientMessageEvent::new(32, root, daemon.atom("MANAGER"), data);
+    daemon.x.send_event(false, root, EventMask::STRUCTURE_NOTIFY, news).unwrap();
+    daemon.x.sync().unwrap();
+    assert_eq!(next(&mut ours).as_deref(), Some("Inclusive Sans 10"));
+    write("Sans 12");
+    assert_eq!(next(&mut ours).as_deref(), Some("Sans 12"));
+    // It ends, and nothing of ours does.
+    daemon.x.destroy_window(daemon.window).unwrap();
+    daemon.x.sync().unwrap();
+    assert!(ours.next_incoming().unwrap().is_none());
+    assert_eq!(ours.desktop().unwrap().font, None);
 }
 
 #[test]

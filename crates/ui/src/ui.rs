@@ -21,15 +21,31 @@ use crate::theme::{CLASSIC, Theme};
 use crate::tree::{Id, Node, Raw, Tree, UiError};
 use crate::view::{Buttons, ViewEvent};
 use crate::widget::{
-    Button, Column, Container, Entry, Kind, Picture, Text, Toggle, ToggleStyle, Widget,
+    Button, Column, Container, Entry, Kind, Picture, Progress, Text, Toggle, ToggleStyle, Widget,
 };
 
 type OnKey<M> = Box<dyn Fn(Key, Modifiers) -> Option<M>>;
 type OnButton<M> = Box<dyn Fn(MouseButton) -> Option<M>>;
 
-/// Presses this close together, in milliseconds and in pixels, are one double click. GTK 3's.
-const CLICK_TIME: u32 = 400;
-const CLICK_DISTANCE: u32 = 5;
+/// What moves by itself does so this often.
+const FRAME: Duration = Duration::from_millis(40);
+
+/// What the user is used to, on the whole desktop.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Habits {
+    /// Presses this close together, in milliseconds and in pixels, are one double click.
+    pub(crate) click_time: u32,
+    pub(crate) click_distance: u32,
+    /// How far the pointer moves before a press is a drag.
+    pub(crate) drag_threshold: u32,
+}
+
+impl Default for Habits {
+    /// GTK 3's.
+    fn default() -> Self {
+        Self { click_time: 400, click_distance: 5, drag_threshold: 8 }
+    }
+}
 
 /// What the menu and shortcuts of a text field do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -97,6 +113,9 @@ pub struct Ui<M> {
     /// What Enter presses when nothing else wants it.
     default: Option<Raw>,
     escape_closes: bool,
+    pub(crate) habits: Habits,
+    /// A bar whose selected tab the next layout brings in sight.
+    pub(crate) reveal: Option<Raw>,
 }
 
 impl<M> fmt::Debug for Ui<M> {
@@ -158,6 +177,8 @@ impl<M: Clone + 'static> Ui<M> {
             closing: false,
             default: None,
             escape_closes: false,
+            habits: Habits::default(),
+            reveal: None,
         })
     }
 
@@ -243,7 +264,13 @@ impl<M: Clone + 'static> Ui<M> {
                 self.redraw(id.raw);
                 return Ok(());
             }
-            Kind::Picture(_) | Kind::Column(_) | Kind::Row(_) | Kind::Panel(_) | Kind::View(_) => {
+            Kind::Picture(_)
+            | Kind::Column(_)
+            | Kind::Row(_)
+            | Kind::Panel(_)
+            | Kind::View(_)
+            | Kind::Progress(_)
+            | Kind::Tabs(_) => {
                 return Err(UiError::Gone);
             }
         };
@@ -286,6 +313,33 @@ impl<M: Clone + 'static> Ui<M> {
         let node = self.tree.get_mut(id.raw).ok_or(UiError::Gone)?;
         node.kind = Kind::Picture(Picture::new(image));
         self.touch();
+        Ok(())
+    }
+
+    /// Shows that `done` parts of `all` are done. Of nothing, it is all done.
+    ///
+    /// # Errors
+    /// When the widget was removed.
+    pub fn set_progress(&mut self, id: Id<Progress>, done: u64, all: u64) -> Result<(), UiError> {
+        self.show_progress(id, Progress::share(done, all))
+    }
+
+    /// Shows that something moves, but not how far it has to go.
+    ///
+    /// # Errors
+    /// When the widget was removed.
+    pub fn set_busy(&mut self, id: Id<Progress>) -> Result<(), UiError> {
+        self.show_progress(id, Progress::busy())
+    }
+
+    fn show_progress(&mut self, id: Id<Progress>, progress: Progress) -> Result<(), UiError> {
+        let node = self.tree.get_mut(id.raw).ok_or(UiError::Gone)?;
+        if let Kind::Progress(shown) = &mut node.kind
+            && *shown != progress
+        {
+            *shown = progress;
+            self.redraw(id.raw);
+        }
         Ok(())
     }
 
@@ -421,6 +475,11 @@ impl<M: Clone + 'static> Ui<M> {
                 arrange(&mut self.tree, &mut self.fonts.get(), &self.theme, self.root, inside);
             self.damage = self.damage.union(moved);
         }
+        if let Some(raw) = self.reveal.take()
+            && let Some(Node { kind: Kind::Tabs(bar), rect, .. }) = self.tree.get_mut(raw)
+        {
+            bar.reveal(*rect, &self.theme);
+        }
         self.lay_out_views();
     }
 
@@ -453,6 +512,8 @@ impl<M: Clone + 'static> Ui<M> {
             pointer: self.pointer,
             bar: self.hold.map(|hold| (hold.raw, hold.part)),
             default: self.default,
+            phase: self.phase(),
+            drag_threshold: i32::try_from(self.habits.drag_threshold).unwrap_or(i32::MAX),
         };
         let Self { tree, fonts, theme, root, .. } = self;
         canvas.clipped(damage, |canvas| {
@@ -540,7 +601,9 @@ impl<M: Clone + 'static> Ui<M> {
 
     /// Ends whatever is held down in the window.
     pub(crate) fn end_presses(&mut self) {
-        self.pressed = None;
+        if let Some(raw) = self.pressed.take() {
+            self.cancel_tabs(raw);
+        }
         self.cancel_presses();
     }
 
@@ -548,6 +611,7 @@ impl<M: Clone + 'static> Ui<M> {
         self.pointer = at;
         if let Some(raw) = self.pressed {
             self.point_caret(raw, at, true);
+            self.move_in_tabs(raw, at);
         }
         self.move_in_view(at);
     }
@@ -559,6 +623,10 @@ impl<M: Clone + 'static> Ui<M> {
         };
         let hit = self.tree.walk(self.root).into_iter().rfind(under);
         hit.filter(|&raw| self.tree.usable(raw))
+    }
+
+    fn is_tabs(&self, raw: Raw) -> bool {
+        self.tree.get(raw).is_some_and(|node| matches!(node.kind, Kind::Tabs(_)))
     }
 
     fn is_view(&self, raw: Raw) -> bool {
@@ -579,6 +647,10 @@ impl<M: Clone + 'static> Ui<M> {
         if self.is_view(raw) {
             self.move_focus(Some(raw));
             self.press_view(raw, at, button, held, count);
+        } else if self.is_tabs(raw) {
+            self.move_focus(Some(raw));
+            self.pressed = Some(raw);
+            self.press_tabs(raw, at, button);
         } else if button == MouseButton::Left {
             self.move_focus(Some(raw));
             self.pressed = Some(raw);
@@ -597,11 +669,12 @@ impl<M: Clone + 'static> Ui<M> {
     }
 
     fn count_click(&mut self, at: Point, button: MouseButton, time: u32) -> u8 {
+        let Habits { click_time, click_distance, .. } = self.habits;
         let goes_on = |last: &Click| {
             last.button == button
-                && time.wrapping_sub(last.time) <= CLICK_TIME
-                && last.at.x.abs_diff(at.x) <= CLICK_DISTANCE
-                && last.at.y.abs_diff(at.y) <= CLICK_DISTANCE
+                && time.wrapping_sub(last.time) <= click_time
+                && last.at.x.abs_diff(at.x) <= click_distance
+                && last.at.y.abs_diff(at.y) <= click_distance
         };
         let before = self.last_click.filter(goes_on).map_or(0, |last| last.count);
         let count = before.saturating_add(1);
@@ -627,6 +700,7 @@ impl<M: Clone + 'static> Ui<M> {
         let held = self.held();
         if let Some(raw) = self.pressed.take() {
             self.offer_selected(raw);
+            self.release_tabs(raw, at);
         }
         if let Some(raw) = held {
             self.activate(raw);
@@ -635,6 +709,9 @@ impl<M: Clone + 'static> Ui<M> {
 
     fn wheel(&mut self, at: Point, amount: i32, held: Modifiers) {
         if let Some(raw) = self.under(at) {
+            if self.is_tabs(raw) {
+                self.scroll_tabs(raw, amount.signum());
+            }
             self.tell(raw, ViewEvent::Wheel { amount, held });
         }
     }
@@ -665,6 +742,9 @@ impl<M: Clone + 'static> Ui<M> {
     fn key_to(&mut self, raw: Raw, key: Key, held: Modifiers) -> bool {
         if self.is_view(raw) {
             return self.tell(raw, ViewEvent::Key(key, held));
+        }
+        if self.is_tabs(raw) {
+            return held.types() && self.key_to_tabs(raw, key);
         }
         if self.open_entry_menu(raw, key, held) {
             return true;
@@ -714,7 +794,9 @@ impl<M: Clone + 'static> Ui<M> {
             | Kind::Column(_)
             | Kind::Row(_)
             | Kind::Panel(_)
-            | Kind::View(_) => false,
+            | Kind::View(_)
+            | Kind::Progress(_)
+            | Kind::Tabs(_) => false,
         }
     }
 
@@ -773,7 +855,9 @@ impl<M: Clone + 'static> Ui<M> {
             | Kind::Column(_)
             | Kind::Row(_)
             | Kind::Panel(_)
-            | Kind::View(_) => {}
+            | Kind::View(_)
+            | Kind::Progress(_)
+            | Kind::Tabs(_) => {}
         }
     }
 
@@ -845,7 +929,7 @@ impl<M: Clone + 'static> Ui<M> {
     }
 
     /// Forgets the keyboard's and the pointer's widget once either cannot be used.
-    fn settle(&mut self) {
+    pub(crate) fn settle(&mut self) {
         self.focus = self.focus.filter(|&raw| self.tree.usable(raw));
         self.pressed = self.pressed.filter(|&raw| self.tree.usable(raw));
         let held = self.capture.or(self.hold.map(|hold| hold.raw));
@@ -860,6 +944,45 @@ impl<M: Clone + 'static> Ui<M> {
         let over =
             |&raw: &Raw| self.tree.get(raw).is_some_and(|node| node.rect.contains(self.pointer));
         self.pressed.filter(over)
+    }
+
+    /// The program has other fonts.
+    pub(crate) fn fonts_changed(&mut self) {
+        self.dismiss_menu();
+        self.look = self.look.saturating_add(1);
+        self.touch();
+        self.damage = Rect::of(self.size);
+    }
+
+    /// The progress bars in sight that move by themselves.
+    fn busy(&self) -> Vec<Raw> {
+        let is_busy = |raw: &Raw| {
+            let kind = self.tree.get(*raw).map(|node| &node.kind);
+            matches!(kind, Some(Kind::Progress(Progress { done: None })))
+        };
+        self.tree.walk(self.root).into_iter().filter(is_busy).collect()
+    }
+
+    /// How far a busy block is on its way: there in one second, and back in the next.
+    fn phase(&self) -> u16 {
+        let whole = u32::from(Progress::WHOLE);
+        let part = |milliseconds: u32| milliseconds.saturating_mul(whole) / 1000;
+        let share = part(self.clock.subsec_millis());
+        let is_back = self.clock.as_secs() % 2 == 1;
+        let phase = if is_back { whole.saturating_sub(share) } else { share };
+        u16::try_from(phase).unwrap_or(Progress::WHOLE)
+    }
+
+    /// Moves what moves by itself.
+    pub(crate) fn animate(&mut self) {
+        for raw in self.busy() {
+            self.redraw(raw);
+        }
+    }
+
+    /// When `animate` next has something to do.
+    pub(crate) fn next_frame(&self) -> Option<Duration> {
+        (!self.busy().is_empty()).then_some(FRAME)
     }
 
     /// Sizes may have changed.

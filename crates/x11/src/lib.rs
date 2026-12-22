@@ -11,7 +11,9 @@ mod frame;
 mod keys;
 mod place;
 mod selection;
+mod settings;
 mod surface;
+mod wheel;
 
 pub use display::{Asked, Display, Incoming, Options, Popup, WindowId};
 pub use error::Error;

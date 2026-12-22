@@ -7,6 +7,7 @@ gallery=crates/gallery/src/main.rs
 host=crates/ui/src/host.rs
 menu=crates/ui/src/menu.rs
 program=crates/ui/src/program.rs
+tabs=crates/ui/src/tabs.rs
 selection=crates/x11/src/selection.rs
 ui=crates/ui/src/ui.rs
 window=crates/x11/src/display.rs
@@ -40,7 +41,7 @@ plant_picture_never_fades() { sed -i 's/blend(target, Color::rgb(r, g, b), mix(a
 plant_scrollbar_not_redrawn() { sed -i 's/self.damage = self.damage.union(bar.rect);/self.damage = self.damage.union(bar.rect.inset(9));/' "$host"; }
 plant_view_let_go_early() { sed -i 's/^        if !self.down.any() {/        if !self.down.left {/' "$host"; }
 plant_layout_never_told_of_look() { sed -i 's/let wanted = (\*rect, self.look);/let wanted = (*rect, 0);/' "$host"; }
-plant_clicks_too_slow_count() { sed -i 's/<= CLICK_TIME$/<= CLICK_TIME.saturating_mul(3)/' "$ui"; }
+plant_clicks_too_slow_count() { sed -i 's/<= click_time$/<= click_time.saturating_mul(3)/' "$ui"; }
 plant_fallback_never_asked() { sed -i 's/if self.faces.len() < MAX_FACES$/if self.faces.len() > MAX_FACES/' crates/text/src/font.rs; }
 plant_disabled_item_chosen() { sed -i 's/is_some_and(|item| item.enabled)/is_some_and(|item| item.enabled || at > 2)/' "$menu"; }
 plant_opening_click_chooses() { sed -i 's|^const CLICK: Duration = Duration::from_millis(300);|const CLICK: Duration = Duration::from_millis(100);|' "$menu"; }
@@ -57,4 +58,9 @@ plant_copy_lost_on_close() { sed -i '/let Some(at) = self.windows.iter().positio
 plant_guard_ignored() { sed -i 's/self.held.count.load(Ordering::Acquire) > 0/self.held.count.load(Ordering::Acquire) > 1/' "$program"; }
 plant_late_window_takes_keyboard() { sed -i 's/None => Asked::Nobody,/None => Asked::Start,/' crates/ui/src/app.rs; }
 plant_handle_of_another_window() { sed -i 's/slot.node.as_mut().filter(|_| slot.generation == raw.generation)/slot.node.as_mut().filter(|_| slot.generation >= raw.generation)/' crates/ui/src/tree.rs; }
+plant_wheel_loses_its_rest() { sed -i 's/axis.rest = parts - whole;/axis.rest = 0.0 * (parts - whole);/' crates/x11/src/wheel.rs; }
+plant_settings_length_trusted() { sed -i 's/let (taken, rest) = self.bytes.split_at_checked(count)?;/let (taken, rest) = self.bytes.split_at_checked(count.min(self.bytes.len()))?;/' crates/x11/src/settings.rs; }
+plant_drag_jumps_early() { sed -i 's/&& x < place.x().saturating_add(place.w().min(width) \/ 2)/\&\& x < place.right()/' "$tabs"; }
+plant_page_left_showing() { sed -i 's/                node.visible = visible;/                node.visible |= visible;/' "$tabs"; }
+plant_menu_refused_while_held() { sed -i 's/let pointer = if self.wheels.is_some() {/let pointer = if self.wheels.is_none() {/' "$window"; }
 plant_lost_test() { sed -i 'N;/^#\[test\]\nfn a_picture_has_its_header/s/^#\[test\]\n//;P;D' crates/base/tests/canvas.rs; sed -i 's/^fn a_picture_has_its_header/#[expect(dead_code, reason = "planted")]\n&/' crates/base/tests/canvas.rs; }

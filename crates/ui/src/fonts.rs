@@ -10,6 +10,7 @@ use std::process::{Command, Stdio};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use paranoid_ui_base::Desktop;
 use paranoid_ui_text::{Fallback, Font, FontError, MAX_FONT_BYTES, Source};
 
 /// Regular for most text, bold for buttons, italic for what is disabled, and bold italic for an
@@ -48,6 +49,96 @@ impl From<FontError> for FontsError {
     fn from(why: FontError) -> Self {
         Self::Font(why)
     }
+}
+
+/// A family and a size: what an application may ask for in place of the desktop's font.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FontChoice {
+    pub family: String,
+    /// Pixels per em. 13 is 10 points at 96 dots per inch.
+    pub pixels: u16,
+}
+
+/// The words of a font's name that are its style and not its family, as Pango writes them. The
+/// styles are the toolkit's to choose.
+const STYLES: [&str; 26] = [
+    "Regular",
+    "Normal",
+    "Roman",
+    "Book",
+    "Medium",
+    "Bold",
+    "Semi-Bold",
+    "Semibold",
+    "SemiBold",
+    "Demi-Bold",
+    "Demi",
+    "Extra-Bold",
+    "Ultra-Bold",
+    "Light",
+    "Semi-Light",
+    "Extra-Light",
+    "Ultra-Light",
+    "Thin",
+    "Heavy",
+    "Black",
+    "Italic",
+    "Oblique",
+    "Condensed",
+    "Semi-Condensed",
+    "Expanded",
+    "Semi-Expanded",
+];
+
+impl FontChoice {
+    /// The desktop's font at its resolution. Without either, a sans-serif of 10 points and 96 dots per
+    /// inch.
+    pub(crate) fn of_desktop(desktop: &Desktop) -> Self {
+        let name = desktop.font.as_deref().unwrap_or("sans-serif 10");
+        let mut words: Vec<&str> = name.split_whitespace().collect();
+        let size = words.last().and_then(|word| size(word));
+        if size.is_some() {
+            words.pop();
+        }
+        while words.len() > 1 && words.last().is_some_and(|word| STYLES.contains(word)) {
+            words.pop();
+        }
+        let family = words.join(" ").trim_end_matches(',').to_owned();
+        let family = if family.is_empty() { String::from("sans-serif") } else { family };
+        // In 1024ths. Outside these it is a mistake: a 40 inch cinema screen, or a stamp.
+        let dpi = desktop.dpi.unwrap_or(96 * 1024).clamp(48 * 1024, 960 * 1024);
+        let pixels = match size.unwrap_or(Length::Points(10.0)) {
+            Length::Points(points) => points * f64::from(dpi) / 1024.0 / 72.0,
+            Length::Pixels(pixels) => pixels,
+        };
+        Self { family, pixels: whole(pixels.clamp(6.0, 96.0).round()) }
+    }
+}
+
+enum Length {
+    Points(f64),
+    Pixels(f64),
+}
+
+/// The size at the end of a font's name: `10`, `10.5` or `13px`.
+fn size(word: &str) -> Option<Length> {
+    let (number, is_pixels) =
+        word.strip_suffix("px").map_or((word, false), |number| (number, true));
+    if !number.starts_with(|c: char| c.is_ascii_digit()) {
+        return None;
+    }
+    let number: f64 = number.parse().ok()?;
+    Some(if is_pixels { Length::Pixels(number) } else { Length::Points(number) })
+}
+
+#[expect(
+    clippy::as_conversions,
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "clamped to 6..=96 first; NaN becomes 0, which is refused as a size"
+)]
+fn whole(value: f64) -> u16 {
+    value as u16
 }
 
 /// The bytes of four font files.
@@ -130,6 +221,10 @@ pub(crate) struct SharedFonts(Rc<RefCell<Fonts>>);
 impl SharedFonts {
     pub(crate) fn new(fonts: Fonts) -> Self {
         Self(Rc::new(RefCell::new(fonts)))
+    }
+
+    pub(crate) fn replace(&self, fonts: Fonts) {
+        *self.0.borrow_mut() = fonts;
     }
 
     pub(crate) fn get(&self) -> RefMut<'_, Fonts> {
@@ -224,6 +319,29 @@ mod tests {
         let first = choice(0, "/a b.ttf", &[(0x20, 0x7e), (0xa0, 0xa0)]);
         assert_eq!(choices(answer), [first, choice(2, "/c.ttc", &[(0x4e00, 0x9fff)])]);
         assert_eq!(choices(""), []);
+    }
+
+    #[test]
+    fn the_desktops_font_is_read_as_pango_writes_it() {
+        let choice = |font: Option<&str>, dpi| {
+            let font = font.map(str::to_owned);
+            let choice = FontChoice::of_desktop(&Desktop { font, dpi, ..Desktop::default() });
+            (choice.family, choice.pixels)
+        };
+        let expect = |family: &str, pixels| (family.to_owned(), pixels);
+        let dpi = |dpi: u32| Some(dpi * 1024);
+        assert_eq!(choice(Some("Inclusive Sans 10"), dpi(96)), expect("Inclusive Sans", 13));
+        assert_eq!(choice(Some("Noto Sans Bold Italic 9.5"), dpi(120)), expect("Noto Sans", 16));
+        assert_eq!(choice(Some("Cantarell, 15px"), dpi(200)), expect("Cantarell", 15));
+        assert_eq!(choice(Some("Sans"), None), expect("Sans", 13));
+        assert_eq!(choice(None, None), expect("sans-serif", 13));
+        // A family may be named like a style, or end in a number.
+        assert_eq!(choice(Some("Black 11"), dpi(96)), expect("Black", 15));
+        assert_eq!(choice(Some("Source Sans 3 12"), dpi(96)), expect("Source Sans 3", 16));
+        for odd in ["", " ", "12", "Sans 1e999", "Sans 0", "Sans 0.001"] {
+            let (family, pixels) = choice(Some(odd), Some(u32::MAX));
+            assert!(!family.is_empty() && (6..=96).contains(&pixels), "{odd:?} {family} {pixels}");
+        }
     }
 
     #[test]

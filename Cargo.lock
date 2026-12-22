@@ -210,6 +210,7 @@ name = "paranoid-ui-x11"
 version = "0.1.0"
 dependencies = [
  "paranoid-ui-base",
+ "proptest",
  "rustix",
  "x11rb",
 ]

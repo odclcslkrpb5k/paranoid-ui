@@ -16,9 +16,6 @@ use crate::ui::Ui;
 use crate::view::{Axis, Context, Measure, Painter, Redraw, Response, View, ViewEvent};
 use crate::widget::{Container, Kind};
 
-/// How far the pointer moves before a press is a drag. GTK 3's.
-const DRAG_THRESHOLD: i32 = 8;
-
 /// Holding an arrow or the trough scrolls again after this long, and then this often.
 const REPEAT_AFTER: Duration = Duration::from_millis(400);
 const REPEAT_EVERY: Duration = Duration::from_millis(50);
@@ -54,6 +51,7 @@ pub(crate) struct Attention {
     pub(crate) pointer: Point,
     /// The part of its scrollbar that is held down.
     pub(crate) bar: Option<Part>,
+    pub(crate) drag_threshold: i32,
 }
 
 impl Attention {
@@ -65,7 +63,7 @@ impl Attention {
             focused: self.focused,
             focus_visible: self.focused && self.focus_visible,
             pointer: (self.captured || inside.contains(self.pointer)).then_some(at),
-            drag_threshold: DRAG_THRESHOLD,
+            drag_threshold: self.drag_threshold,
         }
     }
 }
@@ -177,6 +175,7 @@ impl<M: Clone + 'static> Ui<M> {
             captured: self.capture == Some(raw),
             pointer: self.pointer,
             bar: self.hold.filter(|hold| hold.raw == raw).map(|hold| hold.part),
+            drag_threshold: i32::try_from(self.habits.drag_threshold).unwrap_or(i32::MAX),
         }
     }
 
@@ -376,6 +375,7 @@ impl<M: Clone + 'static> Ui<M> {
     /// Moves the clock on, and fires what came due.
     pub fn advance(&mut self, time: Duration) {
         self.clock = self.clock.saturating_add(time);
+        self.animate();
         while let Some((at, timer)) = self
             .timers
             .iter()
@@ -403,6 +403,7 @@ impl<M: Clone + 'static> Ui<M> {
         let hold = self.hold.filter(|hold| !matches!(hold.part, Part::Shuttle { .. }));
         let dues = self.timers.iter().map(|timer| timer.due).chain(hold.map(|hold| hold.due));
         let dues = dues.chain(self.menu.as_ref().and_then(Open::due));
-        dues.min().map(|due| due.saturating_sub(self.clock))
+        let due = dues.min().map(|due| due.saturating_sub(self.clock));
+        due.into_iter().chain(self.next_frame()).min()
     }
 }
