@@ -12,7 +12,7 @@ use crate::theme::Theme;
 use crate::tree::{Id, Node, Raw, UiError};
 use crate::ui::{Edit, Ui};
 use crate::view::Axis;
-use crate::widget::Kind;
+use crate::widget::{Kind, Label};
 
 /// Resting on an item this long opens its menu, or closes another's: long enough to move across a
 /// neighbour on the way. Near GTK 3's 225 ms.
@@ -759,8 +759,22 @@ pub(crate) fn edit_menu<M>(
         .item(MenuItem::edit("Select All", raw, Edit::All).shortcut("Ctrl+A").enabled(has_text))
 }
 
-/// A menu for an entry, if that is what `raw` is.
+/// A menu for an entry or a label to select from, if `raw` is one.
 pub(crate) fn menu_of<M>(node: &Node<M>, raw: Raw) -> Option<Menu<M>> {
+    if let Kind::Label(Label { line: Some(line), .. }) = &node.kind {
+        let has_selection = !line.selection().is_empty();
+        let all = MenuItem::edit("Select All", raw, Edit::All).shortcut("Ctrl+A");
+        return Some(
+            Menu::new()
+                .item(
+                    MenuItem::edit("Copy", raw, Edit::Copy)
+                        .shortcut("Ctrl+C")
+                        .enabled(has_selection),
+                )
+                .separator()
+                .item(all.enabled(!line.text().is_empty())),
+        );
+    }
     let Kind::Entry(entry) = &node.kind else {
         return None;
     };

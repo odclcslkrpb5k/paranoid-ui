@@ -1,15 +1,18 @@
 //! Draws the widgets.
 
-use paranoid_ui_base::{Canvas, Color, Edges, Point, Rect};
-use paranoid_ui_text::Font;
+use std::ops::Range;
 
+use paranoid_ui_base::{Canvas, Color, Edges, Point, Rect};
+use paranoid_ui_text::{ELLIPSIS, Font};
+
+use crate::entry::Line;
 use crate::fonts::Fonts;
 use crate::host::Attention;
 use crate::layout::title_size;
 use crate::scrollbar::Part;
 use crate::theme::Theme;
 use crate::tree::{Raw, Tree};
-use crate::widget::{Entry, Kind, Look, Panel, Picture, Progress, Toggle, ToggleStyle};
+use crate::widget::{Entry, Kind, Label, Look, Panel, Picture, Progress, Toggle, ToggleStyle};
 
 /// What of a widget's look its node does not say.
 #[derive(Clone, Copy, Debug)]
@@ -74,6 +77,13 @@ pub(crate) fn paint<M: 'static>(
                 let color = if enabled { theme.text } else { theme.text_disabled };
                 let lines = label.lines(font, node.rect.w());
                 paragraph(canvas, font, node.rect, &lines, color);
+                if let (Some(letter), Some(line)) = (label.letter, lines.first()) {
+                    let y = node.rect.middle(font.line_height());
+                    underline(canvas, font, Point::new(node.rect.x(), y), line, letter, color);
+                }
+                if look.focused {
+                    selected(canvas, font, theme, node.rect, label);
+                }
             }
             Kind::Picture(Picture { image }) => {
                 let (x, y) =
@@ -81,10 +91,10 @@ pub(crate) fn paint<M: 'static>(
                 canvas.image(x, y, image, if enabled { u8::MAX } else { theme.disabled_alpha });
             }
             Kind::Button(button) => {
-                push(canvas, fonts, theme, node.rect, &button.text, false, look);
+                push(canvas, fonts, theme, node.rect, (&button.text, button.letter), false, look);
             }
             Kind::Toggle(t) if t.style == ToggleStyle::Button => {
-                push(canvas, fonts, theme, node.rect, &t.text, t.on, look);
+                push(canvas, fonts, theme, node.rect, (&t.text, t.letter), t.on, look);
             }
             Kind::Toggle(toggle) => indicator(canvas, fonts, theme, node.rect, toggle, look),
             Kind::Entry(entry) => {
@@ -118,6 +128,62 @@ pub(crate) fn paint<M: 'static>(
     });
 }
 
+/// A line under the first place where a text has a letter, as a capital or not.
+fn underline(
+    canvas: &mut Canvas,
+    font: &mut Font,
+    at: Point,
+    text: &str,
+    letter: char,
+    color: Color,
+) {
+    let is_it = |c: char| c.to_lowercase().eq(letter.to_lowercase());
+    if let Some((start, found)) = text.char_indices().find(|&(_, c)| is_it(c)) {
+        let x = at.x.saturating_add(font.width(text.get(..start).unwrap_or_default()));
+        let width = font.width(found.encode_utf8(&mut [0; 4]));
+        let y = at.y.saturating_add(font.ascent()).saturating_add(1);
+        canvas.fill(Rect::new(x, y, width, 1), color);
+    }
+}
+
+/// What is selected of a label, over the label.
+fn selected(canvas: &mut Canvas, font: &mut Font, theme: &Theme, rect: Rect, label: &Label) {
+    let Some(selection) = label.line.as_ref().map(Line::selection).filter(|s| !s.is_empty()) else {
+        return;
+    };
+    let out = label.left_out(font, rect.w());
+    // An end within what is left out takes in the ellipsis.
+    let (mut from, mut to) = (selection.start, selection.end);
+    if let Some(out) = &out {
+        from = if out.contains(&from) { out.start } else { from };
+        to = if out.contains(&to) && to > out.start { out.end } else { to };
+    }
+    let mut x_of = |at| rect.x().saturating_add(before(font, &label.text, out.as_ref(), at));
+    let (left, right) = (x_of(from), x_of(to));
+    let height = font.line_height();
+    let y = rect.middle(height);
+    let place = Rect::new(left, y, right.saturating_sub(left), height);
+    canvas.fill(place, theme.selection);
+    canvas.clipped(place, |canvas| {
+        for line in label.lines(font, rect.w()) {
+            font.draw(canvas, rect.x(), y, &line, theme.text_on_selection);
+        }
+    });
+}
+
+/// How wide a text is up to a place, drawn without the part that is left out.
+pub(crate) fn before(font: &mut Font, text: &str, out: Option<&Range<usize>>, at: usize) -> i32 {
+    let mut width = |part: Option<&str>| font.width(part.unwrap_or_default());
+    match out {
+        Some(out) if at >= out.end => {
+            let start = width(text.get(..out.start)).saturating_add(width(Some(ELLIPSIS)));
+            start.saturating_add(width(text.get(out.end..at)))
+        }
+        Some(out) if at > out.start => width(text.get(..out.start)),
+        Some(_) | None => width(text.get(..at)),
+    }
+}
+
 /// Lines from the left, the block of them in the middle of the height.
 fn paragraph(canvas: &mut Canvas, font: &mut Font, rect: Rect, lines: &[String], color: Color) {
     let count = i32::try_from(lines.len()).unwrap_or(i32::MAX);
@@ -134,7 +200,7 @@ fn push(
     fonts: &mut Fonts,
     theme: &Theme,
     rect: Rect,
-    text: &str,
+    (text, letter): (&str, Option<char>),
     on: bool,
     look: Condition,
 ) {
@@ -149,7 +215,12 @@ fn push(
     canvas.thick_bevel(rect.inset(edge), edges, theme.bevel);
     let font = if look.enabled { &mut fonts.bold } else { &mut fonts.italic };
     let (x, y) = (rect.center(font.width(text)), rect.middle(font.line_height()));
-    canvas.clipped(rect.inset(theme.bevel.into()), |canvas| font.draw(canvas, x, y, text, ink));
+    canvas.clipped(rect.inset(theme.bevel.into()), |canvas| {
+        font.draw(canvas, x, y, text, ink);
+        if let Some(letter) = letter {
+            underline(canvas, font, Point::new(x, y), text, letter, ink);
+        }
+    });
     if look.outlined {
         canvas.dotted(rect.inset(i32::from(theme.bevel).saturating_add(2)), ink);
     }
@@ -188,7 +259,11 @@ fn indicator<M>(
     let font = if look.enabled { &mut fonts.regular } else { &mut fonts.italic };
     let color = if look.enabled { theme.text } else { theme.text_disabled };
     let text = inside.skip_left(side.saturating_add(theme.spacing.into()));
-    font.draw(canvas, text.x(), text.middle(font.line_height()), &toggle.text, color);
+    let at = Point::new(text.x(), text.middle(font.line_height()));
+    font.draw(canvas, at.x, at.y, &toggle.text, color);
+    if let Some(letter) = toggle.letter {
+        underline(canvas, font, at, &toggle.text, letter, color);
+    }
     if look.outlined {
         let around =
             text.intersect(Rect::new(text.x(), text.y(), font.width(&toggle.text), text.h()));

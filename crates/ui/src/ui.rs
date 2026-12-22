@@ -17,13 +17,14 @@ use crate::fonts::{Fonts, SharedFonts};
 use crate::host::{Hold, Timer};
 use crate::layout::{arrange, measure};
 use crate::menu::{Open, menu_of};
-use crate::paint::{State, field_inside, paint, scroll};
+use crate::paint::{State, before, field_inside, paint, scroll};
 use crate::theme::{CLASSIC, Theme};
 use crate::tip::Tip;
 use crate::tree::{Id, Node, Raw, Tree, UiError};
 use crate::view::{Buttons, ViewEvent};
 use crate::widget::{
-    Button, Column, Container, Entry, Kind, Picture, Progress, Text, Toggle, ToggleStyle, Widget,
+    Button, Column, Container, Entry, Kind, Label, Picture, Progress, Text, Toggle, ToggleStyle,
+    Widget,
 };
 
 type OnKey<M> = Box<dyn Fn(Key, Modifiers) -> Option<M>>;
@@ -275,7 +276,14 @@ impl<M: Clone + 'static> Ui<M> {
     pub fn set_text<W: Text>(&mut self, id: Id<W>, text: &str) -> Result<(), UiError> {
         let node = self.tree.get_mut(id.raw).ok_or(UiError::Gone)?;
         let old = match &mut node.kind {
-            Kind::Label(label) => &mut label.text,
+            Kind::Label(label) => {
+                if label.text != text {
+                    label.set_text(text);
+                    self.touch();
+                    self.redraw(id.raw);
+                }
+                return Ok(());
+            }
             Kind::Button(button) => &mut button.text,
             Kind::Toggle(toggle) => &mut toggle.text,
             Kind::Entry(entry) => {
@@ -358,6 +366,18 @@ impl<M: Clone + 'static> Ui<M> {
         {
             *shown = progress;
             self.redraw(id.raw);
+        }
+        Ok(())
+    }
+
+    /// Says which widget a label with a letter names: the keyboard goes there.
+    ///
+    /// # Errors
+    /// When either was removed.
+    pub fn set_label_for<W>(&mut self, label: Id<Label>, widget: Id<W>) -> Result<(), UiError> {
+        self.tree.get(widget.raw).ok_or(UiError::Gone)?;
+        if let Kind::Label(label) = &mut self.tree.get_mut(label.raw).ok_or(UiError::Gone)?.kind {
+            label.names = Some(widget.raw);
         }
         Ok(())
     }
@@ -646,10 +666,10 @@ impl<M: Clone + 'static> Ui<M> {
         }
     }
 
-    /// The usable widget under a point that takes the keyboard.
+    /// The usable widget under a point that a press is for.
     fn under(&self, at: Point) -> Option<Raw> {
         let under = |raw: &Raw| {
-            self.tree.get(*raw).is_some_and(|n| n.kind.takes_focus() && n.rect.contains(at))
+            self.tree.get(*raw).is_some_and(|n| n.kind.takes_press() && n.rect.contains(at))
         };
         let hit = self.tree.walk(self.root).into_iter().rfind(under);
         hit.filter(|&raw| self.tree.usable(raw))
@@ -683,10 +703,18 @@ impl<M: Clone + 'static> Ui<M> {
             self.press_tabs(raw, at, button);
         } else if button == MouseButton::Left {
             self.move_focus(Some(raw));
+            self.point_caret(raw, at, held.shift && count == 1);
+            if count > 1 && self.select_by_clicks(raw, count) {
+                // Moving on would select by the letter again.
+                self.offer_selected(raw);
+                return;
+            }
             self.pressed = Some(raw);
-            self.point_caret(raw, at, held.shift);
             self.redraw(raw);
         } else if button == MouseButton::Middle {
+            if self.tree.get(raw).is_some_and(|node| matches!(node.kind, Kind::Label(_))) {
+                return;
+            }
             self.move_focus(Some(raw));
             self.point_caret(raw, at, false);
             if self.tree.get(raw).is_some_and(|node| matches!(node.kind, Kind::Entry(_))) {
@@ -696,6 +724,25 @@ impl<M: Clone + 'static> Ui<M> {
             self.move_focus(Some(raw));
             self.open_menu(menu);
         }
+    }
+
+    /// Two clicks select a word of an entry or label, and three all of it. False for anything else.
+    fn select_by_clicks(&mut self, raw: Raw, count: u8) -> bool {
+        let is_secret = matches!(
+            self.tree.get(raw).map(|node| &node.kind),
+            Some(Kind::Entry(entry)) if entry.secret
+        );
+        let Some(line) = self.line_of(raw) else {
+            return false;
+        };
+        // Where the words of a secret end is part of it.
+        if count == 2 && !is_secret {
+            line.select_word();
+        } else {
+            line.select_all();
+        }
+        self.redraw(raw);
+        true
     }
 
     fn count_click(&mut self, at: Point, button: MouseButton, time: u32) -> u8 {
@@ -748,11 +795,16 @@ impl<M: Clone + 'static> Ui<M> {
 
     fn key(&mut self, key: Key, held: Modifiers) {
         self.set_keyboard_used(true);
+        // Clicks before and after it are not one.
+        self.last_click = None;
         if key == Key::Tab && held.types() {
             self.step_focus(held.shift);
             return;
         }
         if self.focus.is_some_and(|raw| self.key_to(raw, key, held)) {
+            return;
+        }
+        if self.press_letter(key, held) {
             return;
         }
         if let Some(message) = self.on_key.as_ref().and_then(|on_key| on_key(key, held)) {
@@ -766,6 +818,46 @@ impl<M: Clone + 'static> Ui<M> {
         } else if key == Key::Escape && self.escape_closes {
             self.close_requested();
         }
+    }
+
+    /// Does what Alt and a letter stand for. Where several widgets have the letter, the keyboard goes
+    /// from one to the next and nothing is clicked. False when none has it.
+    fn press_letter(&mut self, key: Key, held: Modifiers) -> bool {
+        let Key::Char(letter) = key else {
+            return false;
+        };
+        if !held.alt || held.ctrl || held.logo {
+            return false;
+        }
+        let mut found = Vec::new();
+        for raw in self.tree.walk(self.root) {
+            let node = self.tree.get(raw).filter(|node| {
+                node.kind.letter().is_some_and(|l| l.to_lowercase().eq(letter.to_lowercase()))
+            });
+            let to = match node.map(|node| &node.kind) {
+                Some(Kind::Label(label)) => label.names,
+                Some(_) => Some(raw),
+                None => None,
+            };
+            let takes = |&raw: &Raw| {
+                self.tree.usable(raw)
+                    && self.tree.get(raw).is_some_and(|node| node.kind.takes_focus())
+            };
+            found.extend(to.filter(takes));
+        }
+        let after = found.iter().skip_while(|&&raw| Some(raw) != self.focus).nth(1);
+        let Some(&next) = after.or_else(|| found.first()) else {
+            return false;
+        };
+        self.move_focus(Some(next));
+        if found.len() == 1 {
+            self.activate(next);
+        }
+        if let Some(line) = self.line_of(next) {
+            line.select_all();
+            self.redraw(next);
+        }
+        true
     }
 
     /// Offers a key to a widget. False when it has no use for it.
@@ -817,6 +909,16 @@ impl<M: Clone + 'static> Ui<M> {
                 self.activate(raw);
                 true
             }
+            Kind::Label(Label { line: Some(line), .. })
+                if plain
+                    && held.shift
+                    && matches!(key, Key::Left | Key::Right | Key::Home | Key::End) =>
+            {
+                line.key(key, held, 0);
+                self.redraw(raw);
+                self.offer_selected(raw);
+                true
+            }
             Kind::Button(_)
             | Kind::Toggle(_)
             | Kind::Label(_)
@@ -842,20 +944,22 @@ impl<M: Clone + 'static> Ui<M> {
         true
     }
 
-    /// What a shortcut does in an entry, if this is one.
+    /// What a shortcut does in an entry, or in a label to select from, if this is one.
     fn edit_key(&self, raw: Raw, key: Key, held: Modifiers) -> Option<Edit> {
-        let is_entry = matches!(self.tree.get(raw)?.kind, Kind::Entry(_));
+        let kind = &self.tree.get(raw)?.kind;
+        let is_entry = matches!(kind, Kind::Entry(_));
+        let is_label = matches!(kind, Kind::Label(Label { line: Some(_), .. }));
         let Key::Char(letter) = key else {
             return None;
         };
-        if !is_entry || !held.ctrl || held.alt || held.logo || held.shift {
+        if !(is_entry || is_label) || !held.ctrl || held.alt || held.logo || held.shift {
             return None;
         }
         // Caps Lock makes them capitals.
         match letter.to_ascii_lowercase() {
-            'x' => Some(Edit::Cut),
+            'x' if is_entry => Some(Edit::Cut),
             'c' => Some(Edit::Copy),
-            'v' => Some(Edit::Paste),
+            'v' if is_entry => Some(Edit::Paste),
             'a' => Some(Edit::All),
             _ => None,
         }
@@ -911,8 +1015,9 @@ impl<M: Clone + 'static> Ui<M> {
         }
     }
 
-    /// Puts the caret of an entry under the pointer.
+    /// Puts the caret of an entry, or the end of a label's selection, under the pointer.
     fn point_caret(&mut self, raw: Raw, at: Point, select: bool) {
+        self.point_in_label(raw, at, select);
         let Some(Node { kind: Kind::Entry(entry), rect, .. }) = self.tree.get_mut(raw) else {
             return;
         };
@@ -933,16 +1038,44 @@ impl<M: Clone + 'static> Ui<M> {
         self.redraw(raw);
     }
 
-    fn step_focus(&mut self, back: bool) {
-        let mut stops = self.tree.walk(self.root);
-        stops.retain(|&raw| {
-            self.tree.usable(raw) && self.tree.get(raw).is_some_and(|n| n.kind.takes_focus())
-        });
-        if back {
-            stops.reverse();
+    fn point_in_label(&mut self, raw: Raw, at: Point, select: bool) {
+        let Some(Node { kind: Kind::Label(label), rect, .. }) = self.tree.get_mut(raw) else {
+            return;
+        };
+        let mut guard = self.fonts.get();
+        let fonts = &mut *guard;
+        let font = if label.bold { &mut fonts.bold } else { &mut fonts.regular };
+        let out = label.left_out(font, rect.w());
+        let Some(line) = &mut label.line else {
+            return;
+        };
+        let goal = at.x.saturating_sub(rect.x());
+        let (mut last, mut place) = (0_i32, 0);
+        let is_shown =
+            |stop: &usize| out.as_ref().is_none_or(|out| *stop <= out.start || *stop >= out.end);
+        for stop in line.stops().filter(is_shown) {
+            let here = before(font, line.text(), out.as_ref(), stop);
+            if last.saturating_add(here.saturating_sub(last) / 2) > goal {
+                break;
+            }
+            (last, place) = (here, stop);
         }
-        let after = stops.iter().skip_while(|&&raw| Some(raw) != self.focus).nth(1);
-        let next = after.or_else(|| stops.first()).copied();
+        line.place(place, select);
+        drop(guard);
+        self.redraw(raw);
+    }
+
+    fn step_focus(&mut self, back: bool) {
+        let mut all = self.tree.walk(self.root);
+        if back {
+            all.reverse();
+        }
+        let is_stop = |&&raw: &&Raw| {
+            self.tree.usable(raw) && self.tree.get(raw).is_some_and(|n| n.kind.takes_focus())
+        };
+        // The keyboard may be at a label, which is no stop but has its place among them.
+        let after = all.iter().skip_while(|&&raw| Some(raw) != self.focus).skip(1);
+        let next = after.chain(&all).find(is_stop).copied();
         self.move_focus(next);
     }
 

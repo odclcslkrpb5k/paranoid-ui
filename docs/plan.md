@@ -88,9 +88,9 @@ Its session's requirements, in [quoin.md](quoin.md), set the order.
 - **M3, for Quoin's first usable version, done:** tabs, which can be dragged, closed and scrolled; a
   progress bar; an information bar (`Panel::notice`); fractions of a wheel's step; the desktop's font,
   size, resolution and double click.
-- **M3.5, for its switch:** drag and drop in and out ([drag.md](drag.md)), launch tokens with startup
-  notification ([windows.md](windows.md)), and tips, done; text to select and not edit, underlined
-  letters in dialogs.
+- **M3.5, for its switch, done:** drag and drop in and out ([drag.md](drag.md)), launch tokens with
+  startup notification ([windows.md](windows.md)), tips, text to select and not edit, letters to
+  press with Alt.
 - **M4, Jackstay:** a number field, a list, popup windows with grabs.
 - **M5, Galley:** a file dialog, text that wraps and mixes styles.
 

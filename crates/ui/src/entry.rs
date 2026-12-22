@@ -45,6 +45,24 @@ impl Line {
         self.insert(text, max);
     }
 
+    /// Takes a text as it is, for one that is not edited. The selection stays if nothing changed.
+    pub(crate) fn hold(&mut self, text: &str) {
+        if self.text != text {
+            text.clone_into(&mut self.text);
+            (self.caret, self.anchor) = (0, 0);
+        }
+    }
+
+    /// Selects the word at the caret, or what lies between two.
+    pub(crate) fn select_word(&mut self) {
+        let words = self.text.split_word_bound_indices();
+        let words = words.map(|(at, word)| at..at.saturating_add(word.len()));
+        // The last one that starts at the caret or before it: at the end that is the last of all.
+        if let Some(word) = words.take_while(|word| word.start <= self.caret).last() {
+            self.select(word);
+        }
+    }
+
     /// Puts the caret at the character boundary at or before `at`.
     pub(crate) fn place(&mut self, at: usize, select: bool) {
         let stop = self.stops().take_while(|&stop| stop <= at).last();

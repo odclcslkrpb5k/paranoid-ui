@@ -5,7 +5,7 @@ use std::fmt;
 
 use paranoid_ui_base::{Got, Offer, Point, Selection, Want};
 
-use crate::entry::Outcome;
+use crate::entry::Line;
 use crate::tree::{Node, Raw};
 use crate::ui::{Edit, Ui};
 use crate::widget::Kind;
@@ -99,9 +99,8 @@ impl<M: Clone + 'static> Ui<M> {
             return;
         }
         if edit == Edit::All {
-            if let Some(Node { kind: Kind::Entry(entry), .. }) = self.tree.get_mut(raw)
-                && entry.line.select_all() == Outcome::Moved
-            {
+            if let Some(line) = self.line_of(raw) {
+                line.select_all();
                 self.redraw(raw);
             }
             self.offer_selected(raw);
@@ -115,13 +114,30 @@ impl<M: Clone + 'static> Ui<M> {
         }
     }
 
-    /// The selected text of an entry. A secret is never given away.
+    /// The line that is selected from in an entry or label.
+    pub(crate) fn line_of(&mut self, raw: Raw) -> Option<&mut Line> {
+        let kind = &mut self.tree.get_mut(raw)?.kind;
+        if let Kind::Entry(entry) = kind {
+            Some(&mut entry.line)
+        } else if let Kind::Label(label) = kind {
+            label.line.as_mut()
+        } else {
+            None
+        }
+    }
+
+    /// The selected text of an entry or label. A secret is never given away.
     fn selected(&self, raw: Raw) -> Option<String> {
-        let Some(Node { kind: Kind::Entry(entry), .. }) = self.tree.get(raw) else {
+        let kind = &self.tree.get(raw)?.kind;
+        let line = if let Kind::Entry(entry) = kind {
+            (!entry.secret).then_some(&entry.line)?
+        } else if let Kind::Label(label) = kind {
+            label.line.as_ref()?
+        } else {
             return None;
         };
-        let text = entry.line.text().get(entry.line.selection())?;
-        (!entry.secret && !text.is_empty()).then(|| text.to_owned())
+        let text = line.text().get(line.selection())?;
+        (!text.is_empty()).then(|| text.to_owned())
     }
 
     /// What is selected in an entry goes to the primary selection.

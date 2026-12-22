@@ -1,13 +1,14 @@
 //! Making text fit: shortened in the middle, where a file name matters least, or wrapped.
 
 use std::borrow::Cow;
+use std::ops::Range;
 
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::Font;
 
 /// Stands for what was left out.
-const ELLIPSIS: &str = "\u{2026}";
+pub const ELLIPSIS: &str = "\u{2026}";
 
 /// Characters a long name may be broken after.
 const BREAK_AFTER: [char; 6] = [' ', '-', '_', '.', ',', '/'];
@@ -17,13 +18,23 @@ impl Font {
     /// perceived characters are left out, and as few as will do. Where even the ellipsis is too
     /// wide, just that.
     pub fn shorten<'a>(&mut self, text: &'a str, room: i32) -> Cow<'a, str> {
-        if self.width(text) <= room {
+        let Some(out) = self.left_out(text, room) else {
             return Cow::Borrowed(text);
+        };
+        let part = |part: Option<&'a str>| part.unwrap_or_default();
+        let (start, end) = (part(text.get(..out.start)), part(text.get(out.end..)));
+        Cow::Owned([start, ELLIPSIS, end].concat())
+    }
+
+    /// The bytes that `shorten` leaves out, or nothing if the text fits.
+    pub fn left_out(&mut self, text: &str, room: i32) -> Option<Range<usize>> {
+        if self.width(text) <= room {
+            return None;
         }
         let mut left = room.saturating_sub(self.width(ELLIPSIS));
         let mut rest = text.graphemes(true);
-        let (mut start, mut end) = (String::new(), Vec::new());
         let (mut start_width, mut end_width) = (0_i32, 0_i32);
+        let mut out = 0..text.len();
         // From whichever side is narrower, until the next one from there does not fit.
         loop {
             let from_start = start_width <= end_width;
@@ -36,15 +47,13 @@ impl Font {
             left = left.saturating_sub(width);
             if from_start {
                 start_width = start_width.saturating_add(width);
-                start.push_str(next);
+                out.start = out.start.saturating_add(next.len());
             } else {
                 end_width = end_width.saturating_add(width);
-                end.push(next);
+                out.end = out.end.saturating_sub(next.len());
             }
         }
-        start.push_str(ELLIPSIS);
-        start.extend(end.into_iter().rev());
-        Cow::Owned(start)
+        Some(out)
     }
 
     /// The text in at most `lines` lines of `room` pixels. Lines break at a line end, after a

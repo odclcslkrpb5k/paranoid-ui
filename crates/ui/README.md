@@ -93,6 +93,11 @@ fn main() -> Result<(), RunError> {
 - **`on_close`** asks before closing; without it the window closes. `Window::on_closed` tells that it has. **`on_key`** sees the keys no
   widget used.
 - **The window** is never smaller than what its widgets need.
+- **Text to select:** `Label::selectable`. The mouse selects, Ctrl+C and a menu copy. Entries and
+  these select a word at two clicks, and all at three.
+- **Letters:** `.letter('c')` on a button or toggle, and in a `Dialog`, clicks it at Alt+C and is
+  underlined. On a label, with `ui.set_label_for`, it goes to the widget the label names. The letter
+  is not marked in the text, so a file name can never make one.
 - **Tips:** `ui.set_tip(id, text)` and `ui.set_tab_tip` show a line when the pointer rests there.
   `Label::shortened` and tabs show the whole of a text they had to cut by themselves. Views have none.
 - **Starting other programs:** `program.launch` brings a token, and `token.give_to(&mut command)` has

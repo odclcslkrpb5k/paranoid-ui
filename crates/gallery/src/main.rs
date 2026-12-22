@@ -256,9 +256,10 @@ fn build(ui: &mut Ui<Message>) -> Result<Handles, UiError> {
 
     let form = ui.add(root, Panel::titled("Entries"))?;
     let row = ui.add(form, Row::new())?;
-    ui.add(row, Label::new("Name"))?;
+    let label = ui.add(row, Label::new("Name").letter('n'))?;
     let name = Entry::new().value("Ada").on_change(|_| Message::NameChanged);
     let name = ui.add_expanding(row, name.on_submit(Message::Greet))?;
+    ui.set_label_for(label, name)?;
     let row = ui.add(form, Row::new())?;
     ui.add(row, Label::new("Secret"))?;
     ui.add_expanding(row, Entry::new().value("hunter2").secret())?;
@@ -267,7 +268,10 @@ fn build(ui: &mut Ui<Message>) -> Result<Handles, UiError> {
 
     let row = ui.add(root, Row::new())?;
     let checks = ui.add_expanding(row, Panel::titled("Check boxes"))?;
-    ui.add(checks, Toggle::check("Show the details").on(true).on_change(Message::Shown))?;
+    ui.add(
+        checks,
+        Toggle::check("Show the details").letter('d').on(true).on_change(Message::Shown),
+    )?;
     ui.add(checks, Toggle::check("Allow the details").on(true).on_change(Message::Allowed))?;
     let off = ui.add(checks, Toggle::check("Disabled").on(true))?;
     ui.set_enabled(off, false)?;
@@ -309,10 +313,10 @@ fn build(ui: &mut Ui<Message>) -> Result<Handles, UiError> {
     ui.add(row, Button::new("Reload", Message::Said("Reloaded.")))?;
     ui.add_tab(tabs, "A tab with a title too long to show")?;
     let row = ui.add(root, Row::new())?;
-    let status = ui.add_expanding(row, Label::new("Ready.").shortened(150))?;
+    let status = ui.add_expanding(row, Label::new("Ready.").shortened(150).selectable())?;
     let off = ui.add(row, Button::new("Disabled", Message::Quit))?;
     ui.set_enabled(off, false)?;
-    let greet = ui.add(row, Button::new("Greet", Message::Greet))?;
+    let greet = ui.add(row, Button::new("Greet", Message::Greet).letter('g'))?;
     let accept = Accept::first_of(&[TEXT]).actions(&[Action::Ask, Action::Copy]);
     ui.set_tip(greet, "Says hello to whoever is named above (Enter)")?;
     ui.accept_drops(greet, accept, |got| Message::Dropped(String::from("Greet"), got))?;

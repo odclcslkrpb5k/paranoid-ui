@@ -14,7 +14,7 @@ pub struct Dialog<M> {
     window: Window<M>,
     heading: String,
     text: String,
-    buttons: Vec<(String, M)>,
+    buttons: Vec<(String, M, Option<char>)>,
     default: usize,
 }
 
@@ -30,7 +30,16 @@ impl<M: Clone + 'static> Dialog<M> {
     /// Adds a button at the right.
     #[must_use]
     pub fn button(mut self, label: impl Into<String>, message: M) -> Self {
-        self.buttons.push((label.into(), message));
+        self.buttons.push((label.into(), message, None));
+        self
+    }
+
+    /// Alt with this letter presses the button added last. The letter is underlined in it.
+    #[must_use]
+    pub fn letter(mut self, letter: char) -> Self {
+        if let Some((.., of_last)) = self.buttons.last_mut() {
+            *of_last = Some(letter);
+        }
         self
     }
 
@@ -53,8 +62,10 @@ impl<M: Clone + 'static> Dialog<M> {
             ui.add(root, Label::new(text).wrap(TEXT_WIDTH))?;
             let row = ui.add(root, Row::new())?;
             ui.add_expanding(row, Label::default())?;
-            for (at, (label, message)) in buttons.into_iter().enumerate() {
-                let button = ui.add(row, Button::new(label, message).closes())?;
+            for (at, (label, message, letter)) in buttons.into_iter().enumerate() {
+                let mut button = Button::new(label, message).closes();
+                button.letter = letter;
+                let button = ui.add(row, button)?;
                 if at == default {
                     ui.set_default(button)?;
                     ui.focus(button)?;

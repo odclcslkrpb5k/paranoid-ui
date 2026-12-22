@@ -1,6 +1,7 @@
 //! The widgets, as an application describes them. Each becomes a node of the tree in `Ui`.
 
 use std::fmt;
+use std::ops::Range;
 use std::sync::Arc;
 
 use paranoid_ui_base::Image;
@@ -10,23 +11,29 @@ use crate::entry::{Line, MAX_BYTES};
 use crate::fonts::Fonts;
 use crate::host::Host;
 use crate::tabs::TabBar;
+use crate::tree::Raw;
 
 type OnToggle<M> = Box<dyn Fn(bool) -> M>;
 type OnEdit<M> = Box<dyn Fn(&str) -> M>;
 
 /// Text to read. It may have several lines.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Default)]
 pub struct Label {
     pub(crate) text: String,
     pub(crate) bold: bool,
     pub(crate) wrap: Option<u16>,
     pub(crate) most: Option<u16>,
+    /// The text once more, with what is selected of it.
+    pub(crate) line: Option<Line>,
+    pub(crate) letter: Option<char>,
+    /// What its letter goes to.
+    pub(crate) names: Option<Raw>,
 }
 
 impl Label {
     #[must_use]
     pub fn new(text: impl Into<String>) -> Self {
-        Self { text: text.into(), bold: false, wrap: None, most: None }
+        Self { text: text.into(), ..Self::default() }
     }
 
     /// Breaks lines that are longer than this many pixels.
@@ -44,8 +51,44 @@ impl Label {
         self
     }
 
+    /// Lets the user select from the text with the mouse, and copy it. It is one line then, whatever
+    /// is in it, and never wrapped. The keyboard does not stop at it, but goes to it when it is pressed.
+    #[must_use]
+    pub fn selectable(mut self) -> Self {
+        let mut line = Line::default();
+        line.hold(&self.text);
+        self.line = Some(line);
+        self
+    }
+
+    /// Alt with this letter goes to the widget this label is for: `Ui::set_label_for`. The letter is
+    /// underlined where the text has it.
+    #[must_use]
+    pub const fn letter(mut self, letter: char) -> Self {
+        self.letter = Some(letter);
+        self
+    }
+
+    pub(crate) fn set_text(&mut self, text: &str) {
+        text.clone_into(&mut self.text);
+        if let Some(line) = &mut self.line {
+            line.hold(text);
+        }
+    }
+
+    /// The part of a line that does not fit in this much room, if it is to be left out.
+    pub(crate) fn left_out(&self, font: &mut Font, room: i32) -> Option<Range<usize>> {
+        self.most.and_then(|_| font.left_out(&self.text, room))
+    }
+
     /// The lines as they are drawn in this much room.
     pub(crate) fn lines(&self, font: &mut Font, room: i32) -> Vec<String> {
+        if self.line.is_some() {
+            let is_shortened = self.most.is_some();
+            let line =
+                if is_shortened { font.shorten(&self.text, room) } else { (&*self.text).into() };
+            return vec![line.into_owned()];
+        }
         match (self.wrap, self.most) {
             (Some(width), _) => font.wrap(&self.text, width.into(), usize::MAX),
             (None, None) => self.text.split('\n').map(str::to_owned).collect(),
@@ -59,6 +102,9 @@ impl Label {
     /// Whether it is drawn shortened in this much room.
     pub(crate) fn is_cut(&self, fonts: &mut Fonts, room: i32) -> bool {
         let font = if self.bold { &mut fonts.bold } else { &mut fonts.regular };
+        if self.line.is_some() {
+            return self.left_out(font, room).is_some();
+        }
         let is_shortened = self.wrap.is_none() && self.most.is_some();
         is_shortened && self.text.split('\n').any(|line| font.width(line) > room)
     }
@@ -90,12 +136,20 @@ pub struct Button<M> {
     pub(crate) text: String,
     pub(crate) message: M,
     pub(crate) closes: bool,
+    pub(crate) letter: Option<char>,
 }
 
 impl<M> Button<M> {
     #[must_use]
     pub fn new(text: impl Into<String>, message: M) -> Self {
-        Self { text: text.into(), message, closes: false }
+        Self { text: text.into(), message, closes: false, letter: None }
+    }
+
+    /// Alt with this letter does what a click does. The letter is underlined where the text has it.
+    #[must_use]
+    pub const fn letter(mut self, letter: char) -> Self {
+        self.letter = Some(letter);
+        self
     }
 
     /// Closes its window as well, once the message is handled.
@@ -119,11 +173,19 @@ pub struct Toggle<M> {
     pub(crate) style: ToggleStyle,
     pub(crate) on: bool,
     pub(crate) on_change: Option<OnToggle<M>>,
+    pub(crate) letter: Option<char>,
 }
 
 impl<M> Toggle<M> {
     fn new(text: impl Into<String>, style: ToggleStyle) -> Self {
-        Self { text: text.into(), style, on: false, on_change: None }
+        Self { text: text.into(), style, on: false, on_change: None, letter: None }
+    }
+
+    /// Alt with this letter does what a click does. The letter is underlined where the text has it.
+    #[must_use]
+    pub const fn letter(mut self, letter: char) -> Self {
+        self.letter = Some(letter);
+        self
     }
 
     /// A square indicator with its label.
@@ -382,6 +444,28 @@ pub enum Kind<M> {
 
 impl<M> Kind<M> {
     /// Whether the keyboard can go to it.
+    /// Whether a press does something to it.
+    pub(crate) const fn takes_press(&self) -> bool {
+        matches!(self, Self::Label(Label { line: Some(_), .. })) || self.takes_focus()
+    }
+
+    /// What Alt and a letter have to do with it.
+    pub(crate) const fn letter(&self) -> Option<char> {
+        match self {
+            Self::Label(Label { letter, .. })
+            | Self::Button(Button { letter, .. })
+            | Self::Toggle(Toggle { letter, .. }) => *letter,
+            Self::Entry(_)
+            | Self::View(_)
+            | Self::Tabs(_)
+            | Self::Picture(_)
+            | Self::Column(_)
+            | Self::Row(_)
+            | Self::Panel(_)
+            | Self::Progress(_) => None,
+        }
+    }
+
     pub(crate) const fn takes_focus(&self) -> bool {
         match self {
             Self::Button(_) | Self::Toggle(_) | Self::Entry(_) | Self::View(_) | Self::Tabs(_) => {
@@ -446,6 +530,12 @@ widget!(Row, Row);
 widget!(Panel, Panel);
 widget!(Progress, Progress);
 widget!(Tabs, TabBar<M>, M);
+
+impl fmt::Debug for Label {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Label").field("text", &self.text).finish_non_exhaustive()
+    }
+}
 
 impl<M> fmt::Debug for Button<M> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
