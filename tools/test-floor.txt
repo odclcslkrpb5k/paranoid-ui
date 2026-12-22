@@ -2,10 +2,12 @@
 # lowers one says why. A 0 records a binary with no tests of its own.
 paranoid-ui 6
 paranoid-ui-base 0
-paranoid-ui-base::canvas 11
+paranoid-ui-base::canvas 13
 paranoid-ui-gallery::bin/paranoid-ui-gallery 0
 paranoid-ui-gallery::window 6
+paranoid-ui-image 0
+paranoid-ui-image::png 3
 paranoid-ui-text 5
 paranoid-ui-text::font 6
 paranoid-ui-x11 6
-paranoid-ui::ui 21
+paranoid-ui::ui 22

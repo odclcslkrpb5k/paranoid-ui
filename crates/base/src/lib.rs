@@ -3,8 +3,10 @@
 
 mod canvas;
 mod geom;
+mod image;
 mod input;
 
 pub use canvas::{Canvas, CanvasError, Color, Edges, MAX_SIDE, Mask};
 pub use geom::{Point, Rect, Size};
+pub use image::Image;
 pub use input::{Button, Event, Key, Modifiers};

@@ -78,6 +78,7 @@ fn main() -> Result<(), RunError> {
 | Widget | Is |
 | --- | --- |
 | `Label` | text, over several lines if it has line ends |
+| `Picture` | an image, from `from_png` for one; PNG is the only format so far |
 | `Button` | sends its message on a click, Space or Enter |
 | `Toggle` | `check`, `radio`, or `button`: one that stays down |
 | `Entry` | one line to type in; `secret` for passwords |

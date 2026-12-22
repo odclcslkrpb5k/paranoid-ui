@@ -12,6 +12,7 @@ publish = false
 # Every version is an exact `=` pin (TC-3), and a member only inherits them: tools/structure.
 [workspace.dependencies]
 paranoid-ui-base = { path = "crates/base" }
+paranoid-ui-image = { path = "crates/image" }
 paranoid-ui-text = { path = "crates/text" }
 paranoid-ui-x11 = { path = "crates/x11" }
 paranoid-ui = { path = "crates/ui" }
@@ -19,6 +20,8 @@ paranoid-ui = { path = "crates/ui" }
 skrifa = { version = "=0.50.0", default-features = false, features = ["std"] }
 # Where a caret may stand: user-perceived characters.
 unicode-segmentation = { version = "=1.14.0" }
+# PNG files, by the owner's own codecs: no unsafe, no panics, its work metered. Only crates/image.
+paranoid-png = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "fe0a711ded7290005c263e65c4d8e7e34fd3dc1e" }
 # The X protocol in Rust: no Xlib, no dlopen. Only crates/x11.
 x11rb = { version = "=0.14.0", default-features = false, features = ["shm", "xtest"] }
 # System calls: the memory file behind a shared frame, and poll.

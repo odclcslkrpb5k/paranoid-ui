@@ -1,6 +1,9 @@
 //! The widgets, as an application describes them. Each becomes a node of the tree in `Ui`.
 
 use std::fmt;
+use std::sync::Arc;
+
+use paranoid_ui_base::Image;
 
 use crate::entry::{Line, MAX_BYTES};
 
@@ -24,6 +27,20 @@ impl Label {
     pub const fn bold(mut self) -> Self {
         self.bold = true;
         self
+    }
+}
+
+/// An image at its own size, one pixel for one pixel. Faded while disabled.
+#[derive(Clone, Debug)]
+pub struct Picture {
+    pub(crate) image: Arc<Image>,
+}
+
+impl Picture {
+    /// Many pictures can share one image.
+    #[must_use]
+    pub fn new(image: impl Into<Arc<Image>>) -> Self {
+        Self { image: image.into() }
     }
 }
 
@@ -263,6 +280,7 @@ impl Panel {
 #[derive(Debug)]
 pub enum Kind<M> {
     Label(Label),
+    Picture(Picture),
     Button(Button<M>),
     Toggle(Toggle<M>),
     Entry(Entry<M>),
@@ -276,7 +294,9 @@ impl<M> Kind<M> {
     pub(crate) const fn takes_focus(&self) -> bool {
         match self {
             Self::Button(_) | Self::Toggle(_) | Self::Entry(_) => true,
-            Self::Label(_) | Self::Column(_) | Self::Row(_) | Self::Panel(_) => false,
+            Self::Label(_) | Self::Picture(_) | Self::Column(_) | Self::Row(_) | Self::Panel(_) => {
+                false
+            }
         }
     }
 }
@@ -321,6 +341,7 @@ macro_rules! widget {
     };
 }
 widget!(Label, Label);
+widget!(Picture, Picture);
 widget!(Button, Button<M>, M);
 widget!(Toggle, Toggle<M>, M);
 widget!(Entry, Entry<M>, M);

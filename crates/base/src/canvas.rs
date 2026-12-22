@@ -3,7 +3,7 @@
 
 use std::fmt;
 
-use crate::{Rect, Size};
+use crate::{Image, Rect, Size};
 
 /// The longest side a canvas may have: X11 windows end at 32,767, and this bounds a canvas at
 /// 1 GiB before anything is allocated.
@@ -29,6 +29,14 @@ impl Color {
 
     const fn pixel(self) -> Pixel {
         [self.b, self.g, self.r, 0xff]
+    }
+
+    /// How bright it looks, 0 to 255 (the weights of ITU-R BT.601).
+    #[must_use]
+    pub fn luma(self) -> u8 {
+        let [r, g, b] = [self.r, self.g, self.b].map(u32::from);
+        let sum = r.saturating_mul(299).saturating_add(g.saturating_mul(587));
+        u8::try_from(sum.saturating_add(b.saturating_mul(114)) / 1000).unwrap_or(u8::MAX)
     }
 
     /// This colour over `under`, at `alpha` out of 255.
@@ -242,6 +250,19 @@ impl Canvas {
                 let skipped = to_usize(from.saturating_sub(x));
                 for (target, &alpha) in row.iter_mut().zip(coverage.iter().skip(skipped)) {
                     blend(target, color, alpha);
+                }
+            });
+        }
+    }
+
+    /// Draws `image` with its top left corner at `x`, `y`, its own transparency thinned further to
+    /// `alpha` out of 255.
+    pub fn image(&mut self, x: i32, y: i32, image: &Image, alpha: u8) {
+        for (row_y, pixels) in (y..i32::MAX).zip(image.rows()) {
+            self.each_row(Rect::new(x, row_y, image.size().w(), 1), |from, _, row| {
+                let skipped = to_usize(from.saturating_sub(x));
+                for (target, &[r, g, b, a]) in row.iter_mut().zip(pixels.iter().skip(skipped)) {
+                    blend(target, Color::rgb(r, g, b), mix(a, 0, alpha));
                 }
             });
         }

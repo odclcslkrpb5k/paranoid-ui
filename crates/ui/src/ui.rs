@@ -2,8 +2,11 @@
 //! go in, messages and pixels come out, so a test drives it exactly as a person would.
 
 use std::fmt;
+use std::sync::Arc;
 
-use paranoid_ui_base::{Button as MouseButton, Canvas, Event, Key, Modifiers, Point, Rect, Size};
+use paranoid_ui_base::{
+    Button as MouseButton, Canvas, Event, Image, Key, Modifiers, Point, Rect, Size,
+};
 
 use crate::entry::Outcome;
 use crate::fonts::Fonts;
@@ -11,7 +14,9 @@ use crate::layout::{arrange, measure};
 use crate::paint::{State, field_inside, paint, scroll};
 use crate::theme::{CLASSIC, Theme};
 use crate::tree::{Id, Node, Raw, Tree, UiError};
-use crate::widget::{Button, Column, Container, Entry, Kind, Text, Toggle, ToggleStyle, Widget};
+use crate::widget::{
+    Button, Column, Container, Entry, Kind, Picture, Text, Toggle, ToggleStyle, Widget,
+};
 
 type OnKey<M> = Box<dyn Fn(Key, Modifiers) -> Option<M>>;
 
@@ -163,13 +168,31 @@ impl<M: Clone + 'static> Ui<M> {
                 self.redraw(id.raw);
                 return Ok(());
             }
-            Kind::Column(_) | Kind::Row(_) | Kind::Panel(_) => return Err(UiError::Gone),
+            Kind::Picture(_) | Kind::Column(_) | Kind::Row(_) | Kind::Panel(_) => {
+                return Err(UiError::Gone);
+            }
         };
         if old != text {
             text.clone_into(old);
             self.touch();
             self.redraw(id.raw);
         }
+        Ok(())
+    }
+
+    /// Shows another image.
+    ///
+    /// # Errors
+    /// When the widget was removed.
+    pub fn set_image(
+        &mut self,
+        id: Id<Picture>,
+        image: impl Into<Arc<Image>>,
+    ) -> Result<(), UiError> {
+        self.redraw(id.raw);
+        let node = self.tree.get_mut(id.raw).ok_or(UiError::Gone)?;
+        node.kind = Kind::Picture(Picture::new(image));
+        self.touch();
         Ok(())
     }
 
@@ -424,6 +447,7 @@ impl<M: Clone + 'static> Ui<M> {
             Kind::Button(_)
             | Kind::Toggle(_)
             | Kind::Label(_)
+            | Kind::Picture(_)
             | Kind::Column(_)
             | Kind::Row(_)
             | Kind::Panel(_) => false,
@@ -445,7 +469,12 @@ impl<M: Clone + 'static> Ui<M> {
                     self.turn(raw, on);
                 }
             }
-            Kind::Entry(_) | Kind::Label(_) | Kind::Column(_) | Kind::Row(_) | Kind::Panel(_) => {}
+            Kind::Entry(_)
+            | Kind::Label(_)
+            | Kind::Picture(_)
+            | Kind::Column(_)
+            | Kind::Row(_)
+            | Kind::Panel(_) => {}
         }
     }
 

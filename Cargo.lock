@@ -141,10 +141,30 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 
 [[package]]
+name = "paranoid-inflate"
+version = "0.1.0"
+source = "git+https://github.com/odclcslkrpb5k/paranoid-codecs?rev=fe0a711ded7290005c263e65c4d8e7e34fd3dc1e#fe0a711ded7290005c263e65c4d8e7e34fd3dc1e"
+
+[[package]]
+name = "paranoid-pixels"
+version = "0.1.0"
+source = "git+https://github.com/odclcslkrpb5k/paranoid-codecs?rev=fe0a711ded7290005c263e65c4d8e7e34fd3dc1e#fe0a711ded7290005c263e65c4d8e7e34fd3dc1e"
+
+[[package]]
+name = "paranoid-png"
+version = "0.1.0"
+source = "git+https://github.com/odclcslkrpb5k/paranoid-codecs?rev=fe0a711ded7290005c263e65c4d8e7e34fd3dc1e#fe0a711ded7290005c263e65c4d8e7e34fd3dc1e"
+dependencies = [
+ "paranoid-inflate",
+ "paranoid-pixels",
+]
+
+[[package]]
 name = "paranoid-ui"
 version = "0.1.0"
 dependencies = [
  "paranoid-ui-base",
+ "paranoid-ui-image",
  "paranoid-ui-text",
  "paranoid-ui-x11",
  "proptest",
@@ -165,6 +185,14 @@ version = "0.1.0"
 dependencies = [
  "paranoid-ui",
  "x11rb",
+]
+
+[[package]]
+name = "paranoid-ui-image"
+version = "0.1.0"
+dependencies = [
+ "paranoid-png",
+ "paranoid-ui-base",
 ]
 
 [[package]]

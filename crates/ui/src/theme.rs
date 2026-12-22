@@ -42,10 +42,26 @@ pub struct Theme {
     pub text_on_active: Color,
     /// Text of what is disabled, which is also italic.
     pub text_disabled: Color,
+    /// How much of a disabled picture still shows, out of 255.
+    pub disabled_alpha: u8,
     /// Behind selected text.
     pub selection: Color,
     /// Selected text.
     pub text_on_selection: Color,
+    /// Behind the items of a list or file view.
+    pub view: Color,
+    /// An item's text.
+    pub text_on_view: Color,
+    /// Behind a selected item, while its view has the keyboard.
+    pub selected: Color,
+    /// Behind a selected item, while something else has the keyboard.
+    pub selected_inactive: Color,
+    /// A selected item's text, with or without the keyboard.
+    pub text_on_selected: Color,
+    /// Behind the item that what is being dragged would drop into.
+    pub drop_target: Color,
+    /// The text of that item.
+    pub text_on_drop_target: Color,
     /// The width of a bevel. 0 is a flat design, which was a mistake.
     pub bevel: u8,
     /// Between a control's bevel and its text.
@@ -63,6 +79,13 @@ pub struct Theme {
 }
 
 impl Theme {
+    /// Whether light text belongs on this theme's views, for an application with colours of its own
+    /// to choose the set that fits.
+    #[must_use]
+    pub fn is_dark(&self) -> bool {
+        self.view.luma() < 128
+    }
+
     /// Lit from the top left: stands out.
     pub(crate) const fn raised(&self) -> Edges {
         Edges { top_left: self.light, bottom_right: self.shade }
@@ -87,9 +110,21 @@ pub const CLASSIC: Theme = Theme {
     text_on_field: Color::rgb(0xff, 0xff, 0xff),
     text_on_active: Color::rgb(0x00, 0x00, 0x00),
     text_disabled: Color::rgb(0x77, 0x70, 0x6c),
+    // Not in the style's description: near the contrast of its disabled text.
+    disabled_alpha: 0x60,
     // The field itself is slate already, so slate would not show.
     selection: Color::rgb(0x00, 0x00, 0x00),
     text_on_selection: Color::rgb(0xff, 0xff, 0xff),
+    // Slate marks what is selected in lists, so their background is the face and not a field.
+    view: Color::rgb(0xc6, 0xb2, 0xa8),
+    text_on_view: Color::rgb(0x00, 0x00, 0x00),
+    selected: Color::rgb(0x68, 0x6f, 0x82),
+    // Not in the style's description: the shade between the face and a bevel's dark edge.
+    selected_inactive: Color::rgb(0x99, 0x89, 0x81),
+    text_on_selected: Color::rgb(0xff, 0xff, 0xff),
+    // Amber, as whatever is about to act is.
+    drop_target: Color::rgb(0xfe, 0xcb, 0x00),
+    text_on_drop_target: Color::rgb(0x00, 0x00, 0x00),
     bevel: 1,
     padding: 5,
     panel_padding: 10,

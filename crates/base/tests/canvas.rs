@@ -1,6 +1,6 @@
 //! The canvas from outside: nothing drawn escapes the clip, and the bevel is lit from the top left.
 
-use paranoid_ui_base::{Canvas, CanvasError, Color, Edges, MAX_SIDE, Mask, Rect, Size};
+use paranoid_ui_base::{Canvas, CanvasError, Color, Edges, Image, MAX_SIDE, Mask, Rect, Size};
 use proptest::prelude::*;
 
 const BLACK: Color = Color::rgb(0, 0, 0);
@@ -22,16 +22,17 @@ fn any_rect() -> impl Strategy<Value = Rect> {
 
 proptest! {
     #[test]
-    fn drawing_never_leaves_the_clip_or_the_shape(clip in any_rect(), rect in any_rect(), shape in 0..5_u8) {
+    fn drawing_never_leaves_the_clip_or_the_shape(clip in any_rect(), rect in any_rect(), shape in 0..6_u8) {
         let mut c = canvas(20, 16);
         c.clipped(clip, |c| match shape {
             0 => c.fill(rect, INK),
             1 => c.bevel(rect, EDGES),
             2 => c.dotted(rect, INK),
             3 => c.disc(rect, INK, EDGES),
+            4 => c.image(rect.x(), rect.y(), &Image::new(Size::new(7, 5), vec![[9, 9, 9, 200]; 35]).unwrap(), 255),
             _ => c.mask(rect.x(), rect.y(), &Mask::new(7, vec![200; 7 * 5]), INK),
         });
-        let shape = if shape == 4 { Rect::new(rect.x(), rect.y(), 7, 5) } else { rect };
+        let shape = if shape >= 4 { Rect::new(rect.x(), rect.y(), 7, 5) } else { rect };
         for y in 0..16 {
             for x in 0..20 {
                 let inside = clip.intersect(shape).contains(paranoid_ui_base::Point::new(x, y));
@@ -112,6 +113,26 @@ fn a_mask_blends_by_its_coverage_and_skips_what_is_clipped() {
     assert_eq!(c.pixel(0, 0), Some(BLACK));
     assert_eq!(c.pixel(1, 0), Some(Color::rgb(128, 128, 128)));
     assert_eq!(c.pixel(2, 0), Some(LIGHT));
+}
+
+#[test]
+fn an_image_is_drawn_through_its_own_transparency() {
+    let pixels = vec![[250, 120, 30, 255], [255, 255, 255, 0], [255, 255, 255, 128]];
+    let image = Image::new(Size::new(3, 1), pixels).unwrap();
+    let mut c = canvas(4, 1);
+    c.image(0, 0, &image, 255);
+    let row = |c: &Canvas| (0..4).map(|x| c.pixel(x, 0).unwrap()).collect::<Vec<_>>();
+    assert_eq!(row(&c), [INK, BLACK, Color::rgb(128, 128, 128), BLACK]);
+    let mut c = canvas(4, 1);
+    c.image(-2, 0, &image, 128);
+    assert_eq!(row(&c), [Color::rgb(64, 64, 64), BLACK, BLACK, BLACK]);
+}
+
+#[test]
+fn an_image_has_as_many_pixels_as_its_size_says() {
+    assert!(Image::new(Size::new(2, 2), vec![[0; 4]; 3]).is_none());
+    assert!(Image::new(Size::new(2, 2), vec![[0; 4]; 5]).is_none());
+    assert!(Image::new(Size::new(0, 0), vec![]).is_some());
 }
 
 #[test]

@@ -7,7 +7,7 @@ use crate::fonts::Fonts;
 use crate::layout::title_size;
 use crate::theme::Theme;
 use crate::tree::{Raw, Tree};
-use crate::widget::{Entry, Kind, Look, Panel, Toggle, ToggleStyle};
+use crate::widget::{Entry, Kind, Look, Panel, Picture, Toggle, ToggleStyle};
 
 /// What of a widget's look its node does not say.
 #[derive(Clone, Copy, Debug)]
@@ -50,6 +50,11 @@ pub(crate) fn paint<M>(
                 };
                 let color = if enabled { theme.text } else { theme.text_disabled };
                 paragraph(canvas, font, node.rect, &label.text, color);
+            }
+            Kind::Picture(Picture { image }) => {
+                let (x, y) =
+                    (node.rect.center(image.size().w()), node.rect.middle(image.size().h()));
+                canvas.image(x, y, image, if enabled { u8::MAX } else { theme.disabled_alpha });
             }
             Kind::Button(button) => {
                 push(canvas, fonts, theme, node.rect, &button.text, false, look);

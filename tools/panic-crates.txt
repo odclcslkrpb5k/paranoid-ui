@@ -1,5 +1,6 @@
 # The crates that read outside data, and the programs they are in: panic-sites (AD-2).
 paranoid-ui-base
+paranoid-ui-image
 paranoid-ui-text
 paranoid-ui-x11
 paranoid-ui

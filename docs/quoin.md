@@ -1,0 +1,41 @@
+# What Quoin needs
+
+From the session that is porting Quoin, 2026-12-22, shortened. Its C tests say what a person does and
+what must happen: `tests/test-view.c`, `test-window.c` and `test-devices.c` in
+[quoin](https://github.com/odclcslkrpb5k/quoin). The C version stays in use meanwhile.
+
+## The file view
+
+- **Shape:** Quoin's view takes an event and returns new state and perhaps a message, and paints a
+  rectangle from that state. The scrollbar's range and position are plain values.
+- **Events:** presses with a click count, release, motion, wheel, keys with typed text, focus,
+  resize, drag enter, motion, leave and drop.
+- **Drawing:** rectangles, lines, a dotted outline, images with alpha, clipping. Text in plain, bold,
+  italic and bold italic, shortened in the middle, or centred on at most two wrapped lines.
+- **Text widths** are wanted for every name in a folder of 100,000.
+- **Targets**, from the C version: first entries 5.7 ms after a scan starts, all 100,000 in 390 ms,
+  153 bytes an entry, 9 to 14 MB of private memory a window. A frame costs the same however many
+  items there are. Its frame time and startup were never measured.
+- **Font fallback cannot wait:** a file name shown as boxes is a file nobody can recognise.
+
+## Easy to miss
+
+- Pressing a selected item changes the selection only on release, or several files cannot be
+  dragged. A drag starts past a small distance, and near an edge the view scrolls 24 px every 40 ms.
+- Window shortcuts do not fire while a text field has the keyboard: Delete would trash files.
+- After a resize the same items stay in view.
+- **The program outlives its windows.** A copy goes on after the last one closes. `Proxy` belongs to
+  the program, and the application decides when to exit.
+- **Clipboard:** several formats at once, one of them private, each made when asked for. INCR both
+  ways, 3 MB four times in a row, tested against a GTK owner.
+- **Drag out:** data may arrive late. **Drag in:** a menu at the pointer decides after the drop. The
+  accepted action changes as the pointer moves.
+- The time of the last input event is needed to launch programs in front.
+- Mouse buttons 8 and 9 are back and forward wherever the pointer is.
+- The window has an icon and `_NET_WM_PID`.
+- The primary selection only inside text fields. No session management.
+
+## Not needed at first
+
+Session handling, animation, mnemonics, right-to-left text, dead keys. Quoin finds and reads the
+theme's PNG icons itself (16 to 256 px); the toolkit only draws them.

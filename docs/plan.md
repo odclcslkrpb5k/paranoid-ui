@@ -22,8 +22,8 @@ fast, accurate.
 - **Input that another program made up is ignored.** X11 marks events sent with `SendEvent`. XTEST
   cannot be told from a real device; a program that can use it owns the session anyway.
 - **Images come through paranoid-codecs** (owner, 2026-12-22). It has PNG, JPEG and GIF. A format it
-  lacks is built there before anything here reads it. Icon themes are the first test: PNG icons can
-  be read now, SVG ones not until an SVG codec exists.
+  lacks is built there before anything here reads it. Icon themes are the first test: PNG icons
+  first, with a small built-in set where a theme has none; the SVG codec later (owner, 2026-12-22).
 - **The least that works for text.** One glyph per character, whole-pixel advances, hinted. Widths
   equal FreeType's on the strings tested.
 
@@ -44,12 +44,14 @@ Chosen here, for the owner to confirm:
 - **M1, done:** drawing, text, one window, `Label`, `Button`, `Toggle`, `Entry`, `Row`, `Column`,
   `Panel`, the gate.
 The first application is Quoin, a file manager moving from C and GTK 3 to Rust (owner, 2026-12-22).
-Its needs set the order, read from its C sources; its own session may correct them.
+Its session's requirements, in [quoin.md](quoin.md), set the order.
 
 - **M2, a file view:** a widget the application draws and handles itself; scrolling with a
-  scrollbar; images; timers; the clipboard, with file lists; menus and context menus.
-- **M3, the rest of the window:** tabs, a path bar, dialogs and more than one window, a grid,
-  progress, an information bar, mnemonics, drag and drop in and out (XDND).
+  scrollbar; images (PNG is done); font fallback; cheap widths for 100,000 names; timers; the
+  clipboard; menus and context menus.
+- **M2.5, a usable trial of Quoin:** a program that outlives its windows, several of them, dialogs.
+- **M3, the rest of the window:** tabs, a path bar, a grid, progress, an information bar, drag and
+  drop in and out (XDND), everything in Quoin's window tests.
 - **M4, Jackstay:** a number field, a list, popup windows with grabs.
 - **M5, Galley:** a file dialog, text that wraps and mixes styles.
 
@@ -60,5 +62,6 @@ Its needs set the order, read from its C sources; its own session may correct th
 - No kerning, no fallback font for a missing character, no right-to-left text.
 - `Xft.dpi` and the desktop's font are not read; the application gives both.
 - No accessibility interface.
+- A picture is drawn at its own size only: nothing scales one yet.
 - No fuzz target yet (TS-16). Damaged fonts are covered by a property test only. Fonts are parsed
   in the application's process.

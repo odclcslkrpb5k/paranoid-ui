@@ -290,6 +290,7 @@ paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui_gallery::main -> alloc:
 paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui_gallery::main -> core::option::expect_failed
 paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui_gallery::main -> core::panicking::panic_fmt
 paranoid-ui-gallery bin=paranoid-ui-gallery: rust_eh_personality -> core::panicking::panic_cannot_unwind
+paranoid-ui-image: paranoid_ui_image::from_png -> alloc::raw_vec::handle_error
 paranoid-ui-text: <paranoid_ui_text::font::Font>::glyph -> alloc::alloc::handle_alloc_error
 paranoid-ui-text: <paranoid_ui_text::font::Font>::glyph -> core::option::unwrap_failed
 paranoid-ui-text: <paranoid_ui_text::font::Font>::glyph -> core::panicking::panic

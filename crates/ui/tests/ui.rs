@@ -4,7 +4,7 @@
 use paranoid_ui::theme::{CLASSIC, Theme};
 use paranoid_ui::{
     Button, Canvas, Color, Column, Entry, Event, Fonts, Id, Key, Label, Modifiers, MouseButton,
-    Panel, Point, Rect, Row, Size, Toggle, Ui, UiError,
+    Panel, Picture, Point, Rect, Row, Size, Toggle, Ui, UiError, from_png,
 };
 use proptest::prelude::*;
 
@@ -361,12 +361,14 @@ fn a_theme_changes_colours_and_measures_and_may_change_while_running() {
         let mut theme = CLASSIC;
         theme.face = Color::rgb(1, 2, 3);
         theme.light = Color::rgb(4, 5, 6);
+        theme.view = Color::rgb(0x20, 0x20, 0x28);
         theme.bevel = 3;
         theme.padding = 9;
         theme.spacing = 20;
         theme.indicator = 21;
         theme
     };
+    assert!(NIGHT.is_dark() && !CLASSIC.is_dark());
     let fill = |ui: &mut Ui<Message>| {
         let root = ui.root();
         let panel = ui.add(root, Panel::titled("Panel")).unwrap();
@@ -395,6 +397,28 @@ fn a_theme_changes_colours_and_measures_and_may_change_while_running() {
     let (fresh, switched) = (fresh.canvas.to_ppm(), desk.canvas.to_ppm());
     assert_eq!(fresh.len(), switched.len());
     assert!(fresh.iter().eq(&switched), "the two differ");
+}
+
+#[test]
+fn a_picture_shows_its_image_fades_when_disabled_and_can_change() {
+    let image = |bytes: &[u8]| from_png(bytes).unwrap();
+    let mut desk = Desk::new();
+    let row = desk.ui.add(desk.ui.root(), Row::new()).unwrap();
+    let small = image(include_bytes!("../../../fixtures/images/rgba.png"));
+    let picture = desk.ui.add(row, Picture::new(small)).unwrap();
+    desk.show();
+    let rect = desk.ui.rect(picture).unwrap();
+    assert_eq!((rect.w(), rect.h()), (2, 2));
+    let ink = Color::rgb(250, 120, 30);
+    assert_eq!(desk.canvas.pixel(rect.x() + 1, rect.y() + 1), Some(ink));
+    assert_eq!(desk.canvas.pixel(rect.x() + 1, rect.y()), Some(CLASSIC.face), "a clear pixel");
+    desk.ui.set_enabled(picture, false).unwrap();
+    desk.show();
+    let faded = ink.over(CLASSIC.face, CLASSIC.disabled_alpha);
+    assert_eq!(desk.canvas.pixel(rect.x() + 1, rect.y() + 1), Some(faded));
+    desk.ui.set_image(picture, image(include_bytes!("../../../fixtures/images/rgb.png"))).unwrap();
+    desk.show();
+    assert_eq!(desk.ui.rect(picture).unwrap().h(), 1);
 }
 
 #[test]

@@ -9,6 +9,7 @@ publish.workspace = true
 
 [dependencies]
 paranoid-ui-base.workspace = true
+paranoid-ui-image.workspace = true
 paranoid-ui-text.workspace = true
 paranoid-ui-x11.workspace = true
 rustix.workspace = true

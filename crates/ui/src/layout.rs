@@ -21,6 +21,7 @@ pub(crate) fn measure<M>(tree: &mut Tree<M>, fonts: &mut Fonts, theme: &Theme, r
                 Size::new(size.w().max(font.width(text)), size.h().saturating_add(line))
             })
         }
+        Kind::Picture(picture) => picture.image.size(),
         Kind::Button(button) => control(fonts.bold.width(&button.text), fonts, theme),
         Kind::Toggle(toggle) if toggle.style == ToggleStyle::Button => {
             control(fonts.bold.width(&toggle.text), fonts, theme)
@@ -125,7 +126,9 @@ pub(crate) fn arrange<M>(
         node.rect = rect;
     }
     let (inside, spacing, across) = match &node.kind {
-        Kind::Label(_) | Kind::Button(_) | Kind::Toggle(_) | Kind::Entry(_) => return damage,
+        Kind::Label(_) | Kind::Picture(_) | Kind::Button(_) | Kind::Toggle(_) | Kind::Entry(_) => {
+            return damage;
+        }
         Kind::Column(column) => (rect, own(column.spacing, theme), false),
         Kind::Row(row) => (rect, own(row.spacing, theme), true),
         Kind::Panel(panel) => {
