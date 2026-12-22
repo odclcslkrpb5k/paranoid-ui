@@ -8,4 +8,4 @@ paranoid-ui-gallery::window 6
 paranoid-ui-text 5
 paranoid-ui-text::font 6
 paranoid-ui-x11 6
-paranoid-ui::ui 20
+paranoid-ui::ui 21

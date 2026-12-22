@@ -16,7 +16,8 @@ A GUI toolkit for X11 in safe Rust. Priorities in order: security, speed, accura
   plant.
 - A new dependency needs a row in `docs/dependencies.md`, with its `unsafe` counted.
 - All arithmetic on pixels saturates. All drawing goes through `Canvas::each_row`, which clips.
-- Colours and measures live in `theme.rs`, never in a widget.
+- Every colour and measure a theme could want to change is a field of `Theme`, never a number in a
+  widget. `CLASSIC` is the only official theme.
 - Test a widget through `Ui` (`crates/ui/tests/ui.rs`), as events and pixels. Only what needs a real
   server goes in `crates/gallery/tests/window.rs`.
 - Look at what you draw: run the gallery under Xvfb and open a screenshot.

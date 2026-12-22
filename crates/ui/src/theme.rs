@@ -1,45 +1,100 @@
-//! The one look: hard one-pixel bevels, square corners, amber under the pointer's button. These
-//! are constants because there is one theme; a theme file would be one more parser to defend.
+//! What every widget looks like, as one value. A theme is Rust, so a program can carry its own and
+//! switch while it runs, and there is no theme file and no parser for one to attack.
 
 use paranoid_ui_base::{Color, Edges};
 
-/// The face of windows, buttons and panels.
-pub const FACE: Color = Color::rgb(0xc6, 0xb2, 0xa8);
-/// The lit edge of a bevel.
-pub const LIGHT: Color = Color::rgb(0xe7, 0xde, 0xda);
-/// The shaded edge of a bevel.
-pub const SHADE: Color = Color::rgb(0x6b, 0x60, 0x5b);
-/// Fields to type in, and toggles that are on.
-pub const FIELD: Color = Color::rgb(0x68, 0x6f, 0x82);
-/// A disabled field.
-pub const FIELD_DISABLED: Color = Color::rgb(0x8f, 0x95, 0xa3);
-/// What is held down, and the field that has the keyboard.
-pub const ACTIVE: Color = Color::rgb(0xfe, 0xcb, 0x00);
-/// Text on the face and on amber.
-pub const TEXT: Color = Color::rgb(0x00, 0x00, 0x00);
-/// Text on a field, and selected text.
-pub const TEXT_ON_FIELD: Color = Color::rgb(0xff, 0xff, 0xff);
-/// Text of what is disabled, which is also italic.
-pub const TEXT_DISABLED: Color = Color::rgb(0x77, 0x70, 0x6c);
-/// Behind selected text. The field itself is slate already, so slate would not show.
-pub const SELECTION: Color = Color::rgb(0x00, 0x00, 0x00);
+/// The colours and measures of a look. Start from [`CLASSIC`] and change what differs, so that a
+/// theme keeps working when a later version adds a field:
+///
+/// ```
+/// use paranoid_ui::{Color, theme};
+///
+/// const NIGHT: theme::Theme = {
+///     let mut theme = theme::CLASSIC;
+///     theme.face = Color::rgb(0x40, 0x40, 0x48);
+///     theme.text = Color::rgb(0xff, 0xff, 0xff);
+///     theme
+/// };
+/// ```
+///
+/// Measures are pixels in a `u8`: none can be negative, or large enough to matter to anything but
+/// the look.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Theme {
+    /// The face of windows, buttons and panels.
+    pub face: Color,
+    /// The lit edge of a bevel.
+    pub light: Color,
+    /// The shaded edge of a bevel.
+    pub shade: Color,
+    /// Fields to type in, and toggles that are on.
+    pub field: Color,
+    /// A disabled field.
+    pub field_disabled: Color,
+    /// What is held down, and the field that has the keyboard.
+    pub active: Color,
+    /// Text on the face.
+    pub text: Color,
+    /// Text on a field, and on toggles that are on.
+    pub text_on_field: Color,
+    /// Text on what is active.
+    pub text_on_active: Color,
+    /// Text of what is disabled, which is also italic.
+    pub text_disabled: Color,
+    /// Behind selected text.
+    pub selection: Color,
+    /// Selected text.
+    pub text_on_selection: Color,
+    /// The width of a bevel. 0 is a flat design, which was a mistake.
+    pub bevel: u8,
+    /// Between a control's bevel and its text.
+    pub padding: u8,
+    /// Between a panel's edge, or the window's, and what is inside.
+    pub panel_padding: u8,
+    /// Between widgets, unless a container says otherwise.
+    pub spacing: u8,
+    /// The side of a check box or radio button's indicator.
+    pub indicator: u8,
+    /// On each side of a panel's title, between it and the edge it interrupts.
+    pub title_gap: u8,
+    /// From a panel's corner to the gap before its title.
+    pub title_indent: u8,
+}
 
-/// Lit from the top left: stands out.
-pub const RAISED: Edges = Edges { top_left: LIGHT, bottom_right: SHADE };
-/// The reverse: pushed in.
-pub const SUNKEN: Edges = Edges { top_left: SHADE, bottom_right: LIGHT };
+impl Theme {
+    /// Lit from the top left: stands out.
+    pub(crate) const fn raised(&self) -> Edges {
+        Edges { top_left: self.light, bottom_right: self.shade }
+    }
 
-/// The width of a bevel's line.
-pub const BEVEL: i32 = 1;
-/// Between a control's bevel and its text.
-pub const PADDING: i32 = 5;
-/// Between a panel's edge and what it holds.
-pub const PANEL_PADDING: i32 = 10;
-/// Between widgets, unless a container says otherwise.
-pub const SPACING: i32 = 6;
-/// A check box or radio button's indicator.
-pub const INDICATOR: i32 = 13;
-/// On each side of a panel's title, as wide as the bevel's gap.
-pub const TITLE_GAP: i32 = 4;
-/// Where a panel's title starts, from the panel's edge.
-pub const TITLE_INDENT: i32 = 8;
+    /// The reverse: pushed in.
+    pub(crate) const fn sunken(&self) -> Edges {
+        Edges { top_left: self.shade, bottom_right: self.light }
+    }
+}
+
+/// The official theme: the hard bevels of a late 1990s UNIX workstation, slate fields, and amber
+/// under the pointer's button.
+pub const CLASSIC: Theme = Theme {
+    face: Color::rgb(0xc6, 0xb2, 0xa8),
+    light: Color::rgb(0xe7, 0xde, 0xda),
+    shade: Color::rgb(0x6b, 0x60, 0x5b),
+    field: Color::rgb(0x68, 0x6f, 0x82),
+    field_disabled: Color::rgb(0x8f, 0x95, 0xa3),
+    active: Color::rgb(0xfe, 0xcb, 0x00),
+    text: Color::rgb(0x00, 0x00, 0x00),
+    text_on_field: Color::rgb(0xff, 0xff, 0xff),
+    text_on_active: Color::rgb(0x00, 0x00, 0x00),
+    text_disabled: Color::rgb(0x77, 0x70, 0x6c),
+    // The field itself is slate already, so slate would not show.
+    selection: Color::rgb(0x00, 0x00, 0x00),
+    text_on_selection: Color::rgb(0xff, 0xff, 0xff),
+    bevel: 1,
+    padding: 5,
+    panel_padding: 10,
+    spacing: 6,
+    indicator: 13,
+    title_gap: 4,
+    title_indent: 8,
+};

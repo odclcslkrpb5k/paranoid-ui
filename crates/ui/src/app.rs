@@ -11,6 +11,7 @@ use paranoid_ui_base::{Canvas, CanvasError, Size};
 use paranoid_ui_x11::{Error as WindowError, Options as WindowOptions, Window};
 
 use crate::fonts::{Fonts, FontsError};
+use crate::theme::{CLASSIC, Theme};
 use crate::tree::UiError;
 use crate::ui::Ui;
 
@@ -41,6 +42,8 @@ pub struct Options {
     pub font: String,
     /// Text size in pixels per em. 13 is 10 points at 96 dots per inch.
     pub font_pixels: u16,
+    /// `theme::CLASSIC`, unless the application has its own.
+    pub theme: Theme,
 }
 
 impl Options {
@@ -52,6 +55,7 @@ impl Options {
             size: Size::default(),
             font: String::from("sans-serif"),
             font_pixels: 13,
+            theme: CLASSIC,
         }
     }
 }
@@ -137,7 +141,7 @@ pub fn run<A: App>(
     options: Options,
     build: impl FnOnce(&mut Ui<A::Message>, Proxy<A::Message>) -> Result<A, UiError>,
 ) -> Result<(), RunError> {
-    let mut ui = Ui::new(Fonts::system(&options.font, options.font_pixels)?)?;
+    let mut ui = Ui::with_theme(Fonts::system(&options.font, options.font_pixels)?, options.theme)?;
     let (wake, woken) = UnixStream::pair().map_err(RunError::Wake)?;
     for end in [&wake, &woken] {
         end.set_nonblocking(true).map_err(RunError::Wake)?;

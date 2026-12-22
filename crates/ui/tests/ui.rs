@@ -1,9 +1,10 @@
 //! The widgets driven as a person drives them, without a window: events in, messages and pixels
 //! out.
 
+use paranoid_ui::theme::{CLASSIC, Theme};
 use paranoid_ui::{
     Button, Canvas, Color, Column, Entry, Event, Fonts, Id, Key, Label, Modifiers, MouseButton,
-    Panel, Point, Rect, Row, Size, Toggle, Ui, UiError, theme,
+    Panel, Point, Rect, Row, Size, Toggle, Ui, UiError,
 };
 use proptest::prelude::*;
 
@@ -96,13 +97,13 @@ impl Desk {
 fn a_button_is_amber_and_sunken_while_held_and_clicks_on_release() {
     let mut desk = Desk::new();
     let save = desk.ui.add(desk.ui.root(), Button::new("Save", Clicked("save"))).unwrap();
-    assert_eq!((desk.fill(save), desk.corner(save)), (theme::FACE, theme::LIGHT));
+    assert_eq!((desk.fill(save), desk.corner(save)), (CLASSIC.face, CLASSIC.light));
     let at = desk.middle(save);
     desk.down(at);
-    assert_eq!((desk.fill(save), desk.corner(save)), (theme::ACTIVE, theme::SHADE));
+    assert_eq!((desk.fill(save), desk.corner(save)), (CLASSIC.active, CLASSIC.shade));
     assert_eq!(desk.ui.take_messages(), []);
     assert_eq!(desk.up(at), [Clicked("save")]);
-    assert_eq!((desk.fill(save), desk.corner(save)), (theme::FACE, theme::LIGHT));
+    assert_eq!((desk.fill(save), desk.corner(save)), (CLASSIC.face, CLASSIC.light));
 }
 
 #[test]
@@ -114,9 +115,9 @@ fn letting_go_beside_a_button_does_not_click_it() {
     desk.down(at);
     let away = Point::new(at.x, 190);
     desk.ui.event(Event::PointerMoved(away));
-    assert_eq!(desk.fill(save), theme::FACE, "it is up again while the pointer is away");
+    assert_eq!(desk.fill(save), CLASSIC.face, "it is up again while the pointer is away");
     desk.ui.event(Event::PointerMoved(at));
-    assert_eq!(desk.fill(save), theme::ACTIVE);
+    assert_eq!(desk.fill(save), CLASSIC.active);
     assert_eq!(desk.up(away), []);
     // Going down beside it and up on it does nothing either.
     desk.down(away);
@@ -131,7 +132,7 @@ fn losing_the_window_lets_go_of_a_held_button() {
     let at = desk.middle(save);
     desk.down(at);
     desk.ui.event(Event::Active(false));
-    assert_eq!(desk.fill(save), theme::FACE);
+    assert_eq!(desk.fill(save), CLASSIC.face);
     assert_eq!(desk.up(at), []);
 }
 
@@ -194,14 +195,14 @@ fn an_entry_turns_amber_with_the_keyboard_and_reports_edits() {
     let mut desk = Desk::new();
     let entry = Entry::new().on_change(|text| Edited(text.into())).on_submit(Submitted);
     let entry = desk.ui.add(desk.ui.root(), entry).unwrap();
-    assert_eq!((desk.fill(entry), desk.corner(entry)), (theme::FIELD, theme::SHADE));
+    assert_eq!((desk.fill(entry), desk.corner(entry)), (CLASSIC.field, CLASSIC.shade));
     desk.click(entry);
-    assert_eq!((desk.fill(entry), desk.corner(entry)), (theme::ACTIVE, theme::SHADE));
+    assert_eq!((desk.fill(entry), desk.corner(entry)), (CLASSIC.active, CLASSIC.shade));
     assert_eq!(desk.type_text("hé"), [Edited("h".into()), Edited("hé".into())]);
     assert_eq!(desk.key(Key::Enter, PLAIN), [Submitted]);
     assert_eq!(desk.key(Key::Left, PLAIN), []);
     desk.ui.event(Event::Active(false));
-    assert_eq!(desk.fill(entry), theme::FIELD);
+    assert_eq!(desk.fill(entry), CLASSIC.field);
     desk.ui.set_text(entry, "set\n").unwrap();
     assert_eq!(desk.ui.get(entry).unwrap().text(), "set");
     assert_eq!(desk.ui.take_messages(), []);
@@ -236,7 +237,7 @@ fn selected_text_is_white_on_black() {
     let rect = desk.ui.rect(entry).unwrap();
     let row = (6..40).map(|x| desk.canvas.pixel(rect.x() + x, rect.middle(0)).unwrap());
     let colors: Vec<_> = row.collect();
-    assert!(colors.contains(&theme::SELECTION) && !colors.contains(&theme::ACTIVE));
+    assert!(colors.contains(&CLASSIC.selection) && !colors.contains(&CLASSIC.active));
 }
 
 #[test]
@@ -250,7 +251,7 @@ fn the_caret_of_a_long_text_stays_in_sight() {
         let rect = desk.ui.rect(entry).unwrap();
         let y = rect.middle(0) - 7;
         // Above the capitals only the caret is black.
-        (0..rect.w()).find(|x| desk.canvas.pixel(rect.x() + x, y) == Some(theme::TEXT))
+        (0..rect.w()).find(|x| desk.canvas.pixel(rect.x() + x, y) == Some(CLASSIC.text))
     };
     let width = desk.ui.rect(entry).unwrap().w();
     assert_eq!(caret_at(&mut desk), Some(width - 6));
@@ -355,6 +356,47 @@ fn nesting_ends_at_its_limit() {
 }
 
 #[test]
+fn a_theme_changes_colours_and_measures_and_may_change_while_running() {
+    const NIGHT: Theme = {
+        let mut theme = CLASSIC;
+        theme.face = Color::rgb(1, 2, 3);
+        theme.light = Color::rgb(4, 5, 6);
+        theme.bevel = 3;
+        theme.padding = 9;
+        theme.spacing = 20;
+        theme.indicator = 21;
+        theme
+    };
+    let fill = |ui: &mut Ui<Message>| {
+        let root = ui.root();
+        let panel = ui.add(root, Panel::titled("Panel")).unwrap();
+        ui.add(panel, Entry::new().value("text")).unwrap();
+        ui.add(panel, Toggle::check("Check").on(true)).unwrap();
+        ui.add(root, Button::new("Save", Clicked("save"))).unwrap()
+    };
+    let tall = || Canvas::new(Size::new(300, 400)).unwrap();
+    let mut desk = Desk { canvas: tall(), ..Desk::new() };
+    let save = fill(&mut desk.ui);
+    desk.show();
+    let before = desk.ui.rect(save).unwrap();
+    desk.ui.set_theme(NIGHT);
+    assert_eq!(desk.show(), Rect::new(0, 0, 300, 400));
+    let after = desk.ui.rect(save).unwrap();
+    assert_eq!(after.h() - before.h(), 2 * (3 - 1) + 2 * (9 - 5));
+    let at = |step| desk.canvas.pixel(after.x() + step, after.y() + step).unwrap();
+    assert_eq!([at(0), at(2), at(3)], [NIGHT.light, NIGHT.light, NIGHT.face]);
+
+    // Switched to, or there from the start: the same picture.
+    let fonts = Fonts::from_bytes(REGULAR.to_vec(), BOLD.to_vec(), ITALIC.to_vec(), 13).unwrap();
+    let mut fresh = Desk { ui: Ui::with_theme(fonts, NIGHT).unwrap(), canvas: tall() };
+    fill(&mut fresh.ui);
+    fresh.show();
+    let (fresh, switched) = (fresh.canvas.to_ppm(), desk.canvas.to_ppm());
+    assert_eq!(fresh.len(), switched.len());
+    assert!(fresh.iter().eq(&switched), "the two differ");
+}
+
+#[test]
 fn only_what_changed_is_drawn_again() {
     let mut desk = Desk::new();
     let one = desk.ui.add(desk.ui.root(), Button::new("One", Clicked("one"))).unwrap();
@@ -404,9 +446,9 @@ fn a_press_whose_release_was_lost_leaves_nothing_drawn_as_held() {
     desk.show();
     let at = desk.middle(save);
     desk.down(at);
-    assert_eq!(desk.fill(save), theme::ACTIVE);
+    assert_eq!(desk.fill(save), CLASSIC.active);
     desk.down(Point::new(at.x, 190));
-    assert_eq!(desk.fill(save), theme::FACE);
+    assert_eq!(desk.fill(save), CLASSIC.face);
 }
 
 proptest! {

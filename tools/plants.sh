@@ -30,4 +30,5 @@ plant_stale_handle_works() { sed -i 's/slot.generation = slot.generation.saturat
 plant_secret_printed() { sed -i 's/if self.secret { "(secret)" }/if self.text().is_empty() { "(secret)" }/' crates/ui/src/widget.rs; }
 plant_made_up_input_believed() { sed -i 's/let made_up = event.sent_event();/let made_up = event.sent_event() \&\& event.response_type() == 0;/' "$window"; }
 plant_broken_example() { sed -i 's/^use paranoid_ui::{App/use paranoid_ui::{Absent, App/' crates/ui/README.md; }
+plant_theme_ignored() { sed -i 's/canvas.fill(damage, theme.face);/canvas.fill(damage, crate::theme::CLASSIC.face);/' "$ui"; }
 plant_lost_test() { sed -i 'N;/^#\[test\]\nfn a_picture_has_its_header/s/^#\[test\]\n//;P;D' crates/base/tests/canvas.rs; sed -i 's/^fn a_picture_has_its_header/#[expect(dead_code, reason = "planted")]\n&/' crates/base/tests/canvas.rs; }

@@ -1,7 +1,8 @@
 # paranoid-ui
 
 A small GUI toolkit for Linux (X11) in Rust, with no `unsafe` code of its own. Hard bevels, right
-angles, no flat design.
+angles, no flat design: that is `CLASSIC`, the default and so far only official theme. An
+application can bring its own.
 
 ![The gallery: every widget there is](docs/gallery.png)
 

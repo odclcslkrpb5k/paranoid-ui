@@ -3,7 +3,6 @@
 use std::fmt;
 
 use crate::entry::{Line, MAX_BYTES};
-use crate::theme;
 
 type OnToggle<M> = Box<dyn Fn(bool) -> M>;
 type OnEdit<M> = Box<dyn Fn(&str) -> M>;
@@ -189,13 +188,15 @@ impl<M> Entry<M> {
 /// Stacks its children from the top, each as wide as the column.
 #[derive(Clone, Copy, Debug)]
 pub struct Column {
-    pub(crate) spacing: i32,
+    /// `None` is the theme's.
+    pub(crate) spacing: Option<u16>,
 }
 
 /// Puts its children side by side from the left, each as tall as the row.
 #[derive(Clone, Copy, Debug)]
 pub struct Row {
-    pub(crate) spacing: i32,
+    /// `None` is the theme's.
+    pub(crate) spacing: Option<u16>,
 }
 
 macro_rules! spaced {
@@ -209,13 +210,13 @@ macro_rules! spaced {
         impl $name {
             #[must_use]
             pub const fn new() -> Self {
-                Self { spacing: theme::SPACING }
+                Self { spacing: None }
             }
 
-            /// Pixels between children.
+            /// Pixels between children. Without this, the theme's.
             #[must_use]
-            pub fn spacing(mut self, spacing: u16) -> Self {
-                self.spacing = spacing.into();
+            pub const fn spacing(mut self, spacing: u16) -> Self {
+                self.spacing = Some(spacing);
                 self
             }
         }

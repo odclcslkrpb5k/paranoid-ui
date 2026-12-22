@@ -9,7 +9,7 @@ use crate::entry::Outcome;
 use crate::fonts::Fonts;
 use crate::layout::{arrange, measure};
 use crate::paint::{State, field_inside, paint, scroll};
-use crate::theme;
+use crate::theme::{CLASSIC, Theme};
 use crate::tree::{Id, Node, Raw, Tree, UiError};
 use crate::widget::{Button, Column, Container, Entry, Kind, Text, Toggle, ToggleStyle, Widget};
 
@@ -20,6 +20,7 @@ pub struct Ui<M> {
     tree: Tree<M>,
     root: Raw,
     fonts: Fonts,
+    theme: Theme,
     size: Size,
     focus: Option<Raw>,
     /// The widget the left button went down on, until it comes up.
@@ -51,12 +52,19 @@ impl<M: Clone + 'static> Ui<M> {
     /// # Errors
     /// Never in practice: an empty tree has room for its first widget.
     pub fn new(fonts: Fonts) -> Result<Self, UiError> {
+        Self::with_theme(fonts, CLASSIC)
+    }
+
+    /// # Errors
+    /// Never in practice: an empty tree has room for its first widget.
+    pub fn with_theme(fonts: Fonts, theme: Theme) -> Result<Self, UiError> {
         let mut tree = Tree::new();
         let root = tree.add(None, Kind::Column(Column::new()), false)?;
         Ok(Self {
             tree,
             root,
             fonts,
+            theme,
             size: Size::default(),
             focus: None,
             pressed: None,
@@ -72,6 +80,20 @@ impl<M: Clone + 'static> Ui<M> {
             title: None,
             quit: false,
         })
+    }
+
+    #[must_use]
+    pub const fn theme(&self) -> &Theme {
+        &self.theme
+    }
+
+    /// Changes the look of everything at once.
+    pub fn set_theme(&mut self, theme: Theme) {
+        if self.theme != theme {
+            self.theme = theme;
+            self.touch();
+            self.damage = Rect::of(self.size);
+        }
     }
 
     /// The outermost column. It fills the window, less a margin.
@@ -238,8 +260,8 @@ impl<M: Clone + 'static> Ui<M> {
         if let Some(size) = self.natural {
             return size;
         }
-        let inside = measure(&mut self.tree, &mut self.fonts, self.root);
-        let size = inside.grow(theme::PANEL_PADDING);
+        let inside = measure(&mut self.tree, &mut self.fonts, &self.theme, self.root);
+        let size = inside.grow(self.theme.panel_padding.into());
         self.natural = Some(size);
         size
     }
@@ -254,8 +276,8 @@ impl<M: Clone + 'static> Ui<M> {
         }
         self.stale = false;
         self.natural_size();
-        let inside = Rect::of(size).inset(theme::PANEL_PADDING);
-        let moved = arrange(&mut self.tree, &mut self.fonts, self.root, inside);
+        let inside = Rect::of(size).inset(self.theme.panel_padding.into());
+        let moved = arrange(&mut self.tree, &mut self.fonts, &self.theme, self.root, inside);
         self.damage = self.damage.union(moved);
     }
 
@@ -264,7 +286,7 @@ impl<M: Clone + 'static> Ui<M> {
         if let Some((raw, Node { kind: Kind::Entry(entry), rect, .. })) =
             self.focus.and_then(|raw| self.tree.get_mut(raw).map(|node| (raw, node)))
         {
-            let to = scroll(&mut self.fonts.regular, entry, *rect);
+            let to = scroll(&mut self.fonts.regular, &self.theme, entry, *rect);
             if entry.scroll != to {
                 entry.scroll = to;
                 self.redraw(raw);
@@ -281,10 +303,10 @@ impl<M: Clone + 'static> Ui<M> {
         let damage = self.damage.intersect(Rect::of(canvas.size()));
         self.damage = Rect::default();
         let state = State { focus: self.focus.filter(|_| self.active), held };
-        let Self { tree, fonts, root, .. } = self;
+        let Self { tree, fonts, theme, root, .. } = self;
         canvas.clipped(damage, |canvas| {
-            canvas.fill(damage, theme::FACE);
-            paint(tree, fonts, canvas, *root, state, true);
+            canvas.fill(damage, theme.face);
+            paint(tree, fonts, theme, canvas, *root, state, true);
         });
         damage
     }
@@ -452,7 +474,8 @@ impl<M: Clone + 'static> Ui<M> {
         let Some(Node { kind: Kind::Entry(entry), rect, .. }) = self.tree.get_mut(raw) else {
             return;
         };
-        let goal = at.x.saturating_sub(field_inside(*rect).x()).saturating_add(entry.scroll);
+        let goal =
+            at.x.saturating_sub(field_inside(&self.theme, *rect).x()).saturating_add(entry.scroll);
         let text = entry.line.text();
         let (mut before, mut place) = (0_i32, 0);
         for stop in entry.line.stops() {

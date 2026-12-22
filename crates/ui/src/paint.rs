@@ -5,10 +5,7 @@ use paranoid_ui_text::Font;
 
 use crate::fonts::Fonts;
 use crate::layout::title_size;
-use crate::theme::{
-    ACTIVE, BEVEL, FACE, FIELD, FIELD_DISABLED, INDICATOR, PADDING, RAISED, SELECTION, SPACING,
-    SUNKEN, TEXT, TEXT_DISABLED, TEXT_ON_FIELD, TITLE_GAP, TITLE_INDENT,
-};
+use crate::theme::Theme;
 use crate::tree::{Raw, Tree};
 use crate::widget::{Entry, Kind, Look, Panel, Toggle, ToggleStyle};
 
@@ -31,6 +28,7 @@ struct Condition {
 pub(crate) fn paint<M>(
     tree: &Tree<M>,
     fonts: &mut Fonts,
+    theme: &Theme,
     canvas: &mut Canvas,
     raw: Raw,
     state: State,
@@ -50,23 +48,25 @@ pub(crate) fn paint<M>(
                     (true, true) => &mut fonts.bold,
                     (true, false) => &mut fonts.regular,
                 };
-                let color = if enabled { TEXT } else { TEXT_DISABLED };
+                let color = if enabled { theme.text } else { theme.text_disabled };
                 paragraph(canvas, font, node.rect, &label.text, color);
             }
-            Kind::Button(button) => push(canvas, fonts, node.rect, &button.text, false, look),
-            Kind::Toggle(t) if t.style == ToggleStyle::Button => {
-                push(canvas, fonts, node.rect, &t.text, t.on, look);
+            Kind::Button(button) => {
+                push(canvas, fonts, theme, node.rect, &button.text, false, look);
             }
-            Kind::Toggle(toggle) => indicator(canvas, fonts, node.rect, toggle, look),
+            Kind::Toggle(t) if t.style == ToggleStyle::Button => {
+                push(canvas, fonts, theme, node.rect, &t.text, t.on, look);
+            }
+            Kind::Toggle(toggle) => indicator(canvas, fonts, theme, node.rect, toggle, look),
             Kind::Entry(entry) => {
                 let font = if enabled { &mut fonts.regular } else { &mut fonts.italic };
-                field(canvas, font, node.rect, entry, look);
+                field(canvas, font, theme, node.rect, entry, look);
             }
-            Kind::Panel(panel) => edge(canvas, fonts, node.rect, panel),
+            Kind::Panel(panel) => edge(canvas, fonts, theme, node.rect, panel),
             Kind::Column(_) | Kind::Row(_) => {}
         }
         for &child in &node.children {
-            paint(tree, fonts, canvas, child, state, enabled);
+            paint(tree, fonts, theme, canvas, child, state, enabled);
         }
     });
 }
@@ -82,26 +82,34 @@ fn paragraph(canvas: &mut Canvas, font: &mut Font, rect: Rect, text: &str, color
 }
 
 /// A push button, or a toggle that looks like one.
-fn push(canvas: &mut Canvas, fonts: &mut Fonts, rect: Rect, text: &str, on: bool, look: Condition) {
-    let (fill, edges, ink) = colors(on, look);
+fn push(
+    canvas: &mut Canvas,
+    fonts: &mut Fonts,
+    theme: &Theme,
+    rect: Rect,
+    text: &str,
+    on: bool,
+    look: Condition,
+) {
+    let (fill, edges, ink) = colors(theme, on, look);
     canvas.fill(rect, fill);
-    canvas.bevel(rect, edges);
+    canvas.thick_bevel(rect, edges, theme.bevel);
     let font = if look.enabled { &mut fonts.bold } else { &mut fonts.italic };
     let (x, y) = (rect.center(font.width(text)), rect.middle(font.line_height()));
-    canvas.clipped(rect.inset(BEVEL), |canvas| font.draw(canvas, x, y, text, ink));
+    canvas.clipped(rect.inset(theme.bevel.into()), |canvas| font.draw(canvas, x, y, text, ink));
     if look.focused {
-        canvas.dotted(rect.inset(3), ink);
+        canvas.dotted(rect.inset(i32::from(theme.bevel).saturating_add(2)), ink);
     }
 }
 
 /// Fill, bevel and text of what can be pressed: amber while held, slate while on.
-fn colors(on: bool, look: Condition) -> (Color, paranoid_ui_base::Edges, Color) {
+fn colors(theme: &Theme, on: bool, look: Condition) -> (Color, paranoid_ui_base::Edges, Color) {
     match (look.held, on, look.enabled) {
-        (true, _, _) => (ACTIVE, SUNKEN, TEXT),
-        (false, true, true) => (FIELD, SUNKEN, TEXT_ON_FIELD),
-        (false, true, false) => (FIELD_DISABLED, SUNKEN, TEXT_DISABLED),
-        (false, false, true) => (FACE, RAISED, TEXT),
-        (false, false, false) => (FACE, RAISED, TEXT_DISABLED),
+        (true, _, _) => (theme.active, theme.sunken(), theme.text_on_active),
+        (false, true, true) => (theme.field, theme.sunken(), theme.text_on_field),
+        (false, true, false) => (theme.field_disabled, theme.sunken(), theme.text_disabled),
+        (false, false, true) => (theme.face, theme.raised(), theme.text),
+        (false, false, false) => (theme.face, theme.raised(), theme.text_disabled),
     }
 }
 
@@ -109,22 +117,24 @@ fn colors(on: bool, look: Condition) -> (Color, paranoid_ui_base::Edges, Color) 
 fn indicator<M>(
     canvas: &mut Canvas,
     fonts: &mut Fonts,
+    theme: &Theme,
     rect: Rect,
     toggle: &Toggle<M>,
     look: Condition,
 ) {
+    let side = i32::from(theme.indicator);
     let inside = rect.inset(2);
-    let mark = Rect::new(inside.x(), inside.middle(INDICATOR), INDICATOR, INDICATOR);
-    let (fill, edges, _) = colors(toggle.on, look);
+    let mark = Rect::new(inside.x(), inside.middle(side), side, side);
+    let (fill, edges, _) = colors(theme, toggle.on, look);
     if toggle.style == ToggleStyle::Radio {
         canvas.disc(mark, fill, edges);
     } else {
         canvas.fill(mark, fill);
-        canvas.bevel(mark, edges);
+        canvas.thick_bevel(mark, edges, theme.bevel);
     }
     let font = if look.enabled { &mut fonts.regular } else { &mut fonts.italic };
-    let color = if look.enabled { TEXT } else { TEXT_DISABLED };
-    let text = inside.skip_left(INDICATOR.saturating_add(SPACING));
+    let color = if look.enabled { theme.text } else { theme.text_disabled };
+    let text = inside.skip_left(side.saturating_add(theme.spacing.into()));
     font.draw(canvas, text.x(), text.middle(font.line_height()), &toggle.text, color);
     if look.focused {
         let around =
@@ -134,25 +144,32 @@ fn indicator<M>(
 }
 
 /// The part of an entry its text shows in.
-pub(crate) fn field_inside(rect: Rect) -> Rect {
-    let inside = rect.inset(BEVEL);
+pub(crate) fn field_inside(theme: &Theme, rect: Rect) -> Rect {
+    let inside = rect.inset(theme.bevel.into());
     Rect::new(
-        inside.x().saturating_add(PADDING),
+        inside.x().saturating_add(theme.padding.into()),
         inside.y(),
-        inside.w().saturating_sub(PADDING.saturating_mul(2)),
+        inside.w().saturating_sub(i32::from(theme.padding).saturating_mul(2)),
         inside.h(),
     )
 }
 
-fn field<M>(canvas: &mut Canvas, font: &mut Font, rect: Rect, entry: &Entry<M>, look: Condition) {
+fn field<M>(
+    canvas: &mut Canvas,
+    font: &mut Font,
+    theme: &Theme,
+    rect: Rect,
+    entry: &Entry<M>,
+    look: Condition,
+) {
     let (fill, ink) = match (look.enabled, look.focused) {
-        (false, _) => (FIELD_DISABLED, TEXT_DISABLED),
-        (true, true) => (ACTIVE, TEXT),
-        (true, false) => (FIELD, TEXT_ON_FIELD),
+        (false, _) => (theme.field_disabled, theme.text_disabled),
+        (true, true) => (theme.active, theme.text_on_active),
+        (true, false) => (theme.field, theme.text_on_field),
     };
     canvas.fill(rect, fill);
-    canvas.bevel(rect, SUNKEN);
-    let inside = field_inside(rect);
+    canvas.thick_bevel(rect, theme.sunken(), theme.bevel);
+    let inside = field_inside(theme, rect);
     let (left, y) = (inside.x().saturating_sub(entry.scroll), inside.middle(font.line_height()));
     // One pixel more, for a caret after the last character that fits.
     let clip = Rect::new(inside.x(), inside.y(), inside.w().saturating_add(1), inside.h());
@@ -174,39 +191,41 @@ fn field<M>(canvas: &mut Canvas, font: &mut Font, rect: Rect, entry: &Entry<M>, 
             canvas.fill(Rect::new(from, y, 1, height), ink);
         } else {
             let selected = Rect::new(from, y, to.saturating_sub(from), height);
-            canvas.fill(selected, SELECTION);
-            canvas.clipped(selected, |canvas| font.draw(canvas, left, y, &shown, TEXT_ON_FIELD));
+            canvas.fill(selected, theme.selection);
+            canvas.clipped(selected, |canvas| {
+                font.draw(canvas, left, y, &shown, theme.text_on_selection);
+            });
         }
     });
 }
 
-fn edge(canvas: &mut Canvas, fonts: &mut Fonts, rect: Rect, panel: &Panel) {
+fn edge(canvas: &mut Canvas, fonts: &mut Fonts, theme: &Theme, rect: Rect, panel: &Panel) {
     match panel.look {
-        Look::Raised => canvas.bevel(rect, RAISED),
-        Look::Sunken => canvas.bevel(rect, SUNKEN),
+        Look::Raised => canvas.thick_bevel(rect, theme.raised(), theme.bevel),
+        Look::Sunken => canvas.thick_bevel(rect, theme.sunken(), theme.bevel),
         Look::Groove => {
             let title = title_size(panel, fonts);
             // The groove's top edge runs through the middle of the title.
             let groove = rect.skip_top(title.h() / 2);
-            canvas.bevel(groove, SUNKEN);
-            canvas.bevel(groove.inset(BEVEL), RAISED);
+            canvas.thick_bevel(groove, theme.sunken(), theme.bevel);
+            canvas.thick_bevel(groove.inset(theme.bevel.into()), theme.raised(), theme.bevel);
             if title.w() > 0 {
-                let x = rect.x().saturating_add(TITLE_INDENT);
-                let gap = TITLE_GAP.saturating_mul(2);
+                let x = rect.x().saturating_add(theme.title_indent.into());
+                let gap = i32::from(theme.title_gap).saturating_mul(2);
                 let behind = Rect::new(x, rect.y(), title.w().saturating_add(gap), title.h());
-                canvas.fill(behind, FACE);
-                let x = x.saturating_add(TITLE_GAP);
-                fonts.regular.draw(canvas, x, rect.y(), &panel.title, TEXT);
+                canvas.fill(behind, theme.face);
+                let x = x.saturating_add(theme.title_gap.into());
+                fonts.regular.draw(canvas, x, rect.y(), &panel.title, theme.text);
             }
         }
     }
 }
 
 /// Keeps the caret of a field in sight: how far its text is to be scrolled.
-pub(crate) fn scroll<M>(font: &mut Font, entry: &Entry<M>, rect: Rect) -> i32 {
+pub(crate) fn scroll<M>(font: &mut Font, theme: &Theme, entry: &Entry<M>, rect: Rect) -> i32 {
     let text = entry.line.text();
     let caret = font.width(&entry.shown(text.get(..entry.line.caret()).unwrap_or_default()));
-    let room = field_inside(rect).w();
+    let room = field_inside(theme, rect).w();
     let most = font.width(&entry.shown(text)).saturating_sub(room).max(0);
     entry.scroll.min(caret).max(caret.saturating_sub(room)).clamp(0, most)
 }

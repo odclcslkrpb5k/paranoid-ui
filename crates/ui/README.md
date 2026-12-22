@@ -72,7 +72,8 @@ fn main() -> Result<(), RunError> {
 - **`on_close`** asks before closing; without it the program ends. **`on_key`** sees the keys no
   widget used.
 - **The window** is never smaller than what its widgets need.
-- **Colours and spacing** are fixed, in `theme`. That is the point.
+- **Themes** are values: `Options::theme` at the start, `Ui::set_theme` while running. The default,
+  and the only official one, is `theme::CLASSIC`; `Theme`'s documentation shows how to derive one.
 
 | Widget | Is |
 | --- | --- |

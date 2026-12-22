@@ -3,12 +3,12 @@
 use paranoid_ui_base::{Rect, Size};
 
 use crate::fonts::Fonts;
-use crate::theme::{BEVEL, INDICATOR, PADDING, PANEL_PADDING, SPACING};
+use crate::theme::Theme;
 use crate::tree::{Raw, Tree};
 use crate::widget::{Kind, Panel, ToggleStyle};
 
 /// Asks each node below `raw` how much room it wants. A hidden one wants none.
-pub(crate) fn measure<M>(tree: &mut Tree<M>, fonts: &mut Fonts, raw: Raw) -> Size {
+pub(crate) fn measure<M>(tree: &mut Tree<M>, fonts: &mut Fonts, theme: &Theme, raw: Raw) -> Size {
     let Some(node) = tree.get(raw).filter(|node| node.visible) else {
         return Size::default();
     };
@@ -21,34 +21,36 @@ pub(crate) fn measure<M>(tree: &mut Tree<M>, fonts: &mut Fonts, raw: Raw) -> Siz
                 Size::new(size.w().max(font.width(text)), size.h().saturating_add(line))
             })
         }
-        Kind::Button(button) => control(fonts.bold.width(&button.text), fonts),
+        Kind::Button(button) => control(fonts.bold.width(&button.text), fonts, theme),
         Kind::Toggle(toggle) if toggle.style == ToggleStyle::Button => {
-            control(fonts.bold.width(&toggle.text), fonts)
+            control(fonts.bold.width(&toggle.text), fonts, theme)
         }
         Kind::Toggle(toggle) => {
             let text = fonts.regular.width(&toggle.text);
-            let w = INDICATOR.saturating_add(SPACING).saturating_add(text);
-            Size::new(w, INDICATOR.max(fonts.regular.line_height())).grow(2)
+            let w = i32::from(theme.indicator)
+                .saturating_add(theme.spacing.into())
+                .saturating_add(text);
+            Size::new(w, i32::from(theme.indicator).max(fonts.regular.line_height())).grow(2)
         }
         Kind::Entry(entry) => {
-            control(fonts.regular.width("0").saturating_mul(entry.columns.into()), fonts)
+            control(fonts.regular.width("0").saturating_mul(entry.columns.into()), fonts, theme)
         }
         Kind::Column(column) => {
-            let spacing = column.spacing;
-            stack(tree, fonts, &children, spacing)
+            let spacing = own(column.spacing, theme);
+            stack(tree, fonts, theme, &children, spacing)
         }
         Kind::Row(row) => {
-            let gaps = gaps(row.spacing, children.len());
+            let gaps = gaps(own(row.spacing, theme), children.len());
             children.iter().fold(Size::new(gaps, 0), |size, &child| {
-                let child = measure(tree, fonts, child);
+                let child = measure(tree, fonts, theme, child);
                 Size::new(size.w().saturating_add(child.w()), size.h().max(child.h()))
             })
         }
         Kind::Panel(panel) => {
             let title = title_size(panel, fonts);
-            let inside = stack(tree, fonts, &children, SPACING);
+            let inside = stack(tree, fonts, theme, &children, theme.spacing.into());
             let inside = Size::new(inside.w().max(title.w()), inside.h());
-            let whole = inside.grow(BEVEL.saturating_mul(2).saturating_add(PANEL_PADDING));
+            let whole = inside.grow(panel_edge(theme));
             Size::new(whole.w(), whole.h().saturating_add(title.h()))
         }
     };
@@ -58,16 +60,32 @@ pub(crate) fn measure<M>(tree: &mut Tree<M>, fonts: &mut Fonts, raw: Raw) -> Siz
     natural
 }
 
-/// A button or field around text this wide.
-fn control(text: i32, fonts: &Fonts) -> Size {
-    let line = fonts.regular.line_height().max(fonts.bold.line_height());
-    Size::new(text, line).grow(PADDING.saturating_add(BEVEL))
+/// A container's own spacing, or the theme's.
+fn own(spacing: Option<u16>, theme: &Theme) -> i32 {
+    spacing.map_or_else(|| theme.spacing.into(), i32::from)
 }
 
-fn stack<M>(tree: &mut Tree<M>, fonts: &mut Fonts, children: &[Raw], spacing: i32) -> Size {
+/// From a panel's outside to what it holds: its bevel, twice for a groove, and the padding.
+fn panel_edge(theme: &Theme) -> i32 {
+    i32::from(theme.bevel).saturating_mul(2).saturating_add(theme.panel_padding.into())
+}
+
+/// A button or field around text this wide.
+fn control(text: i32, fonts: &Fonts, theme: &Theme) -> Size {
+    let line = fonts.regular.line_height().max(fonts.bold.line_height());
+    Size::new(text, line).grow(i32::from(theme.padding).saturating_add(theme.bevel.into()))
+}
+
+fn stack<M>(
+    tree: &mut Tree<M>,
+    fonts: &mut Fonts,
+    theme: &Theme,
+    children: &[Raw],
+    spacing: i32,
+) -> Size {
     let gaps = gaps(spacing, children.len());
     children.iter().fold(Size::new(0, gaps), |size, &child| {
-        let child = measure(tree, fonts, child);
+        let child = measure(tree, fonts, theme, child);
         Size::new(size.w().max(child.w()), size.h().saturating_add(child.h()))
     })
 }
@@ -90,7 +108,13 @@ fn visible<M>(tree: &Tree<M>, raw: Raw) -> Vec<Raw> {
 }
 
 /// Gives `raw` its rectangle and places its children in it. Returns what has to be drawn again.
-pub(crate) fn arrange<M>(tree: &mut Tree<M>, fonts: &mut Fonts, raw: Raw, rect: Rect) -> Rect {
+pub(crate) fn arrange<M>(
+    tree: &mut Tree<M>,
+    fonts: &mut Fonts,
+    theme: &Theme,
+    raw: Raw,
+    rect: Rect,
+) -> Rect {
     let children = visible(tree, raw);
     let Some(node) = tree.get_mut(raw) else {
         return Rect::default();
@@ -102,11 +126,11 @@ pub(crate) fn arrange<M>(tree: &mut Tree<M>, fonts: &mut Fonts, raw: Raw, rect: 
     }
     let (inside, spacing, across) = match &node.kind {
         Kind::Label(_) | Kind::Button(_) | Kind::Toggle(_) | Kind::Entry(_) => return damage,
-        Kind::Column(column) => (rect, column.spacing, false),
-        Kind::Row(row) => (rect, row.spacing, true),
+        Kind::Column(column) => (rect, own(column.spacing, theme), false),
+        Kind::Row(row) => (rect, own(row.spacing, theme), true),
         Kind::Panel(panel) => {
-            let edge = BEVEL.saturating_mul(2).saturating_add(PANEL_PADDING);
-            (rect.skip_top(title_size(panel, fonts).h()).inset(edge), SPACING, false)
+            let edge = panel_edge(theme);
+            (rect.skip_top(title_size(panel, fonts).h()).inset(edge), theme.spacing.into(), false)
         }
     };
     let length = |size: Size| if across { size.w() } else { size.h() };
@@ -132,7 +156,7 @@ pub(crate) fn arrange<M>(tree: &mut Tree<M>, fonts: &mut Fonts, raw: Raw, rect: 
         } else {
             Rect::new(free.x(), free.y(), free.w(), given.min(free.h()))
         };
-        damage = damage.union(arrange(tree, fonts, child, place));
+        damage = damage.union(arrange(tree, fonts, theme, child, place));
         let used = given.saturating_add(spacing);
         free = if across { free.skip_left(used) } else { free.skip_top(used) };
     }

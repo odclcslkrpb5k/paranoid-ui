@@ -15,7 +15,10 @@ fast, accurate.
   handlers allow cannot be written. A handle kept too long finds nothing.
 - **The toolkit knows no window system.** `Ui` takes events and gives messages and pixels. Tests
   drive it without a display.
-- **One theme, compiled in.** `crates/ui/src/theme.rs`. A theme file would be a parser to defend.
+- **Themes are values.** A `Theme` holds every colour and measure; an application passes one in and
+  may switch while it runs (owner, 2026-12-22: the toolkit is themable). `CLASSIC` is the default
+  and the only official one. Themes are written in Rust, not read from a file: a file format would
+  be a parser to defend, and nobody has asked for one.
 - **Input that another program made up is ignored.** X11 marks events sent with `SendEvent`. XTEST
   cannot be told from a real device; a program that can use it owns the session anyway.
 - **The least that works for text.** One glyph per character, whole-pixel advances, hinted. Widths

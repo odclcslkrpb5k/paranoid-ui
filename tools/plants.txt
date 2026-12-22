@@ -24,5 +24,6 @@ focus_not_redrawn|tests|FAIL .*partial_drawing_equals_drawing_everything
 stale_handle_works|tests|FAIL .*a_handle_outlives_its_widget_harmlessly
 secret_printed|tests|FAIL .*a_secret_is_neither_drawn_nor_printed
 made_up_input_believed|tests|FAIL .*a_made_up_key_press_is_not_believed
+theme_ignored|tests|FAIL .*a_theme_changes_colours_and_measures
 broken_example|documentation|no `Absent` in the root
 lost_test|test floor|paranoid-ui-base::canvas has [0-9]+ tests and a floor of

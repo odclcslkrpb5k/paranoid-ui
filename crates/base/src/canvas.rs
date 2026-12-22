@@ -197,6 +197,13 @@ impl Canvas {
         }
     }
 
+    /// A bevel `width` pixels wide: as many one-pixel ones, each inside the last.
+    pub fn thick_bevel(&mut self, rect: Rect, edges: Edges, width: u8) {
+        for step in 0..i32::from(width) {
+            self.bevel(rect.inset(step), edges);
+        }
+    }
+
     /// A one-pixel outline of every second pixel, just inside `rect`.
     pub fn dotted(&mut self, rect: Rect, color: Color) {
         let pixel = color.pixel();
