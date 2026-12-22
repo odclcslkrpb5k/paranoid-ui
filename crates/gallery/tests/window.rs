@@ -17,6 +17,9 @@ use x11rb::wrapper::ConnectionExt as _;
 /// Far longer than anything here takes, on a loaded machine too.
 const PATIENCE: Duration = Duration::from_secs(20);
 
+/// The repository's own fonts: sizes then do not depend on the machine.
+const FONTS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/fonts/fonts.conf");
+
 const FACE: [u8; 3] = [0xa8, 0xb2, 0xc6];
 const AMBER: [u8; 3] = [0x00, 0xcb, 0xfe];
 
@@ -72,6 +75,7 @@ impl Screen {
         let root = x.setup().roots[screen].root;
         let gallery = Command::new(env!("CARGO_BIN_EXE_paranoid-ui-gallery"))
             .env("DISPLAY", &display)
+            .env("FONTCONFIG_FILE", FONTS)
             .spawn()
             .unwrap();
         let window = wait_for("the window", || {
@@ -228,10 +232,13 @@ fn menus_open_in_windows_of_their_own_and_hold_the_mouse() {
     right_click(80, 420);
     let menu = wait_for("a menu", || popups(&screen).first().copied());
     assert_eq!((menu.1, menu.2), (81, 421));
-    // "Sort By" opens another beside it, after a rest.
-    let sort = menu.2 + menu.4 - 135;
-    screen.fake(MOTION_NOTIFY_EVENT, 0, 100, sort - 20);
-    screen.fake(MOTION_NOTIFY_EVENT, 0, 110, sort - 20);
+    // "Sort By" is the fourth of nine items, after the first of two lines of 10 pixels; the menu's
+    // edge is one more. How tall an item is depends on the font.
+    let item = (menu.4 - 22) / 9;
+    let sort = menu.2 + 1 + item * 3 + 10 + item / 2;
+    // It opens another menu beside it, after a rest.
+    screen.fake(MOTION_NOTIFY_EVENT, 0, 100, sort);
+    screen.fake(MOTION_NOTIFY_EVENT, 0, 110, sort);
     let beside = wait_for("a menu in the menu", || popups(&screen).get(1).copied());
     assert!(beside.1 >= menu.1 + menu.3 - 2, "{menu:?} {beside:?}");
     // A click outside every window of the program closes both, and the program hears no more.
@@ -310,7 +317,12 @@ fn latecomer(screen: &Screen) -> Child {
     let display = std::fs::read(format!("/proc/{}/environ", screen.gallery.id())).unwrap();
     let display = String::from_utf8_lossy(&display).into_owned();
     let display = display.split('\0').find_map(|entry| entry.strip_prefix("DISPLAY=")).unwrap();
-    command.env("DISPLAY", display).stdout(Stdio::piped()).spawn().unwrap()
+    command
+        .env("DISPLAY", display)
+        .env("FONTCONFIG_FILE", FONTS)
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap()
 }
 
 #[test]
