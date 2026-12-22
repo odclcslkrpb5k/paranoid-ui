@@ -217,7 +217,7 @@ impl App for Gallery {
 
 /// Starts this program again. A thread waits for it to end, or it would stay a zombie.
 fn start_another(token: LaunchToken) {
-    std::thread::spawn(move || {
+    let started = std::thread::Builder::new().spawn(move || {
         let started = std::env::current_exe().and_then(|program| {
             let mut command = Command::new(program);
             token.give_to(&mut command);
@@ -228,6 +228,8 @@ fn start_another(token: LaunchToken) {
             Err(_) => token.failed(),
         }
     });
+    // Without a thread the token is dropped unused, and the desktop hears of that.
+    drop(started);
 }
 
 fn list_menu() -> Menu<Message> {

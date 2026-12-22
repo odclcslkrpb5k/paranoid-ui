@@ -220,8 +220,9 @@ fn a_shortened_value_gives_what_it_left_out_and_strange_characters_too() {
     }
     parts.dedup();
     let lengths: Vec<usize> = parts.iter().map(String::len).collect();
-    let jumps = lengths.windows(2).filter(|pair| pair[1] > pair[0] + 1).count();
-    assert_eq!(jumps, 1, "{lengths:?}");
+    // "/home/som" and "f-them.txt" are what is shown, and between them there is nothing to stop at.
+    let shown: Vec<usize> = (1..=9).chain(47..=path.len()).collect();
+    assert_eq!(lengths, shown);
     // The same text again changes nothing; another one starts over.
     desk.drag(value, 0, 500);
     desk.primary();

@@ -42,6 +42,12 @@ closes and finds windows; each window's widgets are a `Ui`, as before.
 - `quit` ends it at once, and nothing more is handled.
 - **If the X server is lost,** with or without windows, `run` returns an error.
 - However it ends, the application is dropped before `run` returns, so its `Drop` can stop its jobs.
+- **A panic in `update`** goes through `run`, which drops the application and closes every window. The
+  toolkit does not catch it and carry on: nobody knows what state it left (ER-9). Work that must
+  outlive it belongs to `main`, not to the application: keep the handles of its threads there, call
+  `run` within `catch_unwind`, wait for the threads afterwards, and end with a failure. `run` may be
+  called again, with a window that says what happened. Tried on 2026-12-22. A process of its own
+  protects the work from more than panics.
 
 ## The keyboard
 
