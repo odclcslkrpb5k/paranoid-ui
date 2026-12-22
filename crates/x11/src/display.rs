@@ -40,6 +40,7 @@ use crate::selection::Selections;
 use crate::settings::Settings;
 use crate::startup::{Starting, Startups, checked, time_of};
 use crate::surface::{Role, Surface, offset, side};
+use crate::tray::{Tray, TrayLook};
 use crate::wheel::Wheels;
 
 x11rb::atom_manager! {
@@ -180,6 +181,7 @@ pub struct Display {
     /// The drag that has the pointer.
     hand: Option<Hand>,
     corner: Option<Corner>,
+    tray: Tray,
     /// Where fractions of a step come from, if the server can tell.
     wheels: Option<Wheels>,
     /// When the user last did something, by the server's clock.
@@ -215,6 +217,7 @@ impl Display {
         let selections = Selections::new(&connection, root)?;
         let startups = Startups::new(&connection, root, number)?;
         let drags = Drags::new(&connection)?;
+        let tray = Tray::new(&connection, root, number)?;
         let settings = Settings::new(&connection, root, number)?;
         let wheels = find_wheels(&connection);
         let can_share = connection.shm_query_version().is_ok_and(|cookie| {
@@ -236,6 +239,7 @@ impl Display {
             started_with: None,
             hand: None,
             corner: None,
+            tray,
             wheels,
             input: CURRENT_TIME,
             ready: VecDeque::new(),
@@ -376,15 +380,50 @@ impl Display {
         self.connection
             .create_window(0, window, self.root, x, y, w, h, 0, class, 0, &look)?
             .check()?;
+        self.listen_to_pointer(window)?;
+        let drawing = (self.gc, self.depth, self.can_share);
+        self.windows.insert(window, Surface::new(window, rect.size(), role, drawing));
+        Ok(WindowId(window))
+    }
+
+    /// Hears of the pointer in a window by `XInput` 2, if the server has it.
+    fn listen_to_pointer(&self, window: u32) -> Result<(), Error> {
         if self.wheels.is_some() {
             // These come in place of the core protocol's.
             let mask = pointer_events() | XIEventMask::ENTER | XIEventMask::DEVICE_CHANGED;
             let masks = [XiMask { deviceid: Device::ALL_MASTER.into(), mask: vec![mask] }];
             self.connection.xinput_xi_select_events(window, &masks)?;
         }
-        let drawing = (self.gc, self.depth, self.can_share);
-        self.windows.insert(window, Surface::new(window, rect.size(), role, drawing));
-        Ok(WindowId(window))
+        Ok(())
+    }
+
+    /// Shows an icon in the panel's tray, changes it, or takes it away. While there is no panel with a
+    /// tray, it waits for one.
+    ///
+    /// # Errors
+    /// When the connection is lost.
+    pub fn set_tray(&mut self, look: Option<TrayLook>) -> Result<(), Error> {
+        if self.tray.show(&self.connection, look)? {
+            self.dock()?;
+        }
+        Ok(())
+    }
+
+    fn dock(&mut self) -> Result<(), Error> {
+        if let Some(window) = self.tray.dock(&self.connection)? {
+            let look = ChangeWindowAttributesAux::new()
+                .event_mask(input_events() | EventMask::EXPOSURE | EventMask::STRUCTURE_NOTIFY);
+            self.connection.change_window_attributes(window, &look)?;
+            self.listen_to_pointer(window)?;
+        }
+        Ok(())
+    }
+
+    /// The icon in the tray, while a panel shows it. Events for it come under this name, and a popup
+    /// may open by it.
+    #[must_use]
+    pub fn tray(&self) -> Option<(WindowId, Size)> {
+        Some((WindowId(self.tray.window()?), self.tray.size()))
     }
 
     fn describe(&self, id: WindowId, options: &Options) -> Result<(), Error> {
@@ -453,7 +492,11 @@ impl Display {
     /// When the server is lost.
     pub fn open_popup(&mut self, popup: &Popup) -> Result<Option<WindowId>, Error> {
         let Popup { parent, anchor, side, is_tip, size } = *popup;
-        let origin = self.connection.translate_coordinates(parent.0, self.root, 0, 0)?.reply()?;
+        let origin = self.connection.translate_coordinates(parent.0, self.root, 0, 0)?.reply();
+        // The icon in a panel's tray goes when the panel does.
+        let Ok(origin) = origin else {
+            return Ok(None);
+        };
         let anchor = anchor.moved(origin.dst_x.into(), origin.dst_y.into());
         let rect = place(anchor, size.max(Size::new(1, 1)), side, self.monitor(anchor)?);
         let id = self.create(rect, if is_tip { Role::Tip } else { Role::Popup })?;
@@ -995,13 +1038,16 @@ impl Display {
         }
         let (window, event) = match event {
             X::Error(why) => return Err(Error::Refused(Box::new(why))),
+            X::Expose(e) if self.tray.exposed(&self.connection, e.window)? => return Ok(None),
             X::Expose(e) => {
                 let (w, h) = (e.width.into(), e.height.into());
                 (e.window, Some(Event::Exposed(Rect::new(e.x.into(), e.y.into(), w, h))))
             }
             X::ConfigureNotify(e) => {
                 let (w, h) = (i32::from(e.width).min(MAX_SIDE), i32::from(e.height).min(MAX_SIDE));
-                (e.window, self.resized(e.window, Size::new(w, h)))
+                let size = Size::new(w, h);
+                let icon = self.tray.resized(&self.connection, e.window, size)?;
+                (e.window, icon.or_else(|| self.resized(e.window, size)))
             }
             X::MappingNotify(_) => {
                 self.keymap = Keymap::load(&self.connection)?;
@@ -1009,8 +1055,11 @@ impl Display {
             }
             X::ClientMessage(e) if e.type_ == self.settings.manager => {
                 // The second number is the selection that has a new owner (ICCCM 2.8).
-                if e.data.as_data32().get(1).is_some_and(|&it| self.settings.is_daemon(it)) {
+                let selection = e.data.as_data32().get(1).copied().unwrap_or(NONE);
+                if self.settings.is_daemon(selection) {
                     self.settings_changed()?;
+                } else if self.tray.is_tray(selection) {
+                    self.dock()?;
                 }
                 return Ok(None);
             }
@@ -1025,7 +1074,12 @@ impl Display {
                 }
                 (e.window, self.message(&e)?)
             }
+            X::ReparentNotify(e) => {
+                self.tray.moved(&self.connection, e.window, e.parent)?;
+                return Ok(None);
+            }
             X::DestroyNotify(e) => {
+                self.tray.vanished(&self.connection, e.window)?;
                 self.drags.vanished(e.window);
                 self.speak()?;
                 return Ok(None);
@@ -1130,7 +1184,7 @@ impl Display {
 
     /// An event may still come for a window that has just been closed.
     fn of_open_window(&self, window: u32, event: Option<Event>) -> Option<(u32, Event)> {
-        let is_open = self.windows.contains_key(&window);
+        let is_open = self.windows.contains_key(&window) || self.tray.window() == Some(window);
         event.filter(|_| is_open).map(|event| (window, event))
     }
 

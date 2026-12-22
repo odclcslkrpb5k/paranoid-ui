@@ -120,6 +120,7 @@ impl Desk {
             Order::Drag(id, ..) => format!("drag {id:?}"),
             Order::Give(request, _) => format!("give {request}"),
             Order::Launch(number, _) => format!("launch {number}"),
+            Order::Tray(plan) => format!("tray {}", plan.is_some()),
             Order::NotLaunched(id) => format!("not launched {id}"),
         });
         names.collect()

@@ -18,6 +18,7 @@ mod scrollbar;
 mod tabs;
 pub mod theme;
 mod tip;
+mod tray;
 mod tree;
 mod ui;
 mod view;
@@ -42,6 +43,7 @@ pub use program::{
 };
 pub use tabs::{TabBar, TabId};
 pub use theme::Theme;
+pub use tray::{Tray, TrayPlan};
 pub use tree::{Id, UiError};
 pub use ui::{EntryId, ToggleId, Ui};
 pub use view::{

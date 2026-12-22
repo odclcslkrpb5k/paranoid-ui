@@ -24,6 +24,7 @@ const CLICK: Duration = Duration::from_millis(300);
 /// Menus within menus.
 const MAX_LEVELS: usize = 8;
 
+#[derive(Clone)]
 enum Action<M> {
     Send(M),
     Open(Menu<M>),
@@ -39,6 +40,7 @@ enum Mark {
 }
 
 /// One line of a menu.
+#[derive(Clone)]
 pub struct MenuItem<M> {
     label: String,
     shortcut: String,
@@ -104,6 +106,7 @@ impl<M> MenuItem<M> {
 }
 
 /// A list of things to do, opened with `Ui::open_menu` or `Ui::open_menu_by`.
+#[derive(Clone)]
 pub struct Menu<M> {
     /// `None` is a line between groups.
     items: Vec<Option<MenuItem<M>>>,

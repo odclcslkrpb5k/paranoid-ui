@@ -20,6 +20,7 @@ use crate::fonts::{Fonts, SharedFonts};
 use crate::launch::{Launch, LaunchToken};
 use crate::menu::PopupId;
 use crate::theme::Theme;
+use crate::tray::{Hung, Tray, TrayPlan};
 use crate::tree::UiError;
 use crate::ui::{Habits, Ui};
 
@@ -194,6 +195,8 @@ pub enum Order {
     Drag(WindowId, u64, DragPlan),
     /// Answer a request for data of a drag.
     Give(u64, Option<Vec<u8>>),
+    /// Show an icon in the panel's tray in place of any before, or take it away.
+    Tray(Option<TrayPlan>),
     /// Make a token for a program to be started, under this number.
     Launch(u64, Launch),
     /// What was to start with this token does not.
@@ -349,6 +352,7 @@ type OnToken<M> = (KeepAlive, Box<dyn FnOnce(LaunchToken) -> M>);
 pub struct Program<M> {
     /// Oldest first.
     windows: Vec<Entry<M>>,
+    tray: Option<Hung<M>>,
     last: u64,
     /// The most recently used first. Some may be closed.
     used: Vec<WindowId>,
@@ -438,6 +442,31 @@ impl<M: Clone + 'static> Program<M> {
         self.windows.push(Entry { id, ui, bond, modal, on_closed });
         self.used.push(id);
         Ok(Some((id, made)))
+    }
+
+    /// Shows an icon in the panel's tray, or changes or takes away the one there is. Its messages have
+    /// no window as their source. While no panel has a tray it waits for one.
+    ///
+    /// It does not keep the program running: hold a `KeepAlive` for that.
+    ///
+    /// # Errors
+    /// Never in practice.
+    pub fn set_tray(&mut self, tray: Option<Tray<M>>) -> Result<(), UiError> {
+        let plan = tray.as_ref().map(|tray| {
+            let (title, icons) = (tray.title.clone(), tray.icons.clone());
+            TrayPlan { title, icons }
+        });
+        match (tray, &mut self.tray) {
+            (Some(tray), Some(hung)) => hung.change(tray),
+            (Some(tray), None) => {
+                let mut ui = Ui::with_shared(self.fonts.clone(), self.theme)?;
+                ui.habits = self.habits;
+                self.tray = Some(Hung::new(tray, ui));
+            }
+            (None, _) => self.tray = None,
+        }
+        self.orders.push(Order::Tray(plan));
+        Ok(())
     }
 
     fn close_popups(&mut self) {
@@ -547,6 +576,9 @@ impl<M: Clone + 'static> Program<M> {
         for entry in &mut self.windows {
             entry.ui.set_theme(theme);
         }
+        if let Some(tray) = &mut self.tray {
+            tray.ui.set_theme(Hung::<M>::theme(theme));
+        }
     }
 
     /// Changes the fonts of every window, and of those still to come.
@@ -554,6 +586,9 @@ impl<M: Clone + 'static> Program<M> {
         self.fonts.replace(fonts);
         for entry in &mut self.windows {
             entry.ui.fonts_changed();
+        }
+        if let Some(tray) = &mut self.tray {
+            tray.ui.fonts_changed();
         }
     }
 
@@ -590,6 +625,7 @@ impl<M: Clone + 'static> Program<M> {
         let answers = Answers { answers, held: Arc::clone(&held) };
         Ok(Self {
             windows: Vec::new(),
+            tray: None,
             last: 0,
             used: Vec::new(),
             focused: None,
@@ -690,6 +726,9 @@ impl<M: Clone + 'static> Program<M> {
             | Event::PointerLeft
             | Event::Wheel(..)
             | Event::Key(..) => {
+                if self.menu_elsewhere(Some(id), event) {
+                    return self.settle(app, moment);
+                }
                 let popup = self.windows.iter_mut().find(|entry| entry.ui.is_popup);
                 if let Some(popup) = popup.filter(|popup| popup.id != id) {
                     // It has the mouse and keyboard, but windows of ours still hear of them.
@@ -712,6 +751,77 @@ impl<M: Clone + 'static> Program<M> {
             ui.event(event);
         }
         self.settle(app, moment)
+    }
+
+    /// Gives input to the menu that is open in another window than `id`, or than the tray for `None`.
+    /// An open menu has the mouse and keyboard, but windows of ours still hear of them. False when
+    /// there is no such menu.
+    fn menu_elsewhere(&mut self, id: Option<WindowId>, event: Event) -> bool {
+        let others = self.windows.iter_mut().filter(|entry| Some(entry.id) != id);
+        let tray = self.tray.as_mut().filter(|_| id.is_some()).map(|tray| &mut tray.ui);
+        let mut others = others.map(|entry| &mut entry.ui).chain(tray);
+        let Some(ui) = others.find(|ui| ui.menu.is_some()) else {
+            return false;
+        };
+        ui.event_beside_menu(event);
+        true
+    }
+
+    /// Takes one event of the icon in the tray, which has this size.
+    ///
+    /// # Errors
+    /// Those of the application.
+    pub fn tray_event<A: App<Message = M>>(
+        &mut self,
+        app: &mut A,
+        event: Event,
+        size: Size,
+        moment: Option<Moment>,
+    ) -> Result<(), UiError> {
+        let is_input = matches!(event, Event::Pressed(..) | Event::Released(..) | Event::Wheel(..));
+        if is_input && self.menu_elsewhere(None, event) {
+            if let Some(tray) = &mut self.tray {
+                tray.let_go();
+            }
+            return self.settle(app, moment);
+        }
+        let popup = self.windows.iter_mut().find(|entry| entry.ui.is_popup);
+        if let Some(tray) = &mut self.tray {
+            match popup {
+                // A press elsewhere closes a popup window, and does nothing else.
+                Some(popup) if matches!(event, Event::Pressed(..)) => {
+                    tray.let_go();
+                    popup.ui.close_requested();
+                }
+                _ => {
+                    tray.ui.layout(size);
+                    tray.event(event, size);
+                }
+            }
+        }
+        self.settle(app, moment)
+    }
+
+    /// Takes one event of the menu of the icon in the tray.
+    ///
+    /// # Errors
+    /// Those of the application.
+    pub fn tray_popup_event<A: App<Message = M>>(
+        &mut self,
+        app: &mut A,
+        popup: PopupId,
+        event: Event,
+        moment: Option<Moment>,
+    ) -> Result<(), UiError> {
+        if let Some(tray) = &mut self.tray {
+            tray.ui.popup_event(popup, event);
+        }
+        self.settle(app, moment)
+    }
+
+    /// What keeps the menu and the tip of the icon in the tray.
+    pub fn tray(&mut self) -> Option<&mut Ui<M>> {
+        self.tray.as_mut().map(|tray| &mut tray.ui)
     }
 
     /// Takes one event of a menu of a window.
@@ -887,13 +997,17 @@ impl<M: Clone + 'static> Program<M> {
         for entry in &mut self.windows {
             entry.ui.advance(time);
         }
+        if let Some(tray) = &mut self.tray {
+            tray.ui.advance(time);
+        }
         self.settle(app, None)
     }
 
     /// How long until `advance` has something to do. `None` for never.
     #[must_use]
     pub fn next_due(&self) -> Option<Duration> {
-        self.windows.iter().filter_map(|entry| entry.ui.next_due()).min()
+        let tray = self.tray.as_ref().and_then(|tray| tray.ui.next_due());
+        self.windows.iter().filter_map(|entry| entry.ui.next_due()).chain(tray).min()
     }
 
     /// Has the application handle what other threads sent. True when there may be more.
@@ -928,6 +1042,10 @@ impl<M: Clone + 'static> Program<M> {
         self.now = moment;
         self.collect_asks();
         while !self.quit {
+            if let Some(tray) = &mut self.tray {
+                self.closed
+                    .extend(tray.ui.take_messages().into_iter().map(|message| (None, message)));
+            }
             if let Some((from, message)) = self.closed.pop_front() {
                 app.update(self, from, message)?;
             } else if let Some(entry) = self.windows.iter_mut().find(|e| e.ui.has_messages()) {

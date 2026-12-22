@@ -6,9 +6,10 @@ use std::collections::BTreeMap;
 use std::process::{Command, ExitCode};
 
 use paranoid_ui::{
-    Accept, Action, App, Button, Column, Dialog, DragEnd, Entry, Got, Grid, Id, Key, Label, Launch,
-    LaunchToken, List, ListRow, Menu, MenuItem, Offer, Options, Panel, Program, Progress, Rect,
-    Row, Size, TEXT, TabBar, TabId, Toggle, Ui, UiError, Want, Window, WindowId, run,
+    Accept, Action, App, Button, Column, Dialog, DragEnd, Entry, Got, Grid, Id, Image, KeepAlive,
+    Key, Label, Launch, LaunchToken, List, ListRow, Menu, MenuItem, Offer, Options, Panel, Program,
+    Progress, Rect, Row, Size, TEXT, TabBar, TabId, Toggle, Tray, Ui, UiError, Want, Window,
+    WindowId, run,
 };
 
 use rows::Rows;
@@ -79,6 +80,8 @@ type Search = (WindowId, Id<Entry<Message>>, Id<List<Message>>);
 struct Gallery {
     windows: BTreeMap<WindowId, Handles>,
     popup: Option<Search>,
+    /// While it has an icon in the tray.
+    keep: Option<KeepAlive>,
     renaming: Option<(WindowId, WindowId, Id<Entry<Message>>)>,
 }
 
@@ -283,6 +286,31 @@ impl Gallery {
     }
 }
 
+/// The icon in the panel, with `--tray`: a click opens the popup window.
+fn tray() -> Option<Tray<Message>> {
+    let menu = Menu::new()
+        .item(MenuItem::new("New Window", Message::NewWindow))
+        .separator()
+        .item(MenuItem::new("Quit", Message::Quit));
+    let tray = Tray::new("Gallery", disc(48)?)
+        .icon(disc(22)?)
+        .tip("The gallery of Paranoid UI")
+        .on_click(Message::Colours(Colours::Open))
+        .menu(menu);
+    Some(tray)
+}
+
+/// An amber disc on nothing.
+fn disc(side: i32) -> Option<Image> {
+    let far = |n: i32| n.saturating_mul(2).saturating_add(1).saturating_sub(side);
+    let places = (0..side).flat_map(|y| (0..side).map(move |x| (far(x), far(y))));
+    let pixels = places.map(|(x, y)| {
+        let distance = x.saturating_mul(x).saturating_add(y.saturating_mul(y));
+        if distance < side.saturating_mul(side) { [0xfe, 0xcb, 0x00, 0xff] } else { [0; 4] }
+    });
+    Image::new(Size::new(side, side), pixels.collect())
+}
+
 /// Starts this program again. A thread waits for it to end, or it would stay a zombie.
 fn start_another(token: LaunchToken) {
     let started = std::thread::Builder::new().spawn(move || {
@@ -409,6 +437,11 @@ fn main() -> ExitCode {
     let start = |program: &mut Program<Message>| {
         let mut gallery = Gallery::default();
         gallery.open(program)?;
+        if std::env::args().any(|arg| arg == "--tray") {
+            // The icon is there without a window too.
+            gallery.keep = Some(program.keep_alive());
+            program.set_tray(tray())?;
+        }
         Ok(gallery)
     };
     match run(Options::new("paranoid-ui-gallery"), start) {

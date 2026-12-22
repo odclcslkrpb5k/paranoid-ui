@@ -31,6 +31,23 @@ closes and finds windows; each window's widgets are a `Ui`, as before.
   default button, unless the widget with the keyboard uses it. Escape does what closing does, in
   windows that have a parent.
 
+## An icon in the tray
+
+```rust,ignore
+let tray = Tray::new("Jackstay", icon_48).icon(icon_22).on_click(Message::Show).menu(menu);
+program.set_tray(Some(tray))?;
+```
+
+- **Its messages** have no window as their source.
+- **To change it,** its menu or its tip, set it again. `None` takes it away.
+- **It keeps nothing running:** hold a `KeepAlive`, for the panel may start later, or never.
+- **The panel** decides on the size. Give the picture in a few sizes: one is scaled down if it must
+  be, and never up. If the panel ends, the icon is back when another starts.
+
+Tried with Xfce's panel 4.18.4 on Xvfb, with and without a compositor (2026-12-22): the picture, its
+clear corners, the tip, the menu, a popup window at a click, and the panel started again. The picture
+was also right in stalonetray, which has no opacity.
+
 ## Messages
 
 - **`from`** is the window whose widget sent it, and `None` for what a `Proxy` sent.

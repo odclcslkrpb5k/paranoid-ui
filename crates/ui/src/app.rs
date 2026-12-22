@@ -7,7 +7,7 @@ use std::time::Instant;
 use paranoid_ui_base::{Canvas, CanvasError, Desktop, Event, Got, Image, Rect, Size};
 use paranoid_ui_x11::{
     Asked, Display, DragNews, Error as WindowError, Incoming, Options as WindowOptions, Popup,
-    Side, WindowId as Shown,
+    Side, TrayLook, WindowId as Shown,
 };
 
 use crate::clipboard::ClipboardAsk;
@@ -17,6 +17,7 @@ use crate::launch::{Launch, VARIABLES};
 use crate::menu::PopupId;
 use crate::program::{App, Moment, Opening, Order, Program, WindowId};
 use crate::theme::{CLASSIC, Theme};
+use crate::tray::TrayPlan;
 use crate::tree::UiError;
 use crate::ui::Ui;
 
@@ -92,9 +93,12 @@ struct Frame {
     /// The size asked for, for a window the user cannot resize.
     fixed: Option<Size>,
     smallest: Size,
-    /// Its menus, outermost first.
-    popups: Vec<(PopupId, Shown, Canvas)>,
+    popups: Popups,
 }
+
+/// The menus of a window or of the icon in the tray, outermost first, or its tip.
+#[derive(Default)]
+struct Popups(Vec<(PopupId, Shown, Canvas)>);
 
 /// Everything on the screen.
 struct Screen {
@@ -105,6 +109,8 @@ struct Screen {
     font: Option<FontChoice>,
     chosen: FontChoice,
     frames: BTreeMap<WindowId, Frame>,
+    /// The icon in the tray, once a panel shows it, with its menus.
+    tray: Option<(Shown, Popups)>,
     /// The windows that wait for the clipboard, by the number their question got here.
     reads: BTreeMap<u64, (WindowId, u64)>,
     last_read: u64,
@@ -125,9 +131,7 @@ impl Screen {
             Order::Open(id, opening) => self.open(id, opening)?,
             Order::Close(id) => {
                 if let Some(frame) = self.frames.remove(&id) {
-                    for (_, popup, _) in frame.popups.into_iter().rev() {
-                        self.display.close(popup)?;
-                    }
+                    frame.popups.close(&mut self.display)?;
                     self.display.close(frame.shown)?;
                 }
             }
@@ -162,6 +166,16 @@ impl Screen {
                 self.dragged = panel.zip(picture).map(|(panel, picture)| (panel, picture, true));
             }
             Order::Give(request, bytes) => self.display.give(request, bytes)?,
+            Order::Tray(plan) => {
+                let class = self.class.clone();
+                if plan.is_none()
+                    && let Some((_, popups)) = self.tray.take()
+                {
+                    popups.close(&mut self.display)?;
+                }
+                let look = plan.map(|TrayPlan { title, icons }| TrayLook { title, class, icons });
+                self.display.set_tray(look)?;
+            }
             Order::Launch(number, Launch { starting, announced, moment }) => {
                 let starting = announced.then_some(&starting);
                 let id = self.display.launch(starting, moment.map(Moment::time))?;
@@ -269,7 +283,7 @@ impl Screen {
         })?;
         let canvas = Canvas::new(self.display.size(shown))?;
         let fixed = (!resizable).then_some(size);
-        let frame = Frame { shown, canvas, fixed, smallest: min_size, popups: Vec::new() };
+        let frame = Frame { shown, canvas, fixed, smallest: min_size, popups: Popups::default() };
         self.frames.insert(id, frame);
         Ok(())
     }
@@ -303,32 +317,63 @@ impl Screen {
             let damage = ui.paint(&mut frame.canvas);
             display.present(frame.shown, &frame.canvas, damage)?;
         }
-        frame.show_popups(display, ui)
+        frame.popups.show(frame.shown, display, ui)
+    }
+
+    /// Follows the icon in the tray, which comes and goes with the panel, and shows its menu.
+    fn draw_tray<M: Clone + 'static>(&mut self, ui: Option<&mut Ui<M>>) -> Result<(), RunError> {
+        let now = self.display.tray();
+        let Some(ui) = ui else {
+            return Ok(());
+        };
+        let shown = now.map(|(shown, _)| shown);
+        if self.tray.as_ref().map(|tray| tray.0) != shown {
+            // What was open by the old one is not to come back by the new.
+            ui.dismiss_menu();
+            ui.tip_left();
+            if let Some((_, popups)) = self.tray.take() {
+                popups.close(&mut self.display)?;
+            }
+            self.tray = shown.map(|shown| (shown, Popups::default()));
+        }
+        if let (Some((shown, size)), Some((_, popups))) = (now, &mut self.tray) {
+            ui.layout(size);
+            popups.show(shown, &mut self.display, ui)?;
+        }
+        Ok(())
     }
 }
 
-impl Frame {
+impl Popups {
+    fn close(self, display: &mut Display) -> Result<(), RunError> {
+        for (_, popup, _) in self.0.into_iter().rev() {
+            display.close(popup)?;
+        }
+        Ok(())
+    }
+
     /// Opens and closes popups until they are what `ui` wants, and draws them.
-    fn show_popups<M: Clone + 'static>(
+    fn show<M: Clone + 'static>(
         &mut self,
+        shown: Shown,
         display: &mut Display,
         ui: &mut Ui<M>,
     ) -> Result<(), RunError> {
         let plans = ui.popups();
         // The innermost first: a popup never outlives the one it belongs to.
-        while let Some(&(id, window, _)) = self.popups.last() {
+        while let Some(&(id, window, _)) = self.0.last() {
             if plans.iter().any(|plan| plan.id == id) {
                 break;
             }
             display.close(window)?;
-            self.popups.pop();
+            self.0.pop();
         }
         for plan in plans {
-            if self.popups.iter().any(|popup| popup.0 == plan.id) {
+            if self.0.iter().any(|popup| popup.0 == plan.id) {
                 continue;
             }
-            let find = |id| self.popups.iter().find(|popup| popup.0 == id).map(|popup| popup.1);
-            let parent = plan.parent.map_or(Some(self.shown), find).unwrap_or(self.shown);
+            let find = |id| self.0.iter().find(|popup| popup.0 == id).map(|popup| popup.1);
+            let parent = plan.parent.map_or(Some(shown), find).unwrap_or(shown);
             let opens = if plan.beside { Side::Beside } else { Side::Below };
             let popup = Popup {
                 parent,
@@ -338,15 +383,17 @@ impl Frame {
                 size: plan.size,
             };
             let Some(window) = display.open_popup(&popup)? else {
-                // Another program holds the mouse or keyboard: there can be no menu now.
+                // Another program holds the mouse or keyboard: there can be no menu now. Or the panel is gone, and the tray
+                // with it.
                 ui.dismiss_menu();
+                ui.hide_tip();
                 return Ok(());
             };
             let size = display.size(window);
             ui.popup_resized(plan.id, size);
-            self.popups.push((plan.id, window, Canvas::new(size)?));
+            self.0.push((plan.id, window, Canvas::new(size)?));
         }
-        for (id, window, canvas) in &mut self.popups {
+        for (id, window, canvas) in &mut self.0 {
             if display.ready(*window) {
                 if canvas.size() != display.size(*window) {
                     *canvas = Canvas::new(display.size(*window))?;
@@ -387,6 +434,7 @@ pub fn run<A: App>(
         class,
         icon,
         frames: BTreeMap::new(),
+        tray: None,
         reads: BTreeMap::new(),
         last_read: 0,
         dragged: None,
@@ -423,6 +471,7 @@ pub fn run<A: App>(
                 screen.draw(id, ui)?;
             }
         }
+        screen.draw_tray(program.tray())?;
         screen.draw_dragged()?;
         // A layout may have sent messages.
         program.settle(&mut app, None)?;
@@ -469,9 +518,21 @@ fn take_events<A: App>(
                     Event::Key(..) | Event::Pressed(..) | Event::Released(..) | Event::Wheel(..)
                 );
                 let moment = is_input.then(|| Moment::new(screen.display.input()));
+                let find = |popups: &Popups| {
+                    popups.0.iter().find(|popup| popup.1 == shown).map(|popup| popup.0)
+                };
+                if let Some((icon, size)) = screen.display.tray()
+                    && icon == shown
+                {
+                    program.tray_event(app, event, size, moment)?;
+                    continue;
+                }
+                if let Some(popup) = screen.tray.as_ref().and_then(|(_, popups)| find(popups)) {
+                    program.tray_popup_event(app, popup, event, moment)?;
+                    continue;
+                }
                 let frame = screen.frames.iter().find_map(|(&id, frame)| {
-                    let popup = frame.popups.iter().find(|popup| popup.1 == shown);
-                    let popup = popup.map(|popup| popup.0);
+                    let popup = find(&frame.popups);
                     (frame.shown == shown || popup.is_some()).then_some((id, popup))
                 });
                 match frame {

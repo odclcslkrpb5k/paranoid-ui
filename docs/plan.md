@@ -91,12 +91,9 @@ Its session's requirements, in [quoin.md](quoin.md), set the order.
 - **M3.5, for its switch, done:** drag and drop in and out ([drag.md](drag.md)), launch tokens with
   startup notification ([windows.md](windows.md)), tips, text to select and not edit, letters to
   press with Alt.
-- **M4, Jackstay, done but for its tray icon:** number fields, grids, a ready list, popup windows
-  opened by a key from anywhere ([windows.md](windows.md)). Written from its code of 2026-12-21; its
+- **M4, Jackstay, done:** number fields, grids, a ready list, popup windows opened by a key from
+  anywhere, an icon in the tray ([windows.md](windows.md)). Written from its code of 2026-12-21; its
   session has not reviewed them.
-- **A tray icon** is what Jackstay has from GTK's D-Bus code and nobody here has yet. Open: a tray
-  icon of X11's own (XEmbed), which Xfce's panel hosts and needs no new dependency, or D-Bus
-  (StatusNotifierItem), which Wayland would need, and which nobody has written for us.
 - **M5, Galley:** a file dialog, text that wraps and mixes styles.
 
 ## Known gaps
@@ -109,6 +106,8 @@ Its session's requirements, in [quoin.md](quoin.md), set the order.
 - The desktop's choices for smoothing and hinting text are not followed. With light hinting, GTK's
   usual, a few letters are a pixel wider there.
 - No accessibility interface.
-- A picture is drawn at its own size only: nothing scales one yet.
+- Pictures can be made smaller (`Image::fitted`), and no widget does it by itself.
+- The tray icon is X11's own kind (XEMBED; owner, 2026-12-22). Wayland will need the D-Bus kind, and
+  the interface would do for both.
 - No fuzz target in the gate (TS-16): damaged fonts are attacked by an ignored test, run by hand
   ([panics.md](panics.md)). Fonts are parsed in the application's process, where a panic is contained.

@@ -59,6 +59,9 @@ plant_guard_ignored() { sed -i 's/self.held.count.load(Ordering::Acquire) > 0/se
 plant_late_window_takes_keyboard() { sed -i 's/None => Asked::Nobody,/None => Asked::Start,/' crates/ui/src/app.rs; }
 plant_handle_of_another_window() { sed -i 's/slot.node.as_mut().filter(|_| slot.generation == raw.generation)/slot.node.as_mut().filter(|_| slot.generation >= raw.generation)/' crates/ui/src/tree.rs; }
 plant_wheel_loses_its_rest() { sed -i 's/axis.rest = parts - whole;/axis.rest = 0.0 * (parts - whole);/' crates/x11/src/wheel.rs; }
+plant_tray_icon_names_no_size() { sed -i 's/let hints = WmSizeHints { min_size: least, /let hints = WmSizeHints { base_size: least, /' crates/x11/src/tray.rs; }
+plant_menu_deaf_to_other_windows() { sed -i 's/let Some(ui) = others.find(|ui| ui.menu.is_some()) else {/let Some(ui) = others.find(|ui| ui.menu.is_some() \&\& ui.is_popup) else {/' "$program"; }
+plant_clear_pixels_colour_a_small_image() { sed -i 's/let (weight, alpha) = (tall \* wide, f64::from(a));/let (weight, alpha) = (tall * wide, f64::from(a).max(1.0));/' crates/base/src/image.rs; }
 plant_popup_keys_go_astray() { sed -i 's/let is_held = self.grab(id, Shared { mouse: true, keys: false })?;/let is_held = self.grab(id, Shared { mouse: true, keys: true })?;/' "$window"; }
 plant_window_stays_too_small() { sed -i 's/fixed.unwrap_or_else(|| now.max(min))/fixed.unwrap_or_else(|| now.max(now))/' "$window"; }
 plant_number_past_its_range() { sed -i 's/number.value = to.clamp(number.least, number.most);/number.value = to.clamp(number.least, number.most.max(9999));/' crates/ui/src/number.rs; }

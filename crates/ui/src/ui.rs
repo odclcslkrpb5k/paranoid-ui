@@ -706,7 +706,7 @@ impl<M: Clone + 'static> Ui<M> {
     }
 
     /// Takes an event in the window while a menu is open. False when the window needs it too.
-    fn event_beside_menu(&mut self, event: Event) -> bool {
+    pub(crate) fn event_beside_menu(&mut self, event: Event) -> bool {
         match event {
             // The press that closes a menu does nothing else.
             Event::Pressed(..) => self.dismiss_menu(),
