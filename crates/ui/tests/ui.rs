@@ -306,11 +306,11 @@ fn closing_asks_the_application_if_it_wants_to_be_asked() {
     let mut desk = Desk::new();
     desk.ui.on_close(Clicked("close"));
     desk.ui.event(Event::CloseRequested);
-    assert!(!desk.ui.quitting());
+    assert!(!desk.ui.closing());
     assert_eq!(desk.ui.take_messages(), [Clicked("close")]);
     let mut plain = Desk::new();
     plain.ui.event(Event::CloseRequested);
-    assert!(plain.ui.quitting());
+    assert!(plain.ui.closing());
 }
 
 #[test]

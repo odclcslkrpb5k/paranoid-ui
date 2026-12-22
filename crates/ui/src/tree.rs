@@ -1,8 +1,10 @@
-//! The widgets of a window, in one vector. A handle is an index and the generation of its slot, so
+//! The widgets of a window, in one vector. A handle is an index and a number no other widget of the
+//! program ever has, so
 //! one kept after its widget was removed finds nothing, never another widget.
 
 use std::fmt;
 use std::marker::PhantomData;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use paranoid_ui_base::{Rect, Size};
 
@@ -10,6 +12,10 @@ use crate::widget::Kind;
 
 /// Containers inside containers. It bounds the recursion of layout and drawing.
 pub(crate) const MAX_DEPTH: u8 = 32;
+
+/// The number of the next widget. Every window counts on from it, so that a handle of one window
+/// finds nothing in another.
+static NEXT: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Raw {
@@ -141,13 +147,15 @@ impl<M> Tree<M> {
             natural: Size::default(),
             rect: Rect::default(),
         };
+        let generation = NEXT.fetch_add(1, Ordering::Relaxed);
         let index = self.free.pop().unwrap_or(self.slots.len());
         let raw = if let Some(slot) = self.slots.get_mut(index) {
             slot.node = Some(node);
-            Raw { index, generation: slot.generation }
+            slot.generation = generation;
+            Raw { index, generation }
         } else {
-            self.slots.push(Slot { generation: 0, node: Some(node) });
-            Raw { index, generation: 0 }
+            self.slots.push(Slot { generation, node: Some(node) });
+            Raw { index, generation }
         };
         if let Some(parent) = parent.and_then(|parent| self.get_mut(parent)) {
             parent.children.push(raw);
@@ -167,7 +175,6 @@ impl<M> Tree<M> {
             let slot = self.slots.get_mut(raw.index).filter(|s| s.generation == raw.generation);
             if let Some(slot) = slot {
                 doomed.extend(slot.node.take().into_iter().flat_map(|node| node.children));
-                slot.generation = slot.generation.saturating_add(1);
                 self.free.push(raw.index);
             }
         }

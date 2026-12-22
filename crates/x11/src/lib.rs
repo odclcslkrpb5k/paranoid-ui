@@ -13,6 +13,6 @@ mod place;
 mod selection;
 mod surface;
 
-pub use display::{Display, Incoming, Options, Popup, WindowId};
+pub use display::{Asked, Display, Incoming, Options, Popup, WindowId};
 pub use error::Error;
 pub use place::Side;

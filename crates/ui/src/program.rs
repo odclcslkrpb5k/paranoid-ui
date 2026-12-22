@@ -1,0 +1,704 @@
+//! A program and its windows: which there are, what belongs to what, who hears of what, and when it
+//! all ends. `docs/windows.md` says why it is as it is. It knows no window system: it gives orders,
+//! and is told what happened, so a test needs no display.
+
+use std::collections::{BTreeMap, VecDeque};
+use std::fmt;
+use std::io::{ErrorKind, Read, Write};
+use std::os::fd::{AsFd, BorrowedFd};
+use std::os::unix::net::UnixStream;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::time::Duration;
+
+use paranoid_ui_base::{Event, Got, Size};
+
+use crate::clipboard::ClipboardAsk;
+use crate::fonts::{Fonts, SharedFonts};
+use crate::menu::PopupId;
+use crate::theme::Theme;
+use crate::tree::UiError;
+use crate::ui::Ui;
+
+/// Messages of other threads handled between two frames, so that a flood of them cannot keep the
+/// windows from drawing.
+const MESSAGES_PER_FRAME: usize = 256;
+
+/// An application: its state, and what each message does to it.
+pub trait App {
+    /// What a click or another thread can ask for. Usually an enum.
+    type Message: Clone + 'static;
+
+    /// Handles one message. `from` is the window whose widget sent it, or that has closed when it is
+    /// the message of `Window::on_closed`. For what another thread sent it is `None`.
+    ///
+    /// # Errors
+    /// An error ends the program: `run` returns it.
+    fn update(
+        &mut self,
+        program: &mut Program<Self::Message>,
+        from: Option<WindowId>,
+        message: Self::Message,
+    ) -> Result<(), UiError>;
+}
+
+/// Names a window. No two windows of a program ever have the same.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct WindowId(u64);
+
+/// Something the user did, for the window system to tell a window they are waiting for from one that
+/// pushes itself forward.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Moment(u32);
+
+impl Moment {
+    pub(crate) const fn new(time: u32) -> Self {
+        Self(time)
+    }
+
+    /// One for a test, which has no window system to get it from. In a program it means nothing.
+    #[must_use]
+    pub const fn for_tests(time: u32) -> Self {
+        Self(time)
+    }
+
+    pub(crate) const fn time(self) -> u32 {
+        self.0
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Bond {
+    Follows,
+    Belongs,
+}
+
+/// A window to open.
+#[derive(Clone, Debug)]
+pub struct Window<M> {
+    title: String,
+    size: Size,
+    resizable: bool,
+    bond: Option<(WindowId, Bond)>,
+    modal: bool,
+    on_close: Option<M>,
+    on_closed: Option<M>,
+    moment: Option<Moment>,
+}
+
+impl<M> Window<M> {
+    #[must_use]
+    pub fn new(title: impl Into<String>) -> Self {
+        Self {
+            title: title.into(),
+            size: Size::default(),
+            resizable: true,
+            bond: None,
+            modal: false,
+            on_close: None,
+            on_closed: None,
+            moment: None,
+        }
+    }
+
+    /// The first size. Each side is at least what the widgets need, which is also the smallest the
+    /// window may become.
+    #[must_use]
+    pub const fn size(mut self, size: Size) -> Self {
+        self.size = size;
+        self
+    }
+
+    /// The user cannot change the size. It still grows and shrinks with what the widgets need.
+    #[must_use]
+    pub const fn fixed(mut self) -> Self {
+        self.resizable = false;
+        self
+    }
+
+    /// Stays above another window, and closes with it. If that one is closed already, this one does
+    /// not open.
+    #[must_use]
+    pub const fn follows(mut self, window: WindowId) -> Self {
+        self.bond = Some((window, Bond::Follows));
+        self
+    }
+
+    /// Stays above another window, but stays open without it.
+    #[must_use]
+    pub const fn belongs_to(mut self, window: WindowId) -> Self {
+        self.bond = Some((window, Bond::Belongs));
+        self
+    }
+
+    /// The window that this one follows takes no input meanwhile. Without `follows` it does nothing.
+    #[must_use]
+    pub const fn modal(mut self) -> Self {
+        self.modal = true;
+        self
+    }
+
+    /// The message when the user asks to close it. Without one, it closes.
+    #[must_use]
+    pub fn on_close(mut self, message: M) -> Self {
+        self.on_close = Some(message);
+        self
+    }
+
+    /// The message once it is gone, whoever closed it. It comes exactly once, unless the program
+    /// quits first.
+    #[must_use]
+    pub fn on_closed(mut self, message: M) -> Self {
+        self.on_closed = Some(message);
+        self
+    }
+
+    /// Says what the user did that this window is the answer to, so that it gets the keyboard. Only
+    /// needed when the answer took another thread: see `Program::moment`.
+    #[must_use]
+    pub const fn answers(mut self, moment: Option<Moment>) -> Self {
+        self.moment = moment;
+        self
+    }
+}
+
+/// Something for the window system to do.
+#[derive(Debug)]
+pub enum Order {
+    Open(WindowId, Opening),
+    Close(WindowId),
+    /// Its parent is gone.
+    Orphan(WindowId),
+    /// Bring it to the front, with the keyboard.
+    Raise(WindowId, Option<Moment>),
+    /// Tell the user that something waits there.
+    Attention(WindowId),
+    Clipboard(WindowId, ClipboardAsk),
+}
+
+/// How a window opens.
+#[derive(Clone, Debug)]
+pub struct Opening {
+    pub title: String,
+    /// The least size to open with: it is never smaller than `min_size`.
+    pub size: Size,
+    pub min_size: Size,
+    pub resizable: bool,
+    pub parent: Option<WindowId>,
+    pub modal: bool,
+    /// What the user did that it answers.
+    pub moment: Option<Moment>,
+    /// It is one of the first windows of a program just started. Unless it is, or answers something,
+    /// it is not to take the keyboard.
+    pub at_start: bool,
+}
+
+struct Held {
+    count: AtomicUsize,
+    wake: UnixStream,
+}
+
+impl Held {
+    /// A full pipe means that the program has not woken since the last byte: it will. A closed one
+    /// means that it is ending.
+    fn wake(&self) {
+        match (&self.wake).write(&[0]) {
+            Ok(_) | Err(_) => {}
+        }
+    }
+}
+
+/// Keeps the program running without a window for as long as it exists. A thread that panics drops
+/// its own too.
+pub struct KeepAlive(Arc<Held>);
+
+impl fmt::Debug for KeepAlive {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("KeepAlive")
+    }
+}
+
+impl KeepAlive {
+    fn new(held: &Arc<Held>) -> Self {
+        held.count.fetch_add(1, Ordering::Relaxed);
+        Self(Arc::clone(held))
+    }
+}
+
+impl Clone for KeepAlive {
+    fn clone(&self) -> Self {
+        Self::new(&self.0)
+    }
+}
+
+impl Drop for KeepAlive {
+    fn drop(&mut self) {
+        // Release, for `finished` to see every message sent before this.
+        self.0.count.fetch_sub(1, Ordering::Release);
+        self.0.wake();
+    }
+}
+
+/// Sends messages to the program from other threads. Work that waits, on a file or the network,
+/// belongs on a thread that has one of these.
+pub struct Proxy<M> {
+    messages: Sender<M>,
+    held: Arc<Held>,
+}
+
+impl<M> Clone for Proxy<M> {
+    fn clone(&self) -> Self {
+        Self { messages: self.messages.clone(), held: Arc::clone(&self.held) }
+    }
+}
+
+impl<M> fmt::Debug for Proxy<M> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Proxy")
+    }
+}
+
+/// The program has ended. It holds the message that was not delivered.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Ended<M>(pub M);
+
+impl<M> Proxy<M> {
+    /// Hands the application a message. `update` gets it with no window as its source.
+    ///
+    /// # Errors
+    /// When the program has ended. The thread should end.
+    pub fn send(&self, message: M) -> Result<(), Ended<M>> {
+        self.messages.send(message).map_err(|back| Ended(back.0))?;
+        self.held.wake();
+        Ok(())
+    }
+}
+
+struct Entry<M> {
+    id: WindowId,
+    ui: Ui<M>,
+    bond: Option<(WindowId, Bond)>,
+    modal: bool,
+    on_closed: Option<M>,
+}
+
+/// The windows of a program, and what it has of its own. `update` is given it.
+pub struct Program<M> {
+    /// Oldest first.
+    windows: Vec<Entry<M>>,
+    last: u64,
+    /// The most recently used first. Some may be closed.
+    used: Vec<WindowId>,
+    focused: Option<WindowId>,
+    fonts: SharedFonts,
+    theme: Theme,
+    orders: Vec<Order>,
+    /// The messages of windows that have closed.
+    closed: VecDeque<(WindowId, M)>,
+    /// What the user did that is being handled.
+    now: Option<Moment>,
+    /// What they did that a read of the clipboard answers.
+    reads: BTreeMap<(WindowId, u64), Moment>,
+    messages: Sender<M>,
+    inbox: Receiver<M>,
+    held: Arc<Held>,
+    woken: UnixStream,
+    /// Something has been handled already.
+    started: bool,
+    quit: bool,
+}
+
+impl<M> fmt::Debug for Program<M> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let windows: Vec<_> = self.windows.iter().map(|entry| entry.id).collect();
+        f.debug_struct("Program").field("windows", &windows).finish_non_exhaustive()
+    }
+}
+
+/// What an application does with it.
+impl<M: Clone + 'static> Program<M> {
+    /// Opens a window that `build` fills, and returns its name with what `build` returned. `None`
+    /// when it follows a window that has closed: an answer that came too late.
+    ///
+    /// It gets the keyboard if it answers something the user did: a message from a widget, or from
+    /// what was pasted. For the answer of another thread, see `Window::answers`.
+    ///
+    /// # Errors
+    /// Those of `build`. There is no window then.
+    pub fn open<T>(
+        &mut self,
+        window: Window<M>,
+        build: impl FnOnce(&mut Ui<M>) -> Result<T, UiError>,
+    ) -> Result<Option<(WindowId, T)>, UiError> {
+        let Window { title, size, resizable, bond, modal, on_close, on_closed, moment } = window;
+        let bond = match bond {
+            Some((parent, Bond::Follows)) if !self.is_open(parent) => return Ok(None),
+            Some((parent, Bond::Belongs)) if !self.is_open(parent) => None,
+            bond => bond,
+        };
+        let mut ui = Ui::with_shared(self.fonts.clone(), self.theme)?;
+        if let Some(message) = on_close {
+            ui.on_close(message);
+        }
+        ui.escape_closes(bond.is_some());
+        let made = build(&mut ui)?;
+        let min_size = ui.natural_size();
+        self.last = self.last.saturating_add(1);
+        let id = WindowId(self.last);
+        let modal = modal && matches!(bond, Some((_, Bond::Follows)));
+        let parent = bond.map(|(parent, _)| parent);
+        if modal && let Some(parent) = parent.and_then(|parent| self.window(parent)) {
+            parent.dismiss_menu();
+            parent.end_presses();
+        }
+        let moment = moment.or(self.now);
+        let at_start = !self.started;
+        let opening = Opening { title, size, min_size, resizable, parent, modal, moment, at_start };
+        self.orders.push(Order::Open(id, opening));
+        self.windows.push(Entry { id, ui, bond, modal, on_closed });
+        self.used.push(id);
+        Ok(Some((id, made)))
+    }
+
+    /// The widgets of a window, or `None` once it is closed.
+    pub fn window(&mut self, id: WindowId) -> Option<&mut Ui<M>> {
+        self.windows.iter_mut().find(|entry| entry.id == id).map(|entry| &mut entry.ui)
+    }
+
+    #[must_use]
+    pub fn is_open(&self, id: WindowId) -> bool {
+        self.windows.iter().any(|entry| entry.id == id)
+    }
+
+    /// The open windows, oldest first.
+    #[must_use]
+    pub fn windows(&self) -> Vec<WindowId> {
+        self.windows.iter().map(|entry| entry.id).collect()
+    }
+
+    /// Closes a window, and before it every window that follows it. What it had asked of the
+    /// clipboard is still done; messages of its widgets not yet handled are dropped.
+    pub fn close(&mut self, id: WindowId) {
+        // Those that follow a window opened after it, so none is met twice.
+        let followers = self.windows.iter().filter(|e| e.bond == Some((id, Bond::Follows)));
+        let followers: Vec<WindowId> = followers.map(|entry| entry.id).collect();
+        for follower in followers.into_iter().rev() {
+            self.close(follower);
+        }
+        let Some(at) = self.windows.iter().position(|entry| entry.id == id) else {
+            return;
+        };
+        self.collect_asks();
+        let entry = self.windows.remove(at);
+        self.used.retain(|&used| used != id);
+        self.focused = self.focused.filter(|&focused| focused != id);
+        self.reads.retain(|(window, _), _| *window != id);
+        for child in &mut self.windows {
+            if child.bond == Some((id, Bond::Belongs)) {
+                child.bond = None;
+                child.ui.escape_closes(false);
+                self.orders.push(Order::Orphan(child.id));
+            }
+        }
+        self.orders.push(Order::Close(id));
+        self.closed.extend(entry.on_closed.map(|message| (id, message)));
+    }
+
+    /// The window with the keyboard, if one of this program's has it.
+    #[must_use]
+    pub const fn focused(&self) -> Option<WindowId> {
+        self.focused
+    }
+
+    /// The open window that had the keyboard last, or else the oldest.
+    #[must_use]
+    pub fn last_used(&self) -> Option<WindowId> {
+        self.used.first().copied()
+    }
+
+    /// What the user did that the message being handled comes from. Give it to a thread whose answer
+    /// is to open a window: `Window::answers`.
+    #[must_use]
+    pub const fn moment(&self) -> Option<Moment> {
+        self.now
+    }
+
+    /// Tells the user that something waits in a window, without bringing it forward.
+    pub fn demand_attention(&mut self, id: WindowId) {
+        if self.is_open(id) {
+            self.orders.push(Order::Attention(id));
+        }
+    }
+
+    /// Changes the look of every window, and of those still to come.
+    pub fn set_theme(&mut self, theme: Theme) {
+        self.theme = theme;
+        for entry in &mut self.windows {
+            entry.ui.set_theme(theme);
+        }
+    }
+
+    #[must_use]
+    pub fn proxy(&self) -> Proxy<M> {
+        Proxy { messages: self.messages.clone(), held: Arc::clone(&self.held) }
+    }
+
+    /// Keeps the program running without a window until the guard is dropped. It ends once there is
+    /// neither a window nor a guard, and every message sent before the last guard went is handled.
+    #[must_use]
+    pub fn keep_alive(&self) -> KeepAlive {
+        KeepAlive::new(&self.held)
+    }
+
+    /// Ends the program now, whatever is open. No more messages are handled, `on_closed` among them.
+    pub const fn quit(&mut self) {
+        self.quit = true;
+    }
+}
+
+/// Driving it: `run` does this for a window system, and a test does it without one.
+impl<M: Clone + 'static> Program<M> {
+    /// # Errors
+    /// When the system has no pipe to wake the program with.
+    pub fn new(fonts: Fonts, theme: Theme) -> std::io::Result<Self> {
+        let (wake, woken) = UnixStream::pair()?;
+        for end in [&wake, &woken] {
+            end.set_nonblocking(true)?;
+        }
+        let (messages, inbox) = channel();
+        Ok(Self {
+            windows: Vec::new(),
+            last: 0,
+            used: Vec::new(),
+            focused: None,
+            fonts: SharedFonts::new(fonts),
+            theme,
+            orders: Vec::new(),
+            closed: VecDeque::new(),
+            now: None,
+            reads: BTreeMap::new(),
+            messages,
+            inbox,
+            held: Arc::new(Held { count: AtomicUsize::new(0), wake }),
+            woken,
+            started: false,
+            quit: false,
+        })
+    }
+
+    /// Readable when another thread has something for the program.
+    pub(crate) fn woken(&self) -> BorrowedFd<'_> {
+        self.woken.as_fd()
+    }
+
+    /// Takes note of having been woken. What for is found out afterwards, so nothing is missed.
+    pub(crate) fn drain(&self) -> std::io::Result<()> {
+        let mut bytes = [0; 256];
+        loop {
+            match (&self.woken).read(&mut bytes) {
+                Ok(0) => return Ok(()),
+                Ok(_) => {}
+                Err(why) if why.kind() == ErrorKind::Interrupted => {}
+                Err(why) if why.kind() == ErrorKind::WouldBlock => return Ok(()),
+                Err(why) => return Err(why),
+            }
+        }
+    }
+
+    /// The window that has to be dealt with before this one takes input: the newest that is modal
+    /// to it, or what is modal to that.
+    fn blocked_by(&self, id: WindowId) -> Option<WindowId> {
+        let is_over = |entry: &&Entry<M>| entry.modal && entry.bond == Some((id, Bond::Follows));
+        let over = self.windows.iter().rfind(is_over)?.id;
+        Some(self.blocked_by(over).unwrap_or(over))
+    }
+
+    /// Takes one event of a window, and has the application handle all that comes of it. `moment` is
+    /// given when the user did something.
+    ///
+    /// # Errors
+    /// Those of the application.
+    pub fn event<A: App<Message = M>>(
+        &mut self,
+        app: &mut A,
+        id: WindowId,
+        event: Event,
+        moment: Option<Moment>,
+    ) -> Result<(), UiError> {
+        if !self.is_open(id) {
+            return Ok(());
+        }
+        match event {
+            Event::Active(true) => {
+                self.focused = Some(id);
+                self.used.retain(|&used| used != id);
+                self.used.insert(0, id);
+            }
+            Event::Active(false) => self.focused = self.focused.filter(|&focused| focused != id),
+            Event::Pressed(..)
+            | Event::Released(..)
+            | Event::PointerMoved(_)
+            | Event::Wheel(..)
+            | Event::Key(..) => {
+                if let Some(front) = self.blocked_by(id) {
+                    if matches!(event, Event::Pressed(..)) {
+                        self.orders.push(Order::Raise(front, moment));
+                    }
+                    return Ok(());
+                }
+            }
+            // The window manager's button works all the same, and closes both.
+            Event::CloseRequested | Event::Resized(_) | Event::Exposed(_) => {}
+        }
+        if let Some(ui) = self.window(id) {
+            ui.event(event);
+        }
+        self.settle(app, moment)
+    }
+
+    /// Takes one event of a menu of a window.
+    ///
+    /// # Errors
+    /// Those of the application.
+    pub fn popup_event<A: App<Message = M>>(
+        &mut self,
+        app: &mut A,
+        id: WindowId,
+        popup: PopupId,
+        event: Event,
+        moment: Option<Moment>,
+    ) -> Result<(), UiError> {
+        if let Some(ui) = self.window(id) {
+            ui.popup_event(popup, event);
+        }
+        self.settle(app, moment)
+    }
+
+    /// Hands over what a window's `ClipboardAsk::Read` brought. It still answers what the user did.
+    ///
+    /// # Errors
+    /// Those of the application.
+    pub fn clipboard_answer<A: App<Message = M>>(
+        &mut self,
+        app: &mut A,
+        id: WindowId,
+        number: u64,
+        got: Got,
+    ) -> Result<(), UiError> {
+        let moment = self.reads.remove(&(id, number));
+        if let Some(ui) = self.window(id) {
+            ui.clipboard_answer(number, got);
+        }
+        self.settle(app, moment)
+    }
+
+    /// Moves the clock of every window on.
+    ///
+    /// # Errors
+    /// Those of the application.
+    pub fn advance<A: App<Message = M>>(
+        &mut self,
+        app: &mut A,
+        time: Duration,
+    ) -> Result<(), UiError> {
+        for entry in &mut self.windows {
+            entry.ui.advance(time);
+        }
+        self.settle(app, None)
+    }
+
+    /// How long until `advance` has something to do. `None` for never.
+    #[must_use]
+    pub fn next_due(&self) -> Option<Duration> {
+        self.windows.iter().filter_map(|entry| entry.ui.next_due()).min()
+    }
+
+    /// Has the application handle what other threads sent. True when there may be more.
+    ///
+    /// # Errors
+    /// Those of the application.
+    pub fn take_inbox<A: App<Message = M>>(&mut self, app: &mut A) -> Result<bool, UiError> {
+        for _ in 0..MESSAGES_PER_FRAME {
+            if self.quit {
+                return Ok(false);
+            }
+            let Ok(message) = self.inbox.try_recv() else {
+                return Ok(false);
+            };
+            app.update(self, None, message)?;
+            self.settle(app, None)?;
+        }
+        Ok(true)
+    }
+
+    /// Has the application handle every message there is, and closes what asked to be closed. What
+    /// that causes is handled too.
+    ///
+    /// # Errors
+    /// Those of the application.
+    pub fn settle<A: App<Message = M>>(
+        &mut self,
+        app: &mut A,
+        moment: Option<Moment>,
+    ) -> Result<(), UiError> {
+        self.started = true;
+        self.now = moment;
+        self.collect_asks();
+        while !self.quit {
+            if let Some((id, message)) = self.closed.pop_front() {
+                app.update(self, Some(id), message)?;
+            } else if let Some(entry) = self.windows.iter_mut().find(|e| e.ui.has_messages()) {
+                let id = entry.id;
+                for message in entry.ui.take_messages() {
+                    // An earlier one may have closed it.
+                    if self.is_open(id) && !self.quit {
+                        app.update(self, Some(id), message)?;
+                        self.collect_asks();
+                    }
+                }
+            } else if let Some(entry) = self.windows.iter().find(|entry| entry.ui.closing()) {
+                self.close(entry.id);
+            } else {
+                break;
+            }
+            self.collect_asks();
+        }
+        self.now = None;
+        Ok(())
+    }
+
+    /// Takes what the windows want of the clipboard, and notes what the user did that it answers.
+    fn collect_asks(&mut self) {
+        for entry in &mut self.windows {
+            for ask in entry.ui.take_clipboard_asks() {
+                if let (ClipboardAsk::Read(number, ..), Some(moment)) = (&ask, self.now) {
+                    self.reads.insert((entry.id, *number), moment);
+                }
+                self.orders.push(Order::Clipboard(entry.id, ask));
+            }
+        }
+    }
+
+    /// What the window system has to do, in order.
+    #[must_use]
+    pub fn take_orders(&mut self) -> Vec<Order> {
+        std::mem::take(&mut self.orders)
+    }
+
+    pub(crate) const fn has_orders(&self) -> bool {
+        !self.orders.is_empty()
+    }
+
+    /// Whether anything keeps the program from ending: a window or a guard. Ask before `take_inbox`,
+    /// and end only if that then finds nothing: what was sent before the last guard went is there.
+    #[must_use]
+    pub fn is_held(&self) -> bool {
+        !self.windows.is_empty() || self.held.count.load(Ordering::Acquire) > 0
+    }
+
+    #[must_use]
+    pub const fn quitting(&self) -> bool {
+        self.quit
+    }
+}

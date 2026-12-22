@@ -55,9 +55,12 @@ Wayland equivalent.
   it.
 - **The frame shared with the server is given back** after a second without a change. It is as large as
   the window. The canvas stays, for drawing only what changed.
-- **Speed on the owner's desktop,** measured by Quoin's session against its GTK 3 version (100,000
-  names, xfwm4, medians): a wheel step reached the screen in 1.9 ms against 18.8, and maximised in 8.5
-  against 47.
+- **What is left is mostly the canvas,** 8 MB for a maximised window. Giving that back after a long idle
+  too, and painting again when the server asks, is the next step if one is needed.
+- **Measured on the owner's desktop** by Quoin's session (2026-12-22, medians, taking turns with its GTK 3
+  version, whose figure is first). Memory with 1,000 files: 9.4 and 3.0 MB, maximised 9.5 and 9.5; with
+  one Chinese name 11.1 and 5.2, maximised 11.2 and 11.7. A wheel step with 100,000 files reached the
+  screen in 19.3 and 1.8 ms, maximised 51 and 7.3. The trial had no toolbar, menus or icons.
 
 ## Where the look comes from
 
@@ -80,16 +83,18 @@ Its session's requirements, in [quoin.md](quoin.md), set the order.
 
 - **M2, a file view, done:** the drawn view with its scrollbar, PNG images, font fallback, widths of
   100,000 names, timers, menus within menus, the clipboard.
-- **M2.5, a usable trial of Quoin:** a program that outlives its windows, several of them, dialogs.
-  Quoin's session reviews the shape before it is built.
-- **M3, the rest of the window:** tabs, a path bar, a grid, progress, an information bar, drag and
-  drop in and out (XDND), everything in Quoin's window tests.
+- **M2.5, windows, done:** several windows, dialogs, a program that outlives them
+  ([windows.md](windows.md)), text that wraps.
+- **M3, for Quoin's first usable version,** in its order: tabs, a progress bar, an information bar,
+  touchpad scrolling, the desktop's font and size.
+- **M3.5, for its switch:** drag and drop in and out (XDND), launch tokens and startup notification,
+  tooltips, text to select and not edit, tabs that move and scroll, underlined letters in dialogs.
 - **M4, Jackstay:** a number field, a list, popup windows with grabs.
 - **M5, Galley:** a file dialog, text that wraps and mixes styles.
 
 ## Known gaps
 
-- One window per program. What it copied is gone when it ends, unless a clipboard manager keeps it.
+- What a program copied is gone when it ends, unless a clipboard manager keeps it.
 - The wheel counts whole steps: a touchpad's fractions need XInput 2.
 - No dead keys or input methods; the first users do not need them (owner, 2026-12-22). Legacy keysyms outside Latin-1 type nothing.
 - No kerning, no right-to-left text.

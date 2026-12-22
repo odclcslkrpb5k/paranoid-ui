@@ -192,7 +192,7 @@ impl<M: Clone + 'static> Ui<M> {
         };
         let (rect, inside) = (*rect, host.inside);
         let response =
-            call(&mut *host.view, &attention.context(&self.theme, inside), &mut self.fonts);
+            call(&mut *host.view, &attention.context(&self.theme, inside), &mut self.fonts.get());
         let scroll = host.view.scroll();
         if let Some(bar) = &mut host.bar
             && bar.scroll != scroll

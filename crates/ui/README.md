@@ -10,13 +10,14 @@ paranoid-ui = { git = "https://github.com/odclcslkrpb5k/paranoid-ui", rev = "<fu
 ## A whole program
 
 ```rust,no_run
-use paranoid_ui::{App, Button, Entry, Id, Label, Options, Row, RunError, Ui, UiError, run};
+use paranoid_ui::{
+    App, Button, Entry, Id, Label, Options, Program, Row, RunError, UiError, Window, WindowId, run,
+};
 
 /// Everything that can happen.
 #[derive(Clone)]
 enum Message {
     Greet,
-    Quit,
 }
 
 /// The application's state, with a handle to each widget it needs again.
@@ -28,33 +29,42 @@ struct Hello {
 impl App for Hello {
     type Message = Message;
 
-    fn update(&mut self, ui: &mut Ui<Message>, message: Message) -> Result<(), UiError> {
+    fn update(
+        &mut self,
+        program: &mut Program<Message>,
+        from: Option<WindowId>,
+        message: Message,
+    ) -> Result<(), UiError> {
+        // The window may have closed by the time an answer comes: that is no error.
+        let Some(ui) = from.and_then(|id| program.window(id)) else {
+            return Ok(());
+        };
         match message {
             Message::Greet => {
                 let greeting = format!("Hello, {}.", ui.get(self.name)?.text());
                 ui.set_text(self.status, &greeting)
-            }
-            Message::Quit => {
-                ui.quit();
-                Ok(())
             }
         }
     }
 }
 
 fn main() -> Result<(), RunError> {
-    run(Options::new("Hello", "hello"), |ui, _proxy| {
-        let root = ui.root();
-        let row = ui.add(root, Row::new())?;
-        ui.add(row, Label::new("Name"))?;
-        let name = ui.add_expanding(row, Entry::new().on_submit(Message::Greet))?;
-        let status = ui.add(root, Label::new("Type a name."))?;
-        let row = ui.add(root, Row::new())?;
-        ui.add_expanding(row, Label::default())?; // Pushes the buttons to the right.
-        ui.add(row, Button::new("Greet", Message::Greet))?;
-        ui.add(row, Button::new("Quit", Message::Quit))?;
-        ui.focus(name)?;
-        Ok(Hello { name, status })
+    run(Options::new("hello"), |program| {
+        let opened = program.open(Window::new("Hello"), |ui| {
+            let root = ui.root();
+            let row = ui.add(root, Row::new())?;
+            ui.add(row, Label::new("Name"))?;
+            let name = ui.add_expanding(row, Entry::new().on_submit(Message::Greet))?;
+            let status = ui.add(root, Label::new("Type a name."))?;
+            let row = ui.add(root, Row::new())?;
+            ui.add_expanding(row, Label::default())?; // Pushes the buttons to the right.
+            ui.add(row, Button::new("Greet", Message::Greet))?;
+            ui.add(row, Button::new("Close", Message::Greet).closes())?;
+            ui.focus(name)?;
+            Ok(Hello { name, status })
+        })?;
+        // Only a window that follows a closed one does not open.
+        opened.map(|(_, hello)| hello).ok_or(UiError::Gone)
     })
 }
 ```
@@ -64,8 +74,14 @@ fn main() -> Result<(), RunError> {
 - **Coming from GTK:** there are no signals, no `Rc<RefCell<...>>` and no `clone!`. A widget is
   given the message it sends; `update` is the only place that handles one.
 - **Handles** are `Copy`. One whose widget was removed gives `UiError::Gone`.
-- **Never block in `update`.** Start a thread, give it a clone of the `Proxy` that `build` receives,
-  and `send` the result back as a message. `send` fails once the window has closed: end the thread.
+- **Never block in `update`.** Start a thread, give it a `program.proxy()`, and `send` the result back
+  as a message. `send` fails once the program has ended: end the thread.
+- **Windows:** `program.open` at any time, from any message. `Window::follows` closes with another,
+  `belongs_to` outlives it, `modal` blocks it. `Dialog` makes the common kind.
+- **The program ends** with its last window. A `program.keep_alive()` guard held by a job keeps it
+  running without one. `program.quit()` ends it at once.
+- **A window takes the keyboard** when it answers what the user did. If a thread was in between, give
+  it `program.moment()` and hand that back to `Window::answers`.
 - **The program's own changes send no messages.** `set_text` on an entry does not cause its
   `on_change`, so there are no loops to guard against.
 - **Menus:** build a `Menu` and hand it to `ui.open_menu` or `ui.open_menu_by`. Each item sends a
@@ -74,7 +90,7 @@ fn main() -> Result<(), RunError> {
   only when asked for. `ui.paste(Want::text(), Message::Pasted)` answers later, with a message. What
   comes is from another program: believe nothing about it.
 - **Radio toggles** directly inside one container are one group.
-- **`on_close`** asks before closing; without it the program ends. **`on_key`** sees the keys no
+- **`on_close`** asks before closing; without it the window closes. `Window::on_closed` tells that it has. **`on_key`** sees the keys no
   widget used.
 - **The window** is never smaller than what its widgets need.
 - **Themes** are values: `Options::theme` at the start, `Ui::set_theme` while running. The default,

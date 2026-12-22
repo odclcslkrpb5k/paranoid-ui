@@ -4,8 +4,9 @@ paranoid-ui 11
 paranoid-ui-base 0
 paranoid-ui-base::canvas 13
 paranoid-ui-gallery::bin/bench 0
+paranoid-ui-gallery::bin/latecomer 0
 paranoid-ui-gallery::bin/paranoid-ui-gallery 0
-paranoid-ui-gallery::window 10
+paranoid-ui-gallery::window 13
 paranoid-ui-image 0
 paranoid-ui-image::png 3
 paranoid-ui-text 6
@@ -14,5 +15,6 @@ paranoid-ui-text::font 8
 paranoid-ui-x11 10
 paranoid-ui-x11::clipboard 7
 paranoid-ui::menu 16
+paranoid-ui::program 14
 paranoid-ui::ui 22
 paranoid-ui::view 18

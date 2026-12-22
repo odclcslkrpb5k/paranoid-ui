@@ -16,9 +16,9 @@ use x11rb::protocol::Event as X;
 use x11rb::protocol::randr::ConnectionExt as _;
 use x11rb::protocol::shm::ConnectionExt as _;
 use x11rb::protocol::xproto::{
-    Atom, AtomEnum, ClientMessageEvent, ConnectionExt as _, CreateGCAux, CreateWindowAux,
-    EventMask, Gcontext, GrabMode, GrabStatus, Gravity, ImageOrder, KeyButMask, NotifyDetail,
-    NotifyMode, PropMode, Screen, Timestamp, VisualClass, WindowClass,
+    Atom, AtomEnum, ClientMessageEvent, ConfigureWindowAux, ConnectionExt as _, CreateGCAux,
+    CreateWindowAux, EventMask, Gcontext, GrabMode, GrabStatus, Gravity, ImageOrder, KeyButMask,
+    NotifyDetail, NotifyMode, PropMode, Screen, Timestamp, VisualClass, WindowClass,
 };
 use x11rb::rust_connection::RustConnection;
 use x11rb::wrapper::ConnectionExt as _;
@@ -39,6 +39,12 @@ x11rb::atom_manager! {
         _NET_WM_PID,
         _NET_WM_ICON,
         _NET_WM_WINDOW_TYPE,
+        _NET_WM_WINDOW_TYPE_DIALOG,
+        _NET_WM_STATE,
+        _NET_WM_STATE_MODAL,
+        _NET_WM_STATE_DEMANDS_ATTENTION,
+        _NET_WM_USER_TIME,
+        _NET_ACTIVE_WINDOW,
         _NET_WM_WINDOW_TYPE_POPUP_MENU,
         UTF8_STRING,
     }
@@ -56,6 +62,23 @@ pub struct Options {
     pub size: Size,
     pub min_size: Size,
     pub icon: Option<Image>,
+    pub resizable: bool,
+    /// The window it stays above.
+    pub parent: Option<WindowId>,
+    /// Its parent takes no input meanwhile.
+    pub modal: bool,
+    pub asked: Asked,
+}
+
+/// Why a window opens, for the window manager to decide whether it gets the keyboard.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Asked {
+    /// The program was just started. The window manager knows best what the user did for that.
+    Start,
+    /// It answers the input at this time, as `Display::input` gave it.
+    Input(u32),
+    /// No input asked for it: it is not to take the keyboard.
+    Nobody,
 }
 
 /// How a popup opens: a window with no frame, that holds the mouse and keyboard until it closes.
@@ -192,7 +215,32 @@ impl Display {
             let name = self.atoms._NET_WM_ICON;
             connection.change_property32(replace, id.0, name, number, &words)?;
         }
-        self.set_min_size(id, options.min_size)?;
+        // 0 says that no input asked for the window (EWMH, _NET_WM_USER_TIME).
+        let input = match options.asked {
+            Asked::Start => None,
+            Asked::Input(time) => Some(time),
+            Asked::Nobody => Some(0),
+        };
+        if let Some(input) = input {
+            let name = self.atoms._NET_WM_USER_TIME;
+            connection.change_property32(replace, id.0, name, number, &[input])?;
+        }
+        if let Some(parent) = options.parent {
+            let (name, window) = (AtomEnum::WM_TRANSIENT_FOR, AtomEnum::WINDOW);
+            connection.change_property32(replace, id.0, name, window, &[parent.0])?;
+            let (name, kind) =
+                (self.atoms._NET_WM_WINDOW_TYPE, self.atoms._NET_WM_WINDOW_TYPE_DIALOG);
+            connection.change_property32(replace, id.0, name, atom, &[kind])?;
+        }
+        if options.modal {
+            let (name, state) = (self.atoms._NET_WM_STATE, self.atoms._NET_WM_STATE_MODAL);
+            connection.change_property32(replace, id.0, name, atom, &[state])?;
+        }
+        self.set_hints(
+            id,
+            options.min_size,
+            (!options.resizable).then_some(options.size.max(options.min_size)),
+        )?;
         self.set_title(id, &options.title)
     }
 
@@ -292,17 +340,71 @@ impl Display {
         Ok(())
     }
 
-    /// Asks the window manager not to make the window smaller.
+    /// Asks the window manager not to make the window smaller than `min`. With `fixed` the window
+    /// becomes that size, and the user cannot change it.
     ///
     /// # Errors
     /// When the connection is lost.
-    pub fn set_min_size(&self, id: WindowId, min: Size) -> Result<(), Error> {
+    pub fn set_sizes(&self, id: WindowId, min: Size, fixed: Option<Size>) -> Result<(), Error> {
+        self.set_hints(id, min, fixed)?;
+        if let Some(size) = fixed {
+            let (w, h) = (side(size.w()).max(1), side(size.h()).max(1));
+            let change = ConfigureWindowAux::new().width(u32::from(w)).height(u32::from(h));
+            self.connection.configure_window(id.0, &change)?;
+        }
+        Ok(())
+    }
+
+    fn set_hints(&self, id: WindowId, min: Size, fixed: Option<Size>) -> Result<(), Error> {
+        let pair = |size: Size| (size.w().max(1), size.h().max(1));
         let hints = x11rb::properties::WmSizeHints {
-            min_size: Some((min.w().max(1), min.h().max(1))),
+            min_size: Some(pair(fixed.unwrap_or(min))),
+            max_size: fixed.map(pair),
             ..Default::default()
         };
         hints.set_normal_hints(&self.connection, id.0)?;
         Ok(())
+    }
+
+    /// The window's parent is gone: it is a window of its own now.
+    ///
+    /// # Errors
+    /// When the connection is lost.
+    pub fn orphan(&self, id: WindowId) -> Result<(), Error> {
+        self.connection.delete_property(id.0, AtomEnum::WM_TRANSIENT_FOR.into())?;
+        Ok(())
+    }
+
+    /// Asks the window manager to bring a window to the front and give it the keyboard.
+    ///
+    /// # Errors
+    /// When the connection is lost.
+    pub fn raise(&self, id: WindowId, input: Option<u32>) -> Result<(), Error> {
+        // 1 says that an application asks, and not a task bar.
+        self.ask_manager(id, self.atoms._NET_ACTIVE_WINDOW, [1, input.unwrap_or(0), 0, 0, 0])
+    }
+
+    /// Asks the window manager to show that something waits in a window.
+    ///
+    /// # Errors
+    /// When the connection is lost.
+    pub fn demand_attention(&self, id: WindowId) -> Result<(), Error> {
+        // 1 adds the state (EWMH, _NET_WM_STATE), and the other asks for an application.
+        let state = self.atoms._NET_WM_STATE_DEMANDS_ATTENTION;
+        self.ask_manager(id, self.atoms._NET_WM_STATE, [1, state, 0, 1, 0])
+    }
+
+    fn ask_manager(&self, id: WindowId, what: Atom, data: [u32; 5]) -> Result<(), Error> {
+        let message = ClientMessageEvent::new(32, id.0, what, data);
+        let to = EventMask::SUBSTRUCTURE_NOTIFY | EventMask::SUBSTRUCTURE_REDIRECT;
+        self.connection.send_event(false, self.root, to, message)?;
+        Ok(())
+    }
+
+    /// When the user last did something, by the server's clock.
+    #[must_use]
+    pub const fn input(&self) -> u32 {
+        self.input
     }
 
     /// Beeps, or whatever the desktop does instead.
@@ -450,13 +552,13 @@ impl Display {
                 return Ok(None);
             }
             X::KeyPress(e) => {
-                self.input = e.time;
+                self.used(e.event, e.time)?;
                 let key = self.keymap.key(e.detail, e.state.into());
                 (e.event, key.map(|(key, held)| Event::Key(key, held)))
             }
             X::MotionNotify(e) => (e.event, Some(Event::PointerMoved(at(e.event_x, e.event_y)))),
             X::ButtonPress(e) => {
-                self.input = e.time;
+                self.used(e.event, e.time)?;
                 let (at, held) = (at(e.event_x, e.event_y), modifiers(e.state));
                 let event = match e.detail {
                     // Up and left, then down and right.
@@ -467,6 +569,7 @@ impl Display {
                 (e.event, event)
             }
             X::ButtonRelease(e) => {
+                self.used(e.event, e.time)?;
                 let at = at(e.event_x, e.event_y);
                 (e.event, button(e.detail).map(|b| Event::Released(at, b)))
             }
@@ -475,6 +578,18 @@ impl Display {
         // An event may still come for a window that has just been closed.
         let is_open = self.windows.contains_key(&window);
         Ok(event.filter(|_| is_open).map(|event| (window, event)))
+    }
+
+    /// Notes the user's input, for the window manager too: it lets a new window take the keyboard
+    /// only from one used no later than what the new one answers.
+    fn used(&mut self, window: u32, time: Timestamp) -> Result<(), Error> {
+        self.input = time;
+        if self.windows.get(&window).is_some_and(|surface| !surface.is_popup) {
+            let (name, kind) = (self.atoms._NET_WM_USER_TIME, AtomEnum::CARDINAL);
+            let replace = PropMode::REPLACE;
+            self.connection.change_property32(replace, window, name, kind, &[time])?;
+        }
+        Ok(())
     }
 
     fn resized(&mut self, window: u32, size: Size) -> Option<Event> {

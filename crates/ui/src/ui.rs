@@ -12,7 +12,7 @@ use paranoid_ui_base::{
 
 use crate::clipboard::{ClipboardAsk, Reader};
 use crate::entry::Outcome;
-use crate::fonts::Fonts;
+use crate::fonts::{Fonts, SharedFonts};
 use crate::host::{Hold, Timer};
 use crate::layout::{arrange, measure};
 use crate::menu::{Open, menu_of};
@@ -54,7 +54,7 @@ struct Click {
 pub struct Ui<M> {
     pub(crate) tree: Tree<M>,
     pub(crate) root: Raw,
-    pub(crate) fonts: Fonts,
+    pub(crate) fonts: SharedFonts,
     pub(crate) theme: Theme,
     /// Counts changes of the theme.
     pub(crate) look: u64,
@@ -93,7 +93,10 @@ pub struct Ui<M> {
     on_key: Option<OnKey<M>>,
     on_button: Option<OnButton<M>>,
     title: Option<String>,
-    quit: bool,
+    closing: bool,
+    /// What Enter presses when nothing else wants it.
+    default: Option<Raw>,
+    escape_closes: bool,
 }
 
 impl<M> fmt::Debug for Ui<M> {
@@ -113,6 +116,10 @@ impl<M: Clone + 'static> Ui<M> {
     /// # Errors
     /// Never in practice: an empty tree has room for its first widget.
     pub fn with_theme(fonts: Fonts, theme: Theme) -> Result<Self, UiError> {
+        Self::with_shared(SharedFonts::new(fonts), theme)
+    }
+
+    pub(crate) fn with_shared(fonts: SharedFonts, theme: Theme) -> Result<Self, UiError> {
         let mut tree = Tree::new();
         let root = tree.add(None, Kind::Column(Column::new()), false)?;
         Ok(Self {
@@ -148,7 +155,9 @@ impl<M: Clone + 'static> Ui<M> {
             on_key: None,
             on_button: None,
             title: None,
-            quit: false,
+            closing: false,
+            default: None,
+            escape_closes: false,
         })
     }
 
@@ -335,15 +344,34 @@ impl<M: Clone + 'static> Ui<M> {
         self.on_button = Some(Box::new(message));
     }
 
-    /// Ends the program once the current message is handled.
-    pub const fn quit(&mut self) {
-        self.quit = true;
+    /// Closes this window once the messages of its widgets are handled.
+    pub const fn close(&mut self) {
+        self.closing = true;
     }
 
-    /// Whether `quit` was called.
+    /// Whether the window is to close.
     #[must_use]
-    pub const fn quitting(&self) -> bool {
-        self.quit
+    pub const fn closing(&self) -> bool {
+        self.closing
+    }
+
+    /// The button that Enter presses, unless the widget with the keyboard uses Enter itself. It has a
+    /// dark edge.
+    ///
+    /// # Errors
+    /// When the widget was removed.
+    pub fn set_default(&mut self, button: Id<Button<M>>) -> Result<(), UiError> {
+        self.get(button)?;
+        for raw in [self.default, Some(button.raw)].into_iter().flatten() {
+            self.redraw(raw);
+        }
+        self.default = Some(button.raw);
+        Ok(())
+    }
+
+    /// Whether Escape does what closing the window does, when nothing else wants it.
+    pub(crate) const fn escape_closes(&mut self, closes: bool) {
+        self.escape_closes = closes;
     }
 }
 
@@ -354,7 +382,7 @@ impl<M: Clone + 'static> Ui<M> {
         if let Some(size) = self.natural {
             return size;
         }
-        let inside = measure(&mut self.tree, &mut self.fonts, &self.theme, self.root);
+        let inside = measure(&mut self.tree, &mut self.fonts.get(), &self.theme, self.root);
         let size = inside.grow(self.theme.panel_padding.into());
         self.natural = Some(size);
         size
@@ -371,7 +399,8 @@ impl<M: Clone + 'static> Ui<M> {
             self.stale = false;
             self.natural_size();
             let inside = Rect::of(size).inset(self.theme.panel_padding.into());
-            let moved = arrange(&mut self.tree, &mut self.fonts, &self.theme, self.root, inside);
+            let moved =
+                arrange(&mut self.tree, &mut self.fonts.get(), &self.theme, self.root, inside);
             self.damage = self.damage.union(moved);
         }
         self.lay_out_views();
@@ -382,7 +411,7 @@ impl<M: Clone + 'static> Ui<M> {
         if let Some((raw, Node { kind: Kind::Entry(entry), rect, .. })) =
             self.focus.and_then(|raw| self.tree.get_mut(raw).map(|node| (raw, node)))
         {
-            let to = scroll(&mut self.fonts.regular, &self.theme, entry, *rect);
+            let to = scroll(&mut self.fonts.get().regular, &self.theme, entry, *rect);
             if entry.scroll != to {
                 entry.scroll = to;
                 self.redraw(raw);
@@ -405,11 +434,12 @@ impl<M: Clone + 'static> Ui<M> {
             capture: self.capture,
             pointer: self.pointer,
             bar: self.hold.map(|hold| (hold.raw, hold.part)),
+            default: self.default,
         };
         let Self { tree, fonts, theme, root, .. } = self;
         canvas.clipped(damage, |canvas| {
             canvas.fill(damage, theme.face);
-            paint(tree, fonts, theme, canvas, *root, state, true);
+            paint(tree, &mut fonts.get(), theme, canvas, *root, state, true);
         });
         damage
     }
@@ -424,11 +454,6 @@ impl<M: Clone + 'static> Ui<M> {
     #[must_use]
     pub const fn has_messages(&self) -> bool {
         !self.messages.is_empty()
-    }
-
-    /// Whether something waits to be taken: messages, or asks of the clipboard.
-    pub(crate) fn has_work(&self) -> bool {
-        self.has_messages() || !self.asks.is_empty() || self.quit
     }
 
     /// Whether a view asked for a beep since the last call.
@@ -467,10 +492,14 @@ impl<M: Clone + 'static> Ui<M> {
                     self.tell(raw, ViewEvent::Focus(active));
                 }
             }
-            Event::CloseRequested => match &self.on_close {
-                Some(message) => self.messages.push(message.clone()),
-                None => self.quit = true,
-            },
+            Event::CloseRequested => self.close_requested(),
+        }
+    }
+
+    fn close_requested(&mut self) {
+        match &self.on_close {
+            Some(message) => self.messages.push(message.clone()),
+            None => self.closing = true,
         }
     }
 
@@ -601,8 +630,17 @@ impl<M: Clone + 'static> Ui<M> {
         if self.focus.is_some_and(|raw| self.key_to(raw, key, held)) {
             return;
         }
-        let message = self.on_key.as_ref().and_then(|on_key| on_key(key, held));
-        self.messages.extend(message);
+        if let Some(message) = self.on_key.as_ref().and_then(|on_key| on_key(key, held)) {
+            self.messages.push(message);
+        } else if held != Modifiers::default() {
+            // A shortcut nobody has.
+        } else if key == Key::Enter {
+            if let Some(default) = self.default.filter(|&raw| self.tree.usable(raw)) {
+                self.activate(default);
+            }
+        } else if key == Key::Escape && self.escape_closes {
+            self.close_requested();
+        }
     }
 
     /// Offers a key to a widget. False when it has no use for it.
@@ -699,7 +737,10 @@ impl<M: Clone + 'static> Ui<M> {
             return;
         };
         match &node.kind {
-            Kind::Button(Button { message, .. }) => self.messages.push(message.clone()),
+            Kind::Button(Button { message, closes, .. }) => {
+                self.messages.push(message.clone());
+                self.closing |= closes;
+            }
             Kind::Toggle(toggle) => {
                 let on = toggle.style == ToggleStyle::Radio || !toggle.on;
                 if on != toggle.on {
@@ -749,7 +790,7 @@ impl<M: Clone + 'static> Ui<M> {
         let (mut before, mut place) = (0_i32, 0);
         for stop in entry.line.stops() {
             let shown = entry.shown(text.get(..stop).unwrap_or_default());
-            let here = self.fonts.regular.width(&shown);
+            let here = self.fonts.get().regular.width(&shown);
             // Past the middle of a character is after it.
             if before.saturating_add(here.saturating_sub(before) / 2) > goal {
                 break;

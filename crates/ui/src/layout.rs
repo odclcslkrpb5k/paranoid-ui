@@ -17,7 +17,7 @@ pub(crate) fn measure<M>(tree: &mut Tree<M>, fonts: &mut Fonts, theme: &Theme, r
         Kind::Label(label) => {
             let font = if label.bold { &mut fonts.bold } else { &mut fonts.regular };
             let line = font.line_height();
-            label.text.split('\n').fold(Size::default(), |size, text| {
+            label.lines(font).iter().fold(Size::default(), |size, text| {
                 Size::new(size.w().max(font.width(text)), size.h().saturating_add(line))
             })
         }

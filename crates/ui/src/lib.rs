@@ -2,12 +2,14 @@
 
 mod app;
 mod clipboard;
+mod dialog;
 mod entry;
 mod fonts;
 mod host;
 mod layout;
 mod menu;
 mod paint;
+mod program;
 mod scrollbar;
 pub mod theme;
 mod tree;
@@ -15,8 +17,9 @@ mod ui;
 mod view;
 mod widget;
 
-pub use app::{App, Closed, Options, Proxy, RunError, run};
+pub use app::{Options, RunError, run};
 pub use clipboard::ClipboardAsk;
+pub use dialog::Dialog;
 pub use fonts::{FontFiles, Fonts, FontsError};
 pub use menu::{Menu, MenuItem, PopupId, PopupPlan};
 pub use paranoid_ui_base::{
@@ -24,6 +27,9 @@ pub use paranoid_ui_base::{
     Point, Rect, Selection, Size, TEXT, Want,
 };
 pub use paranoid_ui_image::{ImageError, from_png};
+pub use program::{
+    App, Ended, KeepAlive, Moment, Opening, Order, Program, Proxy, Window, WindowId,
+};
 pub use theme::Theme;
 pub use tree::{Id, UiError};
 pub use ui::{EntryId, ToggleId, Ui};

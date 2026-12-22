@@ -59,7 +59,7 @@ fn wait_for<T>(what: &str, mut ready: impl FnMut() -> Option<T>) -> T {
 impl Screen {
     fn start(extra: &[&str]) -> Self {
         let mut server = Command::new("Xvfb")
-            .args(["-displayfd", "1", "-screen", "0", "700x600x24", "-nolisten", "tcp"])
+            .args(["-displayfd", "1", "-screen", "0", "700x800x24", "-nolisten", "tcp"])
             .args(extra)
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -228,8 +228,8 @@ fn menus_open_in_windows_of_their_own_and_hold_the_mouse() {
     right_click(80, 420);
     let menu = wait_for("a menu", || popups(&screen).first().copied());
     assert_eq!((menu.1, menu.2), (81, 421));
-    // The third line from the bottom opens another beside it, after a rest.
-    let sort = menu.2 + menu.4 - 60;
+    // "Sort By" opens another beside it, after a rest.
+    let sort = menu.2 + menu.4 - 135;
     screen.fake(MOTION_NOTIFY_EVENT, 0, 100, sort - 20);
     screen.fake(MOTION_NOTIFY_EVENT, 0, 110, sort - 20);
     let beside = wait_for("a menu in the menu", || popups(&screen).get(1).copied());
@@ -258,6 +258,91 @@ fn menus_open_in_windows_of_their_own_and_hold_the_mouse() {
     screen.key(0xff52);
     screen.key(0xff0d);
     assert!(screen.ended().success());
+}
+
+/// The windows with this title.
+#[expect(clippy::unwrap_used, reason = "a test helper: a panic is the failure")]
+fn titled(x: &RustConnection, root: u32, name: &str) -> Vec<u32> {
+    let children = x.query_tree(root).unwrap().reply().unwrap().children;
+    children.into_iter().filter(|&window| title(x, window) == name).collect()
+}
+
+/// One of a window's properties, as numbers.
+#[expect(clippy::unwrap_used, reason = "a test helper: a panic is the failure")]
+fn numbers(x: &RustConnection, window: u32, name: &str) -> Vec<u32> {
+    let name = x.intern_atom(false, name.as_bytes()).unwrap().reply().unwrap().atom;
+    let property = x.get_property(false, window, name, AtomEnum::ANY, 0, 99).unwrap();
+    property.reply().unwrap().value32().map(Iterator::collect).unwrap_or_default()
+}
+
+#[test]
+fn a_dialog_says_whose_it_is_and_closes_with_the_keyboard() {
+    let screen = Screen::start(&[]);
+    screen.fake(MOTION_NOTIFY_EVENT, 0, 80, 420);
+    screen.fake(4, 3, 0, 0);
+    screen.fake(5, 3, 0, 0);
+    wait_for("a menu", || popups(&screen).first().copied());
+    // "a" is the first letter of "About...".
+    screen.key(0x61);
+    screen.key(0xff0d);
+    let dialog = wait_for("a dialog", || titled(&screen.x, screen.root, "About the Gallery").pop());
+    assert_eq!(numbers(&screen.x, dialog, "WM_TRANSIENT_FOR"), [screen.window]);
+    assert_eq!(numbers(&screen.x, dialog, "_NET_WM_STATE").len(), 1, "modal");
+    assert_ne!(numbers(&screen.x, dialog, "_NET_WM_USER_TIME"), [0], "the user asked for it");
+    let first = numbers(&screen.x, screen.window, "_NET_WM_USER_TIME");
+    assert_ne!(first, [0], "nor may the first window be kept from the keyboard");
+    assert_eq!(numbers(&screen.x, dialog, "_NET_WM_PID"), [screen.gallery.id()]);
+    let hints = numbers(&screen.x, dialog, "WM_NORMAL_HINTS");
+    assert_eq!(hints.get(5..7), hints.get(7..9), "one size: {hints:?}");
+    let size = screen.x.get_geometry(dialog).unwrap().reply().unwrap();
+    assert_eq!(hints.get(5), Some(&u32::from(size.width)));
+    // It is over the gallery window, and nothing gets through to that.
+    screen.x.set_input_focus(InputFocus::PARENT, dialog, 0_u32).unwrap();
+    screen.key(0xff1b);
+    let gone = || titled(&screen.x, screen.root, "About the Gallery").is_empty().then_some(());
+    wait_for("it to close", gone);
+}
+
+/// Starts the program that has no window at first.
+#[expect(clippy::unwrap_used, reason = "a test helper: a panic is the failure")]
+fn latecomer(screen: &Screen) -> Child {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_latecomer"));
+    let display = std::fs::read(format!("/proc/{}/environ", screen.gallery.id())).unwrap();
+    let display = String::from_utf8_lossy(&display).into_owned();
+    let display = display.split('\0').find_map(|entry| entry.strip_prefix("DISPLAY=")).unwrap();
+    command.env("DISPLAY", display).stdout(Stdio::piped()).spawn().unwrap()
+}
+
+#[test]
+fn a_program_without_a_window_opens_one_for_a_worker_and_ends_with_it() {
+    let screen = Screen::start(&[]);
+    let mut program = latecomer(&screen);
+    sleep(Duration::from_millis(400));
+    assert!(program.try_wait().unwrap().is_none(), "it runs without a window");
+    assert_eq!(titled(&screen.x, screen.root, "Late"), [0; 0]);
+    let late = wait_for("its window", || titled(&screen.x, screen.root, "Late").pop());
+    let time = numbers(&screen.x, late, "_NET_WM_USER_TIME");
+    assert_eq!(time, [0], "nobody asked: it is not to take the keyboard");
+    let atom = |name: &[u8]| screen.x.intern_atom(false, name).unwrap().reply().unwrap().atom;
+    let data = [atom(b"WM_DELETE_WINDOW"), 0, 0, 0, 0];
+    let message = ClientMessageEvent::new(32, late, atom(b"WM_PROTOCOLS"), data);
+    screen.x.send_event(false, late, EventMask::NO_EVENT, message).unwrap();
+    screen.x.sync().unwrap();
+    let status = wait_for("the end", || program.try_wait().unwrap());
+    assert!(status.success());
+}
+
+#[test]
+fn a_lost_server_ends_a_program_without_a_window_and_stops_it_properly() {
+    let mut screen = Screen::start(&[]);
+    let mut program = latecomer(&screen);
+    sleep(Duration::from_millis(300));
+    screen.server.kill().unwrap();
+    let status = wait_for("the end", || program.try_wait().unwrap());
+    assert_eq!(status.code(), Some(3), "`run` returned, and its caller chose how to end");
+    let mut said = String::new();
+    std::io::Read::read_to_string(&mut program.stdout.take().unwrap(), &mut said).unwrap();
+    assert_eq!(said, "stopped\n", "the application was dropped");
 }
 
 /// How many frames the program shares with the server now.
@@ -299,12 +384,12 @@ fn every_right_click_brings_a_menu() {
 #[test]
 fn a_menu_stays_on_the_screen() {
     let screen = Screen::start(&[]);
-    let change = x11rb::protocol::xproto::ConfigureWindowAux::new().x(500).y(100);
+    let change = x11rb::protocol::xproto::ConfigureWindowAux::new().x(500).y(250);
     screen.x.configure_window(screen.window, &change).unwrap();
-    screen.fake(MOTION_NOTIFY_EVENT, 0, 690, 520);
+    screen.fake(MOTION_NOTIFY_EVENT, 0, 690, 700);
     screen.fake(4, 3, 0, 0);
     let (_, x, y, w, h) = wait_for("a menu", || popups(&screen).first().copied());
-    assert!(x + w <= 700 && y + h <= 520, "{x} {y} {w} {h}");
+    assert!(x + w <= 700 && y + h <= 700, "{x} {y} {w} {h}");
 }
 
 #[test]

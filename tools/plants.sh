@@ -6,6 +6,7 @@ canvas=crates/base/src/canvas.rs
 gallery=crates/gallery/src/main.rs
 host=crates/ui/src/host.rs
 menu=crates/ui/src/menu.rs
+program=crates/ui/src/program.rs
 selection=crates/x11/src/selection.rs
 ui=crates/ui/src/ui.rs
 window=crates/x11/src/display.rs
@@ -30,10 +31,10 @@ plant_bevel_lit_from_below() { sed -i "s/w, h.min(1)), edges.top_left/w, h.min(1
 plant_clip_ignored() { sed -i 's/^        let rect = rect.intersect(self.clip);/        let rect = rect.intersect(Rect::of(self.size));/' "$canvas"; }
 plant_click_anywhere() { sed -i 's/^        self.pressed.filter(over)$/        self.pressed.filter(over).or(self.pressed)/' "$ui"; }
 plant_focus_not_redrawn() { sed -i '/fn move_focus(/,/^    }/s/self.redraw(raw);/self.redraw(to.unwrap_or(raw));/' "$ui"; }
-plant_stale_handle_works() { sed -i 's/slot.generation = slot.generation.saturating_add(1);/slot.generation = slot.generation.saturating_add(0);/' crates/ui/src/tree.rs; }
+plant_stale_handle_works() { sed -i 's/slot.generation = generation;/slot.generation = generation.min(slot.generation);/' crates/ui/src/tree.rs; }
 plant_secret_printed() { sed -i 's/if self.secret { "(secret)" }/if self.text().is_empty() { "(secret)" }/' crates/ui/src/widget.rs; }
 plant_made_up_input_believed() { sed -i 's/let made_up = event.sent_event();/let made_up = event.sent_event() \&\& event.response_type() == 0;/' "$window"; }
-plant_broken_example() { sed -i 's/^use paranoid_ui::{App/use paranoid_ui::{Absent, App/' crates/ui/README.md; }
+plant_broken_example() { sed -i 's/^    App, Button, Entry, Id, Label, Options, Program/    Absent, App, Button, Entry, Id, Label, Options, Program/' crates/ui/README.md; }
 plant_theme_ignored() { sed -i 's/canvas.fill(damage, theme.face);/canvas.fill(damage, crate::theme::CLASSIC.face);/' "$ui"; }
 plant_picture_never_fades() { sed -i 's/blend(target, Color::rgb(r, g, b), mix(a, 0, alpha));/blend(target, Color::rgb(r, g, b), a.min(alpha.max(a)));/' "$canvas"; }
 plant_scrollbar_not_redrawn() { sed -i 's/self.damage = self.damage.union(bar.rect);/self.damage = self.damage.union(bar.rect.inset(9));/' "$host"; }
@@ -50,4 +51,10 @@ plant_stopped_owner_waited_for() { sed -i 's/|read| read.deadline <= now)/|read|
 plant_menu_takes_focus() { sed -i 's/^    mode != NotifyMode::GRAB$/    mode != NotifyMode::WHILE_GRABBED/' "$window"; }
 plant_frame_never_given_back() { sed -i 's/self.rests = Instant::now().checked_add(REST);/self.rests = Instant::now().checked_add(REST.saturating_mul(99));/' crates/x11/src/surface.rs; }
 plant_outlines_not_read() { sed -i 's/if depth < MAX_DEPTH {/if depth > MAX_DEPTH {/' crates/text/src/sparse.rs; }
+plant_modal_lets_input_through() { sed -i 's/let is_over = |entry: &&Entry<M>| entry.modal && /let is_over = |entry: \&\&Entry<M>| !entry.modal \&\& /' "$program"; }
+plant_follower_left_open() { sed -i 's/for follower in followers.into_iter().rev() {/for follower in followers.into_iter().rev().skip(1) {/' "$program"; }
+plant_copy_lost_on_close() { sed -i '/let Some(at) = self.windows.iter().position(|entry| entry.id == id) else {/,/let entry = self.windows.remove(at);/{/^        self.collect_asks();$/d}' "$program"; }
+plant_guard_ignored() { sed -i 's/self.held.count.load(Ordering::Acquire) > 0/self.held.count.load(Ordering::Acquire) > 1/' "$program"; }
+plant_late_window_takes_keyboard() { sed -i 's/None => Asked::Nobody,/None => Asked::Start,/' crates/ui/src/app.rs; }
+plant_handle_of_another_window() { sed -i 's/slot.node.as_mut().filter(|_| slot.generation == raw.generation)/slot.node.as_mut().filter(|_| slot.generation >= raw.generation)/' crates/ui/src/tree.rs; }
 plant_lost_test() { sed -i 'N;/^#\[test\]\nfn a_picture_has_its_header/s/^#\[test\]\n//;P;D' crates/base/tests/canvas.rs; sed -i 's/^fn a_picture_has_its_header/#[expect(dead_code, reason = "planted")]\n&/' crates/base/tests/canvas.rs; }

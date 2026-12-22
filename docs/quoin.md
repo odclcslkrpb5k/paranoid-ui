@@ -32,8 +32,8 @@ where the two differ.
   dragged. A drag starts past a small distance, and near an edge the view scrolls 24 px every 40 ms.
 - Window shortcuts do not fire while a text field has the keyboard: Delete would trash files.
 - After a resize the same items stay in view.
-- **The program outlives its windows.** A copy goes on after the last one closes. `Proxy` belongs to
-  the program, and the application decides when to exit.
+- The program outlives its windows, and a copy goes on after the last one closes: done
+  ([windows.md](windows.md)).
 - **Clipboard:** several formats at once, one of them private, each made when asked for. INCR both
   ways, 3 MB four times in a row, tested against a GTK owner.
 - **Drag out:** data may arrive late. **Drag in:** a menu at the pointer decides after the drop. The

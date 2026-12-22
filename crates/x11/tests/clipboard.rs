@@ -261,11 +261,11 @@ fn an_owner_that_stops_half_way_is_given_up_and_the_next_read_works() {
     let bad = Raw::new(&server);
     bad.x.set_selection_owner(bad.window, bad.atom("CLIPBOARD"), 0_u32).unwrap();
     bad.x.sync().unwrap();
+    let start = Instant::now();
     ours.read(1, CLIPBOARD, Want::text()).unwrap();
     let utf8 = bad.atom("UTF8_STRING");
     let (targets, incr) = (bad.atom("TARGETS"), bad.atom("INCR"));
     let replace = PropMode::REPLACE;
-    let start = Instant::now();
     let got = pump(&mut [&mut ours], |read| {
         while let Some(event) = bad.x.poll_for_event().unwrap() {
             let Event::SelectionRequest(e) = event else { continue };

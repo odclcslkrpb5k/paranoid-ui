@@ -1,6 +1,6 @@
 //! Draws the widgets.
 
-use paranoid_ui_base::{Canvas, Color, Point, Rect};
+use paranoid_ui_base::{Canvas, Color, Edges, Point, Rect};
 use paranoid_ui_text::Font;
 
 use crate::fonts::Fonts;
@@ -22,6 +22,7 @@ pub(crate) struct State {
     pub(crate) pointer: Point,
     /// The part of which view's scrollbar is held down.
     pub(crate) bar: Option<(Raw, Part)>,
+    pub(crate) default: Option<Raw>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -32,6 +33,8 @@ struct Condition {
     /// Focused, and the keyboard was used last.
     outlined: bool,
     held: bool,
+    /// Enter presses it.
+    is_default: bool,
 }
 
 /// Draws `raw` and what it holds, as far as the canvas's clip reaches.
@@ -52,6 +55,7 @@ pub(crate) fn paint<M: 'static>(
         enabled,
         focused: state.focus == Some(raw),
         outlined: state.focus == Some(raw) && state.focus_visible,
+        is_default: state.default == Some(raw),
         held: state.held == Some(raw),
     };
     canvas.clipped(node.rect, |canvas| {
@@ -63,7 +67,8 @@ pub(crate) fn paint<M: 'static>(
                     (true, false) => &mut fonts.regular,
                 };
                 let color = if enabled { theme.text } else { theme.text_disabled };
-                paragraph(canvas, font, node.rect, &label.text, color);
+                let lines = label.lines(font);
+                paragraph(canvas, font, node.rect, &lines, color);
             }
             Kind::Picture(Picture { image }) => {
                 let (x, y) =
@@ -101,10 +106,10 @@ pub(crate) fn paint<M: 'static>(
 }
 
 /// Lines from the left, the block of them in the middle of the height.
-fn paragraph(canvas: &mut Canvas, font: &mut Font, rect: Rect, text: &str, color: Color) {
-    let lines = i32::try_from(text.split('\n').count()).unwrap_or(i32::MAX);
-    let mut y = rect.middle(lines.saturating_mul(font.line_height()));
-    for line in text.split('\n') {
+fn paragraph(canvas: &mut Canvas, font: &mut Font, rect: Rect, lines: &[String], color: Color) {
+    let count = i32::try_from(lines.len()).unwrap_or(i32::MAX);
+    let mut y = rect.middle(count.saturating_mul(font.line_height()));
+    for line in lines {
         font.draw(canvas, rect.x(), y, line, color);
         y = y.saturating_add(font.line_height());
     }
@@ -122,7 +127,13 @@ fn push(
 ) {
     let (fill, edges, ink) = colors(theme, on, look);
     canvas.fill(rect, fill);
-    canvas.thick_bevel(rect, edges, theme.bevel);
+    // The bevel moves in by one for the edge, and the button stays the same size.
+    let edge = i32::from(look.is_default);
+    if look.is_default {
+        let line = Edges { top_left: theme.text, bottom_right: theme.text };
+        canvas.bevel(rect, line);
+    }
+    canvas.thick_bevel(rect.inset(edge), edges, theme.bevel);
     let font = if look.enabled { &mut fonts.bold } else { &mut fonts.italic };
     let (x, y) = (rect.center(font.width(text)), rect.middle(font.line_height()));
     canvas.clipped(rect.inset(theme.bevel.into()), |canvas| font.draw(canvas, x, y, text, ink));
@@ -132,7 +143,7 @@ fn push(
 }
 
 /// Fill, bevel and text of what can be pressed: amber while held, slate while on.
-fn colors(theme: &Theme, on: bool, look: Condition) -> (Color, paranoid_ui_base::Edges, Color) {
+fn colors(theme: &Theme, on: bool, look: Condition) -> (Color, Edges, Color) {
     match (look.held, on, look.enabled) {
         (true, _, _) => (theme.active, theme.sunken(), theme.text_on_active),
         (false, true, true) => (theme.field, theme.sunken(), theme.text_on_field),

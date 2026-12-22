@@ -1,11 +1,13 @@
 //! The styles of text the look needs, and finding fonts for them on the system.
 
+use std::cell::{RefCell, RefMut};
 use std::fmt;
 use std::fs::File;
 use std::io::Read;
 use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use paranoid_ui_text::{Fallback, Font, FontError, MAX_FONT_BYTES, Source};
@@ -117,6 +119,21 @@ impl Fonts {
             bold_italic: bold_italic?,
             generation: next_generation(),
         })
+    }
+}
+
+/// The fonts of a program, for all its windows. They are borrowed only by a window at work, and one
+/// is at work at a time: nothing that is given them can reach another window.
+#[derive(Clone, Debug)]
+pub(crate) struct SharedFonts(Rc<RefCell<Fonts>>);
+
+impl SharedFonts {
+    pub(crate) fn new(fonts: Fonts) -> Self {
+        Self(Rc::new(RefCell::new(fonts)))
+    }
+
+    pub(crate) fn get(&self) -> RefMut<'_, Fonts> {
+        self.0.borrow_mut()
     }
 }
 

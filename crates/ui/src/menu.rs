@@ -347,7 +347,7 @@ impl<M: Clone + 'static> Ui<M> {
         });
         let Some((heights, size)) = open
             .at(open.levels.len().saturating_sub(1))
-            .map(|menu| menu.measure(&mut self.fonts, &self.theme))
+            .map(|menu| menu.measure(&mut self.fonts.get(), &self.theme))
         else {
             open.levels.pop();
             return;
@@ -643,8 +643,8 @@ impl<M: Clone + 'static> Ui<M> {
         level.damage = Rect::default();
         let level = level.clone();
         if let Some(menu) = open.at(at) {
-            let (fonts, theme) = (&mut self.fonts, &self.theme);
-            canvas.clipped(damage, |canvas| paint(menu, &level, canvas, fonts, theme));
+            let (mut fonts, theme) = (self.fonts.get(), &self.theme);
+            canvas.clipped(damage, |canvas| paint(menu, &level, canvas, &mut fonts, theme));
         }
         damage
     }

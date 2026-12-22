@@ -2,11 +2,12 @@
 
 mod list;
 
+use std::collections::BTreeMap;
 use std::process::ExitCode;
 
 use paranoid_ui::{
-    App, Button, Entry, Got, Id, Label, Menu, MenuItem, Offer, Options, Panel, Rect, Row, Size,
-    Toggle, Ui, UiError, Want, run,
+    App, Button, Dialog, Entry, Got, Id, Label, Menu, MenuItem, Offer, Options, Panel, Program,
+    Rect, Row, Size, Toggle, Ui, UiError, Want, Window, WindowId, run,
 };
 
 use list::List;
@@ -27,9 +28,20 @@ enum Message {
     Paste,
     Said(&'static str),
     Quit,
+    NewWindow,
+    About,
+    /// Ask for another name for the row, and take it.
+    Rename,
+    Renamed,
+    /// A gallery window is gone.
+    Closed,
+    /// A button that only closes its window.
+    Nothing,
 }
 
-struct Gallery {
+/// The widgets of one gallery window that are needed again.
+#[derive(Clone, Copy)]
+struct Handles {
     name: Id<Entry<Message>>,
     greet: Id<Button<Message>>,
     status: Id<Label>,
@@ -37,28 +49,119 @@ struct Gallery {
     list: Id<List>,
 }
 
+/// Every gallery window, and the window to rename in while there is one.
+#[derive(Default)]
+struct Gallery {
+    windows: BTreeMap<WindowId, Handles>,
+    renaming: Option<(WindowId, WindowId, Id<Entry<Message>>)>,
+}
+
+impl Gallery {
+    fn open(&mut self, program: &mut Program<Message>) -> Result<(), UiError> {
+        let window = Window::new("Gallery").size(Size::new(460, 0)).on_closed(Message::Closed);
+        if let Some((id, handles)) = program.open(window, build)? {
+            self.windows.insert(id, handles);
+        }
+        Ok(())
+    }
+
+    fn ask_name(
+        &mut self,
+        program: &mut Program<Message>,
+        parent: WindowId,
+        row: &str,
+    ) -> Result<(), UiError> {
+        let window = Window::new("Rename").size(Size::new(320, 0)).follows(parent).modal().fixed();
+        let opened = program.open(window, |ui| {
+            let root = ui.root();
+            let entry = ui.add(root, Entry::new().value(row))?;
+            let buttons = ui.add(root, Row::new())?;
+            ui.add_expanding(buttons, Label::default())?;
+            ui.add(buttons, Button::new("Cancel", Message::Nothing).closes())?;
+            let rename = ui.add(buttons, Button::new("Rename", Message::Renamed).closes())?;
+            ui.set_default(rename)?;
+            ui.focus(entry)?;
+            Ok(entry)
+        })?;
+        self.renaming = opened.map(|(id, entry)| (id, parent, entry));
+        Ok(())
+    }
+
+    fn renamed(&mut self, program: &mut Program<Message>) -> Result<(), UiError> {
+        let Some((window, parent, entry)) = self.renaming.take() else {
+            return Ok(());
+        };
+        let Some(ui) = program.window(window) else {
+            return Ok(());
+        };
+        let name = format!("Renamed to {}.", ui.get(entry)?.text());
+        if let (Some(ui), Some(handles)) = (program.window(parent), self.windows.get(&parent)) {
+            ui.set_text(handles.status, &name)?;
+        }
+        Ok(())
+    }
+}
+
 impl App for Gallery {
     type Message = Message;
 
-    fn update(&mut self, ui: &mut Ui<Message>, message: Message) -> Result<(), UiError> {
+    fn update(
+        &mut self,
+        program: &mut Program<Message>,
+        from: Option<WindowId>,
+        message: Message,
+    ) -> Result<(), UiError> {
+        // What concerns the whole program first.
+        if matches!(message, Message::Quit) {
+            program.quit();
+            return Ok(());
+        } else if matches!(message, Message::NewWindow) {
+            return self.open(program);
+        } else if matches!(message, Message::Renamed) {
+            return self.renamed(program);
+        }
+        let Some(id) = from else {
+            return Ok(());
+        };
+        let Some(&handles) = self.windows.get(&id) else {
+            return Ok(());
+        };
+        if matches!(message, Message::Closed) {
+            self.windows.remove(&id);
+        }
+        let Some(ui) = program.window(id) else {
+            return Ok(());
+        };
+        let Handles { name, greet, status, details, list } = handles;
         match message {
+            Message::About => {
+                let window = Window::new("About the Gallery").follows(id).modal();
+                let text = "Every widget there is, for looking at on a real screen. This text is \
+                            long enough to be broken into more than one line.";
+                let dialog = Dialog::new(window, "Gallery", text);
+                dialog.default_button("Close", Message::Nothing).open(program).map(drop)
+            }
+            Message::Rename => {
+                let row = ui.view(list)?.selected().to_owned();
+                self.ask_name(program, id, &row)
+            }
             Message::Greet => {
-                let greeting = format!("Hello, {}.", ui.get(self.name)?.text());
-                ui.set_text(self.status, &greeting)
+                let greeting = format!("Hello, {}.", ui.get(name)?.text());
+                ui.set_text(status, &greeting)
             }
             Message::NameChanged => {
-                let named = !ui.get(self.name)?.text().is_empty();
-                ui.set_enabled(self.greet, named)
+                let named = !ui.get(name)?.text().is_empty();
+                ui.set_enabled(greet, named)
             }
-            Message::Shown(shown) => ui.set_visible(self.details, shown),
-            Message::Allowed(allowed) => ui.set_enabled(self.details, allowed),
+            Message::Shown(shown) => ui.set_visible(details, shown),
+            Message::Allowed(allowed) => ui.set_enabled(details, allowed),
             Message::ListMenu(None) => {
                 ui.open_menu(list_menu());
                 Ok(())
             }
-            Message::ListMenu(part) => ui.open_menu_by(self.list, part, list_menu()),
+            Message::ListMenu(part) => ui.open_menu_by(list, part, list_menu()),
             Message::CopyRow => {
-                let row = ui.view(self.list)?.selected().to_owned();
+                let row = ui.view(list)?.selected().to_owned();
                 ui.copy(Offer::new().text(row));
                 Ok(())
             }
@@ -68,13 +171,15 @@ impl App for Gallery {
             }
             Message::PasteInto(got) => {
                 let text = got.text().unwrap_or_else(|| String::from("(nothing to paste)"));
-                ui.set_text(self.status, text.lines().next().unwrap_or_default())
+                ui.set_text(status, text.lines().next().unwrap_or_default())
             }
-            Message::Said(what) => ui.set_text(self.status, what),
-            Message::Quit => {
-                ui.quit();
-                Ok(())
-            }
+            Message::Said(what) => ui.set_text(status, what),
+            // Dealt with above.
+            Message::Quit
+            | Message::NewWindow
+            | Message::Renamed
+            | Message::Closed
+            | Message::Nothing => Ok(()),
         }
     }
 }
@@ -87,16 +192,19 @@ fn list_menu() -> Menu<Message> {
     Menu::new()
         .item(MenuItem::new("Copy", Message::CopyRow).shortcut("Ctrl+C"))
         .item(MenuItem::new("Paste", Message::Paste).shortcut("Ctrl+V"))
-        .item(MenuItem::new("Rename...", Message::Quit).shortcut("F2").enabled(false))
+        .item(MenuItem::new("Rename...", Message::Rename).shortcut("F2"))
         .separator()
         .item(MenuItem::submenu("Sort By", sort))
         .item(MenuItem::new("Hidden Files", Message::Said("Hidden files.")).check(true))
         .separator()
+        .item(MenuItem::new("Move to Trash", Message::Nothing).shortcut("Delete").enabled(false))
+        .item(MenuItem::new("New Window", Message::NewWindow))
+        .item(MenuItem::new("About...", Message::About))
         .item(MenuItem::new("Quit", Message::Quit).shortcut("Ctrl+Q"))
         .on_dismiss(Message::Said("Nothing chosen."))
 }
 
-fn build(ui: &mut Ui<Message>) -> Result<Gallery, UiError> {
+fn build(ui: &mut Ui<Message>) -> Result<Handles, UiError> {
     let root = ui.root();
 
     let form = ui.add(root, Panel::titled("Entries"))?;
@@ -142,13 +250,16 @@ fn build(ui: &mut Ui<Message>) -> Result<Gallery, UiError> {
     ui.set_enabled(off, false)?;
     let greet = ui.add(row, Button::new("Greet", Message::Greet))?;
     ui.add(row, Button::new("Quit", Message::Quit))?;
-    Ok(Gallery { name, greet, status, details, list })
+    Ok(Handles { name, greet, status, details, list })
 }
 
 fn main() -> ExitCode {
-    let mut options = Options::new("Gallery", "paranoid-ui-gallery");
-    options.size = Size::new(460, 0);
-    match run(options, |ui, _proxy| build(ui)) {
+    let start = |program: &mut Program<Message>| {
+        let mut gallery = Gallery::default();
+        gallery.open(program)?;
+        Ok(gallery)
+    };
+    match run(Options::new("paranoid-ui-gallery"), start) {
         Ok(()) => ExitCode::SUCCESS,
         Err(why) => {
             #[expect(clippy::print_stderr, reason = "a program says why it ends")]

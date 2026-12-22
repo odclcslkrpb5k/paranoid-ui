@@ -4,6 +4,7 @@ use std::fmt;
 use std::sync::Arc;
 
 use paranoid_ui_base::Image;
+use paranoid_ui_text::Font;
 
 use crate::entry::{Line, MAX_BYTES};
 use crate::host::Host;
@@ -16,12 +17,28 @@ type OnEdit<M> = Box<dyn Fn(&str) -> M>;
 pub struct Label {
     pub(crate) text: String,
     pub(crate) bold: bool,
+    pub(crate) wrap: Option<u16>,
 }
 
 impl Label {
     #[must_use]
     pub fn new(text: impl Into<String>) -> Self {
-        Self { text: text.into(), bold: false }
+        Self { text: text.into(), bold: false, wrap: None }
+    }
+
+    /// Breaks lines that are longer than this many pixels.
+    #[must_use]
+    pub const fn wrap(mut self, width: u16) -> Self {
+        self.wrap = Some(width);
+        self
+    }
+
+    /// The lines as they are drawn.
+    pub(crate) fn lines(&self, font: &mut Font) -> Vec<String> {
+        match self.wrap {
+            Some(width) => font.wrap(&self.text, width.into(), usize::MAX),
+            None => self.text.split('\n').map(str::to_owned).collect(),
+        }
     }
 
     #[must_use]
@@ -50,12 +67,20 @@ impl Picture {
 pub struct Button<M> {
     pub(crate) text: String,
     pub(crate) message: M,
+    pub(crate) closes: bool,
 }
 
 impl<M> Button<M> {
     #[must_use]
     pub fn new(text: impl Into<String>, message: M) -> Self {
-        Self { text: text.into(), message }
+        Self { text: text.into(), message, closes: false }
+    }
+
+    /// Closes its window as well, once the message is handled.
+    #[must_use]
+    pub const fn closes(mut self) -> Self {
+        self.closes = true;
+        self
     }
 }
 

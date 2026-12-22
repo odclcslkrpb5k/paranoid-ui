@@ -5,6 +5,8 @@ A GUI toolkit for X11 in safe Rust. Priorities in order: security, speed, accura
 
 - **Using the toolkit** from another project: read `crates/ui/README.md`. Its example is compiled
   by the gate.
+- `docs/view.md` and `docs/windows.md` say what applications may count on. A change to that is a change
+  for Quoin: tell its session what breaks.
 - **Working on it:** `docs/plan.md` has the decisions, the milestones and the known gaps. Update it
   in the same commit as what changes it.
 
