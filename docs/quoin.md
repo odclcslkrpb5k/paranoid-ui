@@ -4,6 +4,10 @@ From the session that is porting Quoin, 2026-12-22, shortened. Its C tests say w
 and what must happen: `tests/test-view.c`, `test-window.c` and `test-devices.c` in
 [quoin](https://github.com/odclcslkrpb5k/quoin). The C version stays in use meanwhile.
 
+The full list, with every window and dialog, drag and drop, and how memory is counted, is
+[its own](https://github.com/odclcslkrpb5k/quoin/blob/main/docs/toolkit-needs.md), and that one is right
+where the two differ.
+
 ## The file view
 
 - **Shape:** Quoin's view takes an event and returns new state and perhaps a message, and paints a
