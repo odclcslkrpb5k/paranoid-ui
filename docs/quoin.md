@@ -39,14 +39,21 @@ and what must happen: `tests/test-view.c`, `test-window.c` and `test-devices.c` 
 - The window has an icon and `_NET_WM_PID`.
 - The primary selection only inside text fields. No session management.
 
+## For the switch, asked for later the same day
+
+- Fractions of a wheel's step from a touchpad (XInput 2).
+- Tooltips, also for the full text of what is shortened.
+- Text to select and copy but not edit.
+- Tabs that can be dragged into another order, and scroll when they do not fit.
+- The desktop's font, size and resolution, followed while running: the toolkit reads them.
+- Telling the desktop that a launched window has appeared.
+- **Memory:** a window has 8 to 14 MB of private memory in the C version. A fallback font held whole,
+  and the copy of each frame shared with X, are the toolkit's largest parts.
+
+Quoin moves to the toolkit whole or not at all. Whatever its trial finds is improved here.
+
 ## Not needed at first
 
-Session handling, animation, mnemonics, right-to-left text, dead keys. Quoin finds and reads the
-theme's PNG icons itself, and scales them to any size from 16 to 256 px; the toolkit only draws
-them.
-
-## Before the view's trait is built
-
-Quoin's session reviews its shape first, against: keyboard focus shown or not, more than one press
-in flight during a drag, items arriving and moving things while the pointer is down, and painting
-only the exposed rectangle.
+Session handling, animation, mnemonics. Right-to-left text is for much later, and dead keys and
+input methods are not needed (its owner, 2026-12-22). Quoin finds and reads the theme's PNG icons
+itself, and scales them to any size from 16 to 256 px; the toolkit only draws them.

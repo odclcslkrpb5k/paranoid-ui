@@ -2,11 +2,13 @@
 //! outside of, and the input events a window delivers. No dependencies, no I/O.
 
 mod canvas;
+mod clipboard;
 mod geom;
 mod image;
 mod input;
 
 pub use canvas::{Canvas, CanvasError, Color, Edges, MAX_SIDE, Mask};
+pub use clipboard::{Got, Offer, Selection, TEXT, Want};
 pub use geom::{Point, Rect, Size};
 pub use image::Image;
 pub use input::{Button, Event, Key, Modifiers};

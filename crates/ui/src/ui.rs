@@ -1,6 +1,7 @@
 //! The widgets of a window and what the user is doing with them. It knows no window system: events
 //! go in, messages and pixels come out, so a test drives it exactly as a person would.
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
@@ -9,10 +10,12 @@ use paranoid_ui_base::{
     Button as MouseButton, Canvas, Event, Image, Key, Modifiers, Point, Rect, Size,
 };
 
+use crate::clipboard::{ClipboardAsk, Reader};
 use crate::entry::Outcome;
 use crate::fonts::Fonts;
 use crate::host::{Hold, Timer};
 use crate::layout::{arrange, measure};
+use crate::menu::{Open, menu_of};
 use crate::paint::{State, field_inside, paint, scroll};
 use crate::theme::{CLASSIC, Theme};
 use crate::tree::{Id, Node, Raw, Tree, UiError};
@@ -27,6 +30,15 @@ type OnButton<M> = Box<dyn Fn(MouseButton) -> Option<M>>;
 /// Presses this close together, in milliseconds and in pixels, are one double click. GTK 3's.
 const CLICK_TIME: u32 = 400;
 const CLICK_DISTANCE: u32 = 5;
+
+/// What the menu and shortcuts of a text field do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Edit {
+    Cut,
+    Copy,
+    Paste,
+    All,
+}
 
 /// The last press, for counting clicks.
 #[derive(Clone, Copy, Debug)]
@@ -66,6 +78,12 @@ pub struct Ui<M> {
     pub(crate) clock: Duration,
     pub(crate) bell: bool,
     last_click: Option<Click>,
+    pub(crate) menu: Option<Open<M>>,
+    /// The number of the last popup, and of the last read of the clipboard.
+    pub(crate) last_popup: u64,
+    pub(crate) last_read: u64,
+    pub(crate) readers: BTreeMap<u64, Reader<M>>,
+    pub(crate) asks: Vec<ClipboardAsk>,
     stale: bool,
     /// The natural size, until something changes it.
     natural: Option<Size>,
@@ -117,6 +135,11 @@ impl<M: Clone + 'static> Ui<M> {
             clock: Duration::ZERO,
             bell: false,
             last_click: None,
+            menu: None,
+            last_popup: 0,
+            last_read: 0,
+            readers: BTreeMap::new(),
+            asks: Vec::new(),
             stale: true,
             natural: None,
             damage: Rect::default(),
@@ -403,6 +426,11 @@ impl<M: Clone + 'static> Ui<M> {
         !self.messages.is_empty()
     }
 
+    /// Whether something waits to be taken: messages, or asks of the clipboard.
+    pub(crate) fn has_work(&self) -> bool {
+        self.has_messages() || !self.asks.is_empty() || self.quit
+    }
+
     /// Whether a view asked for a beep since the last call.
     #[must_use]
     pub const fn take_bell(&mut self) -> bool {
@@ -415,6 +443,9 @@ impl<M: Clone + 'static> Ui<M> {
 
     /// Takes one event from the window.
     pub fn event(&mut self, event: Event) {
+        if self.menu.is_some() && self.event_beside_menu(event) {
+            return;
+        }
         match event {
             Event::Exposed(rect) => self.damage = self.damage.union(rect),
             Event::PointerMoved(at) => self.pointer_to(at),
@@ -430,8 +461,7 @@ impl<M: Clone + 'static> Ui<M> {
             Event::Key(key, held) => self.key(key, held),
             Event::Active(active) => {
                 self.active = active;
-                self.pressed = None;
-                self.cancel_presses();
+                self.end_presses();
                 if let Some(raw) = self.focus {
                     self.redraw(raw);
                     self.tell(raw, ViewEvent::Focus(active));
@@ -442,6 +472,29 @@ impl<M: Clone + 'static> Ui<M> {
                 None => self.quit = true,
             },
         }
+    }
+
+    /// Takes an event in the window while a menu is open. False when the window needs it too.
+    fn event_beside_menu(&mut self, event: Event) -> bool {
+        match event {
+            // The press that closes a menu does nothing else.
+            Event::Pressed(..) => self.dismiss_menu(),
+            Event::Key(key, _) => self.menu_key(key),
+            Event::PointerMoved(at) => self.pointer = at,
+            Event::Released(..) | Event::Wheel(..) => {}
+            Event::Active(false) | Event::CloseRequested => {
+                self.dismiss_menu();
+                return false;
+            }
+            Event::Active(true) | Event::Resized(_) | Event::Exposed(_) => return false,
+        }
+        true
+    }
+
+    /// Ends whatever is held down in the window.
+    pub(crate) fn end_presses(&mut self) {
+        self.pressed = None;
+        self.cancel_presses();
     }
 
     fn pointer_to(&mut self, at: Point) {
@@ -484,6 +537,15 @@ impl<M: Clone + 'static> Ui<M> {
             self.pressed = Some(raw);
             self.point_caret(raw, at, held.shift);
             self.redraw(raw);
+        } else if button == MouseButton::Middle {
+            self.move_focus(Some(raw));
+            self.point_caret(raw, at, false);
+            if self.tree.get(raw).is_some_and(|node| matches!(node.kind, Kind::Entry(_))) {
+                self.paste_primary(raw);
+            }
+        } else if let Some(menu) = self.tree.get(raw).and_then(|node| menu_of(node, raw)) {
+            self.move_focus(Some(raw));
+            self.open_menu(menu);
         }
     }
 
@@ -516,7 +578,9 @@ impl<M: Clone + 'static> Ui<M> {
         }
         self.pointer_to(at);
         let held = self.held();
-        self.pressed = None;
+        if let Some(raw) = self.pressed.take() {
+            self.offer_selected(raw);
+        }
         if let Some(raw) = held {
             self.activate(raw);
         }
@@ -546,6 +610,13 @@ impl<M: Clone + 'static> Ui<M> {
         if self.is_view(raw) {
             return self.tell(raw, ViewEvent::Key(key, held));
         }
+        if self.open_entry_menu(raw, key, held) {
+            return true;
+        }
+        if let Some(edit) = self.edit_key(raw, key, held) {
+            self.edit(raw, edit);
+            return true;
+        }
         let plain = held.types();
         let Some(node) = self.tree.get_mut(raw) else {
             return false;
@@ -567,6 +638,9 @@ impl<M: Clone + 'static> Ui<M> {
                     }
                 }
                 self.redraw(raw);
+                if held.shift {
+                    self.offer_selected(raw);
+                }
                 true
             }
             Kind::Button(_) if plain && matches!(key, Key::Char(' ') | Key::Enter) => {
@@ -585,6 +659,37 @@ impl<M: Clone + 'static> Ui<M> {
             | Kind::Row(_)
             | Kind::Panel(_)
             | Kind::View(_) => false,
+        }
+    }
+
+    /// Opens an entry's menu for the Menu key or Shift+F10. False for anything else.
+    fn open_entry_menu(&mut self, raw: Raw, key: Key, held: Modifiers) -> bool {
+        let is_menu_key = key == Key::Menu || (key == Key::F(10) && held.shift);
+        let node = self.tree.get(raw).filter(|_| is_menu_key);
+        let Some((menu, anchor)) = node.and_then(|node| Some((menu_of(node, raw)?, node.rect)))
+        else {
+            return false;
+        };
+        self.show_menu(menu, anchor);
+        true
+    }
+
+    /// What a shortcut does in an entry, if this is one.
+    fn edit_key(&self, raw: Raw, key: Key, held: Modifiers) -> Option<Edit> {
+        let is_entry = matches!(self.tree.get(raw)?.kind, Kind::Entry(_));
+        let Key::Char(letter) = key else {
+            return None;
+        };
+        if !is_entry || !held.ctrl || held.alt || held.logo || held.shift {
+            return None;
+        }
+        // Caps Lock makes them capitals.
+        match letter.to_ascii_lowercase() {
+            'x' => Some(Edit::Cut),
+            'c' => Some(Edit::Copy),
+            'v' => Some(Edit::Paste),
+            'a' => Some(Edit::All),
+            _ => None,
         }
     }
 

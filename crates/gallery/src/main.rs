@@ -5,8 +5,11 @@ mod list;
 use std::process::ExitCode;
 
 use paranoid_ui::{
-    App, Button, Entry, Id, Label, Options, Panel, Row, Size, Toggle, Ui, UiError, run,
+    App, Button, Entry, Got, Id, Label, Menu, MenuItem, Offer, Options, Panel, Rect, Row, Size,
+    Toggle, Ui, UiError, Want, run,
 };
+
+use list::List;
 
 /// Enough for a handful of rows.
 const LIST_HEIGHT: i32 = 130;
@@ -17,6 +20,12 @@ enum Message {
     NameChanged,
     Shown(bool),
     Allowed(bool),
+    /// Open the list's menu at the pointer, or by this part of the list.
+    ListMenu(Option<Rect>),
+    CopyRow,
+    PasteInto(Got),
+    Paste,
+    Said(&'static str),
     Quit,
 }
 
@@ -25,6 +34,7 @@ struct Gallery {
     greet: Id<Button<Message>>,
     status: Id<Label>,
     details: Id<Panel>,
+    list: Id<List>,
 }
 
 impl App for Gallery {
@@ -42,12 +52,48 @@ impl App for Gallery {
             }
             Message::Shown(shown) => ui.set_visible(self.details, shown),
             Message::Allowed(allowed) => ui.set_enabled(self.details, allowed),
+            Message::ListMenu(None) => {
+                ui.open_menu(list_menu());
+                Ok(())
+            }
+            Message::ListMenu(part) => ui.open_menu_by(self.list, part, list_menu()),
+            Message::CopyRow => {
+                let row = ui.view(self.list)?.selected().to_owned();
+                ui.copy(Offer::new().text(row));
+                Ok(())
+            }
+            Message::Paste => {
+                ui.paste(Want::text(), Message::PasteInto);
+                Ok(())
+            }
+            Message::PasteInto(got) => {
+                let text = got.text().unwrap_or_else(|| String::from("(nothing to paste)"));
+                ui.set_text(self.status, text.lines().next().unwrap_or_default())
+            }
+            Message::Said(what) => ui.set_text(self.status, what),
             Message::Quit => {
                 ui.quit();
                 Ok(())
             }
         }
     }
+}
+
+fn list_menu() -> Menu<Message> {
+    let sort = Menu::new()
+        .item(MenuItem::new("Name", Message::Said("Sorted by name.")).radio(true))
+        .item(MenuItem::new("Date Modified", Message::Said("Sorted by date.")).radio(false))
+        .item(MenuItem::new("Size", Message::Said("Sorted by size.")).radio(false));
+    Menu::new()
+        .item(MenuItem::new("Copy", Message::CopyRow).shortcut("Ctrl+C"))
+        .item(MenuItem::new("Paste", Message::Paste).shortcut("Ctrl+V"))
+        .item(MenuItem::new("Rename...", Message::Quit).shortcut("F2").enabled(false))
+        .separator()
+        .item(MenuItem::submenu("Sort By", sort))
+        .item(MenuItem::new("Hidden Files", Message::Said("Hidden files.")).check(true))
+        .separator()
+        .item(MenuItem::new("Quit", Message::Quit).shortcut("Ctrl+Q"))
+        .on_dismiss(Message::Said("Nothing chosen."))
 }
 
 fn build(ui: &mut Ui<Message>) -> Result<Gallery, UiError> {
@@ -89,14 +135,14 @@ fn build(ui: &mut Ui<Message>) -> Result<Gallery, UiError> {
         5 => format!("A name far too long to show whole, so its middle goes {}.tar.gz", "and ".repeat(20)),
         _ => format!("Row {n} of a thousand"),
     });
-    ui.add_view(root, list::List::new(names.collect()), Size::new(0, LIST_HEIGHT))?;
+    let list = ui.add_view(root, List::new(names.collect()), Size::new(0, LIST_HEIGHT))?;
     let row = ui.add(root, Row::new())?;
     let status = ui.add_expanding(row, Label::new("Ready."))?;
     let off = ui.add(row, Button::new("Disabled", Message::Quit))?;
     ui.set_enabled(off, false)?;
     let greet = ui.add(row, Button::new("Greet", Message::Greet))?;
     ui.add(row, Button::new("Quit", Message::Quit))?;
-    Ok(Gallery { name, greet, status, details })
+    Ok(Gallery { name, greet, status, details, list })
 }
 
 fn main() -> ExitCode {

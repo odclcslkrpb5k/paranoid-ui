@@ -1,13 +1,18 @@
-//! One X11 window: finished frames go out, input events come in.
+//! A connection to an X11 server: windows and popups, finished frames going out, input coming in,
+//! and the clipboard.
 //!
 //! A frame is written into a sealed memory file that the X server maps read-only (MIT-SHM 1.2).
 //! This process never maps it, so sharing it needs no `unsafe`. Where the server cannot take one
 //! (a remote display), frames go through the socket.
 
+mod display;
 mod error;
 mod frame;
 mod keys;
-mod window;
+mod place;
+mod selection;
+mod surface;
 
+pub use display::{Display, Incoming, Options, Popup, WindowId};
 pub use error::Error;
-pub use window::{Options, Window};
+pub use place::Side;

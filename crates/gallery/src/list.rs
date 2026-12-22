@@ -1,7 +1,8 @@
 //! A list the program draws itself: how an application makes a view.
 
 use paranoid_ui::{
-    Context, Key, Measure, Painter, Point, Rect, Response, Scroll, TextStyle, View, ViewEvent,
+    Context, Key, Measure, MouseButton, Painter, Point, Rect, Response, Scroll, TextStyle, View,
+    ViewEvent,
 };
 
 use crate::Message;
@@ -26,6 +27,10 @@ pub(crate) struct List {
 impl List {
     pub(crate) fn new(rows: Vec<String>) -> Self {
         Self { rows, ..Self::default() }
+    }
+
+    pub(crate) fn selected(&self) -> &str {
+        self.rows.get(self.selected).map_or("", |row| row)
     }
 
     /// Where a row is in the view, or far outside it.
@@ -75,7 +80,14 @@ impl View<Message> for List {
 
     fn event(&mut self, _cx: &Context<'_>, event: ViewEvent) -> Response<Message> {
         match event {
+            ViewEvent::Pressed { at, button: MouseButton::Right, .. } => {
+                self.select(self.row_at(at.y)).message(Message::ListMenu(None))
+            }
             ViewEvent::Pressed { at, .. } => self.select(self.row_at(at.y)),
+            ViewEvent::Key(Key::Menu, _) => {
+                let place = self.place(self.selected);
+                Response::none().message(Message::ListMenu(Some(place)))
+            }
             ViewEvent::Key(Key::Down, _) => self.select(self.selected.saturating_add(1)),
             ViewEvent::Key(Key::Up, _) => self.select(self.selected.saturating_sub(1)),
             ViewEvent::Key(..) => Response::unused(),

@@ -8,10 +8,14 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::Instant;
 
-use paranoid_ui_base::{Canvas, CanvasError, Size};
-use paranoid_ui_x11::{Error as WindowError, Options as WindowOptions, Window};
+use paranoid_ui_base::{Canvas, CanvasError, Image, Size};
+use paranoid_ui_x11::{
+    Display, Error as WindowError, Incoming, Options as WindowOptions, Popup, Side, WindowId,
+};
 
+use crate::clipboard::ClipboardAsk;
 use crate::fonts::{Fonts, FontsError};
+use crate::menu::PopupId;
 use crate::theme::{CLASSIC, Theme};
 use crate::tree::UiError;
 use crate::ui::Ui;
@@ -45,6 +49,8 @@ pub struct Options {
     pub font_pixels: u16,
     /// `theme::CLASSIC`, unless the application has its own.
     pub theme: Theme,
+    /// For the task bar.
+    pub icon: Option<Image>,
 }
 
 impl Options {
@@ -57,6 +63,7 @@ impl Options {
             font: String::from("sans-serif"),
             font_pixels: 13,
             theme: CLASSIC,
+            icon: None,
         }
     }
 }
@@ -65,7 +72,8 @@ impl Options {
 pub enum RunError {
     Fonts(FontsError),
     Ui(UiError),
-    Window(WindowError),
+    /// The window system could not be reached, refused something or was lost.
+    Window(Box<dyn std::error::Error + Send + Sync>),
     Canvas(CanvasError),
     /// The pipe that wakes the window could not be made or read.
     Wake(std::io::Error),
@@ -94,7 +102,13 @@ macro_rules! run_error {
         }
     )*};
 }
-run_error!(Fonts(FontsError), Ui(UiError), Window(WindowError), Canvas(CanvasError));
+run_error!(Fonts(FontsError), Ui(UiError), Canvas(CanvasError));
+
+impl From<WindowError> for RunError {
+    fn from(why: WindowError) -> Self {
+        Self::Window(Box::new(why))
+    }
+}
 
 /// Sends messages to the window from other threads. Work that waits, on a file or the network,
 /// belongs on a thread that has one of these.
@@ -134,6 +148,61 @@ impl<M> Proxy<M> {
     }
 }
 
+/// The popups on the screen, for those that `Ui` says there should be.
+#[derive(Default)]
+struct Popups(Vec<(PopupId, WindowId, Canvas)>);
+
+impl Popups {
+    fn id(&self, window: WindowId) -> Option<PopupId> {
+        self.0.iter().find(|popup| popup.1 == window).map(|popup| popup.0)
+    }
+
+    /// Opens and closes popups until they are what `ui` wants, and draws them.
+    fn show<M: Clone + 'static>(
+        &mut self,
+        display: &mut Display,
+        main: WindowId,
+        ui: &mut Ui<M>,
+    ) -> Result<(), RunError> {
+        let plans = ui.popups();
+        // The innermost first: a popup never outlives the one it belongs to.
+        while let Some(&(id, window, _)) = self.0.last() {
+            if plans.iter().any(|plan| plan.id == id) {
+                break;
+            }
+            display.close(window)?;
+            self.0.pop();
+        }
+        for plan in plans {
+            if self.0.iter().any(|popup| popup.0 == plan.id) {
+                continue;
+            }
+            let find = |id| self.0.iter().find(|popup| popup.0 == id).map(|popup| popup.1);
+            let parent = plan.parent.map_or(Some(main), find).unwrap_or(main);
+            let opens = if plan.beside { Side::Beside } else { Side::Below };
+            let popup = Popup { parent, anchor: plan.anchor, side: opens, size: plan.size };
+            let Some(window) = display.open_popup(&popup)? else {
+                // Another program holds the mouse or keyboard: there can be no menu now.
+                ui.dismiss_menu();
+                return Ok(());
+            };
+            let size = display.size(window);
+            ui.popup_resized(plan.id, size);
+            self.0.push((plan.id, window, Canvas::new(size)?));
+        }
+        for (id, window, canvas) in &mut self.0 {
+            if display.ready(*window) {
+                if canvas.size() != display.size(*window) {
+                    *canvas = Canvas::new(display.size(*window))?;
+                }
+                let damage = ui.paint_popup(*id, canvas);
+                display.present(*window, canvas, damage)?;
+            }
+        }
+        Ok(())
+    }
+}
+
 /// Opens a window, lets `build` fill it, and runs until it closes.
 ///
 /// # Errors
@@ -142,7 +211,8 @@ pub fn run<A: App>(
     options: Options,
     build: impl FnOnce(&mut Ui<A::Message>, Proxy<A::Message>) -> Result<A, UiError>,
 ) -> Result<(), RunError> {
-    let mut ui = Ui::with_theme(Fonts::system(&options.font, options.font_pixels)?, options.theme)?;
+    let fonts = Fonts::system(&options.font, options.font_pixels)?;
+    let mut ui = Ui::with_theme(fonts, options.theme)?;
     let (wake, woken) = UnixStream::pair().map_err(RunError::Wake)?;
     for end in [&wake, &woken] {
         end.set_nonblocking(true).map_err(RunError::Wake)?;
@@ -152,9 +222,11 @@ pub fn run<A: App>(
     // One proxy lives as long as the loop, so that the pipe never reads as closed.
     let mut app = build(&mut ui, proxy.clone())?;
     let min_size = ui.natural_size();
-    let Options { title, class, size, .. } = options;
-    let mut window = Window::open(&WindowOptions { title, class, size, min_size })?;
-    let mut canvas = Canvas::new(window.size())?;
+    let Options { title, class, size, icon, .. } = options;
+    let mut display = Display::connect(None)?;
+    let main = display.open(&WindowOptions { title, class, size, min_size, icon })?;
+    let mut canvas = Canvas::new(display.size(main))?;
+    let mut popups = Popups::default();
     let mut smallest = min_size;
     let mut last = Instant::now();
     loop {
@@ -164,54 +236,80 @@ pub fn run<A: App>(
         ui.advance(now.saturating_duration_since(last));
         last = now;
         handle_messages(&mut app, &mut ui)?;
-        let events_left = take_events(&mut window, &mut app, &mut ui)?;
+        let events_left = take_events(&mut display, main, &mut popups, &mut app, &mut ui)?;
         let messages_left = take_inbox(&mut app, &mut ui, &inbox)?;
         if ui.quitting() {
             return Ok(());
         }
         if let Some(title) = ui.take_title() {
-            window.set_title(&title)?;
+            display.set_title(main, &title)?;
         }
         if ui.take_bell() {
-            window.bell()?;
+            display.bell()?;
         }
+        ask_clipboard(&mut display, &mut ui)?;
         // Until the server has read the last frame, changes gather for the next one.
-        if window.ready() {
-            if canvas.size() != window.size() {
-                canvas = Canvas::new(window.size())?;
+        if display.ready(main) {
+            let size = display.size(main);
+            if canvas.size() != size {
+                canvas = Canvas::new(size)?;
             }
-            ui.layout(window.size());
+            ui.layout(size);
             let damage = ui.paint(&mut canvas);
-            window.present(&canvas, damage)?;
+            display.present(main, &canvas, damage)?;
             let natural = ui.natural_size();
             if natural != smallest {
                 smallest = natural;
-                window.set_min_size(natural)?;
+                display.set_min_size(main, natural)?;
             }
         }
-        // A layout may have sent messages.
-        if !events_left && !messages_left && !ui.has_messages() {
-            window.wait(woken.as_fd(), ui.next_due())?;
+        popups.show(&mut display, main, &mut ui)?;
+        // A layout may have sent messages, and asking the server may have brought events.
+        let more = take_events(&mut display, main, &mut popups, &mut app, &mut ui)?;
+        if !events_left && !messages_left && !more && !ui.has_work() {
+            display.wait(woken.as_fd(), ui.next_due())?;
         }
     }
 }
 
-/// Feeds the window's events to the widgets, and the messages of each to the application before
-/// the next: a button that one click disables is disabled for the second. True when there may be
-/// more.
+fn ask_clipboard<M: Clone + 'static>(
+    display: &mut Display,
+    ui: &mut Ui<M>,
+) -> Result<(), WindowError> {
+    for ask in ui.take_clipboard_asks() {
+        match ask {
+            ClipboardAsk::Offer(selection, offer) => display.offer(selection, offer)?,
+            ClipboardAsk::Read(number, selection, want) => {
+                display.read(number, selection, want)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Feeds what arrived to the widgets, and the messages of each event to the application before the
+/// next: a button that one click disables is disabled for the second. True when there may be more.
 fn take_events<A: App>(
-    window: &mut Window,
+    display: &mut Display,
+    main: WindowId,
+    popups: &mut Popups,
     app: &mut A,
     ui: &mut Ui<A::Message>,
 ) -> Result<bool, RunError> {
     for _ in 0..EVENTS_PER_FRAME {
-        let Some(event) = window.next_event()? else {
-            return Ok(false);
-        };
-        ui.event(event);
+        match display.next_incoming()? {
+            None => return Ok(false),
+            Some(Incoming::Read(number, got)) => ui.clipboard_answer(number, got),
+            Some(Incoming::Window(window, event)) if window == main => ui.event(event),
+            Some(Incoming::Window(window, event)) => {
+                if let Some(id) = popups.id(window) {
+                    ui.popup_event(id, event);
+                }
+            }
+        }
         handle_messages(app, ui)?;
         if ui.quitting() {
-            return Ok(false);
+            return Ok(true);
         }
     }
     Ok(true)

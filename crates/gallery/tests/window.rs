@@ -198,6 +198,79 @@ fn the_mouse_clicks_and_quit_ends_the_program() {
     assert!(screen.ended().success());
 }
 
+/// The popups on the screen, oldest first: windows the window manager is not to touch.
+#[expect(clippy::unwrap_used, reason = "a test helper: a panic is the failure")]
+fn popups(screen: &Screen) -> Vec<(u32, i16, i16, i16, i16)> {
+    let children = screen.x.query_tree(screen.root).unwrap().reply().unwrap().children;
+    let mut popups = Vec::new();
+    for window in children {
+        // One may close between the question and the answer.
+        let look = screen.x.get_window_attributes(window).unwrap().reply();
+        let place = screen.x.get_geometry(window).unwrap().reply();
+        let (Ok(look), Ok(place)) = (look, place) else { continue };
+        if look.override_redirect && look.map_state == x11rb::protocol::xproto::MapState::VIEWABLE {
+            let (w, h) =
+                (i16::try_from(place.width).unwrap(), i16::try_from(place.height).unwrap());
+            popups.push((window, place.x, place.y, w, h));
+        }
+    }
+    popups
+}
+
+#[test]
+fn menus_open_in_windows_of_their_own_and_hold_the_mouse() {
+    let mut screen = Screen::start(&[]);
+    let right_click = |x, y| {
+        screen.fake(MOTION_NOTIFY_EVENT, 0, x, y);
+        screen.fake(4, 3, 0, 0);
+        screen.fake(5, 3, 0, 0);
+    };
+    right_click(80, 420);
+    let menu = wait_for("a menu", || popups(&screen).first().copied());
+    assert_eq!((menu.1, menu.2), (81, 421));
+    // The third line from the bottom opens another beside it, after a rest.
+    let sort = menu.2 + menu.4 - 60;
+    screen.fake(MOTION_NOTIFY_EVENT, 0, 100, sort - 20);
+    screen.fake(MOTION_NOTIFY_EVENT, 0, 110, sort - 20);
+    let beside = wait_for("a menu in the menu", || popups(&screen).get(1).copied());
+    assert!(beside.1 >= menu.1 + menu.3 - 2, "{menu:?} {beside:?}");
+    // A click outside every window of the program closes both, and the program hears no more.
+    screen.fake(MOTION_NOTIFY_EVENT, 0, 690, 590);
+    screen.fake(4, 1, 0, 0);
+    screen.fake(5, 1, 0, 0);
+    wait_for("the menus to close", || popups(&screen).is_empty().then_some(()));
+    let grab = screen.x.grab_pointer(
+        false,
+        screen.root,
+        EventMask::BUTTON_PRESS,
+        x11rb::protocol::xproto::GrabMode::ASYNC,
+        x11rb::protocol::xproto::GrabMode::ASYNC,
+        0_u32,
+        0_u32,
+        0_u32,
+    );
+    let status = grab.unwrap().reply().unwrap().status;
+    assert_eq!(status, x11rb::protocol::xproto::GrabStatus::SUCCESS, "the mouse is free again");
+    screen.x.ungrab_pointer(0_u32).unwrap();
+    // The last item quits, by the keyboard.
+    right_click(80, 420);
+    wait_for("a menu", || popups(&screen).first().copied());
+    screen.key(0xff52);
+    screen.key(0xff0d);
+    assert!(screen.ended().success());
+}
+
+#[test]
+fn a_menu_stays_on_the_screen() {
+    let screen = Screen::start(&[]);
+    let change = x11rb::protocol::xproto::ConfigureWindowAux::new().x(500).y(100);
+    screen.x.configure_window(screen.window, &change).unwrap();
+    screen.fake(MOTION_NOTIFY_EVENT, 0, 690, 520);
+    screen.fake(4, 3, 0, 0);
+    let (_, x, y, w, h) = wait_for("a menu", || popups(&screen).first().copied());
+    assert!(x + w <= 700 && y + h <= 520, "{x} {y} {w} {h}");
+}
+
 #[test]
 fn the_window_managers_close_ends_the_program() {
     let mut screen = Screen::start(&[]);

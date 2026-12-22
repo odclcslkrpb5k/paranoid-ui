@@ -53,7 +53,9 @@ to draw again, everything to draw again, a new layout, timers, a bell.
   same button. Act on exactly 2 for a double click.
 - **Back and forward buttons** never reach the view. They go to `ui.on_button`, wherever they fall.
 - **`Cancelled` ends all presses at once,** and no release follows: the window lost the keyboard, the
-  view was disabled or hidden, or (to come) a menu or a drag took over.
+  view was disabled or hidden, or a menu opened. A drag will do the same.
+- **A menu** is opened by the application, in answer to a message: `ui.open_menu` at the pointer, or
+  `ui.open_menu_by(id, Some(rect), menu)` by an item, whose rectangle is the view's own.
 - **A new layout while a button is down** makes up no movement. `cx.pointer` says where the pointer
   is. Keep what was pressed as an item, not a place.
 - **`cx.drag_threshold`** is how far the pointer moves before a press is a drag.

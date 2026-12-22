@@ -32,5 +32,12 @@ view_let_go_early|tests|FAIL .*every_button_goes_to_the_view_until
 layout_never_told_of_look|tests|FAIL .*another_theme_lays_a_view_out_again
 clicks_too_slow_count|tests|FAIL .*a_press_brings_the_keyboard_first
 fallback_never_asked|tests|FAIL .*a_missing_character_comes_from_another_font
+disabled_item_chosen|tests|FAIL .*the_keyboard_reaches_everything
+opening_click_chooses|tests|FAIL .*the_click_that_opened_a_menu_chooses_nothing
+menu_not_redrawn|tests|FAIL .*partial_drawing_of_menus_equals
+secret_copied|tests|FAIL .*a_secret_is_never_given_away
+transfer_loses_a_byte|tests|FAIL .*large_data_goes_in_pieces
+stopped_owner_waited_for|tests|FAIL .*an_owner_that_stops_half_way
+menu_takes_focus|tests|FAIL .*menus_open_in_windows_of_their_own
 broken_example|documentation|no `Absent` in the root
 lost_test|test floor|paranoid-ui-base::canvas has [0-9]+ tests and a floor of

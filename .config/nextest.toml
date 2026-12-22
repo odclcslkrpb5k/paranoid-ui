@@ -11,3 +11,7 @@ x-servers = { max-threads = 1 }
 [[profile.default.overrides]]
 filter = "binary_id(paranoid-ui-gallery::window)"
 test-group = "x-servers"
+
+[[profile.default.overrides]]
+filter = "binary_id(paranoid-ui-x11::clipboard)"
+test-group = "x-servers"

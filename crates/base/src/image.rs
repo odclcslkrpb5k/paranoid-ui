@@ -31,6 +31,12 @@ impl Image {
         self.size
     }
 
+    /// Row by row from the top left.
+    #[must_use]
+    pub fn pixels(&self) -> &[[u8; 4]] {
+        &self.pixels
+    }
+
     pub(crate) fn rows(&self) -> impl Iterator<Item = &[[u8; 4]]> {
         self.pixels.chunks_exact(self.width.max(1))
     }

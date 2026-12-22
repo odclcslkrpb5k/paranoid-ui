@@ -12,5 +12,8 @@ paranoid-ui-base.workspace = true
 rustix.workspace = true
 x11rb.workspace = true
 
+[dev-dependencies]
+x11rb.workspace = true
+
 [lints]
 workspace = true

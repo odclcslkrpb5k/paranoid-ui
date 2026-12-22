@@ -38,8 +38,7 @@ built for it now, but nothing public may assume what Wayland cannot do:
   dismissed, however that was noticed.
 - **Clipboard and drag and drop answer later, by message,** and act only in reply to input.
 - **Launching a program in front** takes an opaque token from the toolkit, never an X11 time.
-- **Window system types stay in their crate.** Today one leaks: `RunError::Window` holds
-  `paranoid_ui_x11::Error`. It goes when M2 changes `run`.
+- **Window system types stay in their crate.**
 
 What carries over: `Ui`, drawing and text know no window system, and `wl_shm` takes the same kind of
 memory file in the same pixel format, so it needs no `unsafe` of ours either. What will be real work:
@@ -66,11 +65,10 @@ Chosen here, for the owner to confirm:
 The first application is Quoin, a file manager moving from C and GTK 3 to Rust (owner, 2026-12-22).
 Its session's requirements, in [quoin.md](quoin.md), set the order.
 
-- **M2, a file view:** done are images, font fallback, widths, the drawn view with its scrollbar, and
-  timers; the clipboard and menus are left. In full: a widget the application draws and handles itself; scrolling with a
-  scrollbar; images (PNG is done); font fallback; cheap widths for 100,000 names; timers; the
-  clipboard; menus and context menus.
+- **M2, a file view, done:** the drawn view with its scrollbar, PNG images, font fallback, widths of
+  100,000 names, timers, menus within menus, the clipboard.
 - **M2.5, a usable trial of Quoin:** a program that outlives its windows, several of them, dialogs.
+  Quoin's session reviews the shape before it is built.
 - **M3, the rest of the window:** tabs, a path bar, a grid, progress, an information bar, drag and
   drop in and out (XDND), everything in Quoin's window tests.
 - **M4, Jackstay:** a number field, a list, popup windows with grabs.
@@ -78,8 +76,9 @@ Its session's requirements, in [quoin.md](quoin.md), set the order.
 
 ## Known gaps
 
-- One window per program. No clipboard, so no paste.
-- No dead keys or input methods. Legacy keysyms outside Latin-1 type nothing.
+- One window per program. What it copied is gone when it ends, unless a clipboard manager keeps it.
+- The wheel counts whole steps: a touchpad's fractions need XInput 2.
+- No dead keys or input methods; the first users do not need them (owner, 2026-12-22). Legacy keysyms outside Latin-1 type nothing.
 - No kerning, no right-to-left text.
 - `Xft.dpi` and the desktop's font are not read; the application gives both.
 - No accessibility interface.

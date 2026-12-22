@@ -68,6 +68,11 @@ fn main() -> Result<(), RunError> {
   and `send` the result back as a message. `send` fails once the window has closed: end the thread.
 - **The program's own changes send no messages.** `set_text` on an entry does not cause its
   `on_change`, so there are no loops to guard against.
+- **Menus:** build a `Menu` and hand it to `ui.open_menu` or `ui.open_menu_by`. Each item sends a
+  message. Entries have a menu, shortcuts and the middle button already.
+- **The clipboard:** `ui.copy(Offer::new().text(...))`, with as many formats as you like, each made
+  only when asked for. `ui.paste(Want::text(), Message::Pasted)` answers later, with a message. What
+  comes is from another program: believe nothing about it.
 - **Radio toggles** directly inside one container are one group.
 - **`on_close`** asks before closing; without it the program ends. **`on_key`** sees the keys no
   widget used.

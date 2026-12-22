@@ -1,10 +1,12 @@
 #![doc = include_str!("../README.md")]
 
 mod app;
+mod clipboard;
 mod entry;
 mod fonts;
 mod host;
 mod layout;
+mod menu;
 mod paint;
 mod scrollbar;
 pub mod theme;
@@ -14,10 +16,12 @@ mod view;
 mod widget;
 
 pub use app::{App, Closed, Options, Proxy, RunError, run};
+pub use clipboard::ClipboardAsk;
 pub use fonts::{FontFiles, Fonts, FontsError};
+pub use menu::{Menu, MenuItem, PopupId, PopupPlan};
 pub use paranoid_ui_base::{
-    Button as MouseButton, Canvas, CanvasError, Color, Event, Image, Key, Modifiers, Point, Rect,
-    Size,
+    Button as MouseButton, Canvas, CanvasError, Color, Event, Got, Image, Key, Modifiers, Offer,
+    Point, Rect, Selection, Size, TEXT, Want,
 };
 pub use paranoid_ui_image::{ImageError, from_png};
 pub use theme::Theme;

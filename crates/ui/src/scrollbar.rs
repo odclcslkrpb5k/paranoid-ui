@@ -146,7 +146,7 @@ fn share(whole: i32, part: i64, all: i64) -> i32 {
 }
 
 /// A solid triangle in the middle of `rect`, a third of it deep.
-fn arrow(canvas: &mut Canvas, rect: Rect, axis: Axis, forward: bool, color: Color) {
+pub(crate) fn arrow(canvas: &mut Canvas, rect: Rect, axis: Axis, forward: bool, color: Color) {
     let depth = rect.w().min(rect.h()) / 3;
     for row in 0..depth {
         // From the point to the base.

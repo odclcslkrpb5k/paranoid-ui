@@ -74,6 +74,8 @@ pub struct Theme {
     pub spacing: u8,
     /// The side of a check box or radio button's indicator.
     pub indicator: u8,
+    /// Around each item of a menu.
+    pub menu_padding: u8,
     /// How wide a scrollbar is.
     pub scrollbar: u8,
     /// On each side of a panel's title, between it and the edge it interrupts.
@@ -135,6 +137,7 @@ pub const CLASSIC: Theme = Theme {
     panel_padding: 10,
     spacing: 6,
     indicator: 13,
+    menu_padding: 4,
     scrollbar: 15,
     title_gap: 4,
     title_indent: 8,

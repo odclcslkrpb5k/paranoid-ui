@@ -5,12 +5,14 @@ paranoid-ui-base 0
 paranoid-ui-base::canvas 13
 paranoid-ui-gallery::bin/bench 0
 paranoid-ui-gallery::bin/paranoid-ui-gallery 0
-paranoid-ui-gallery::window 6
+paranoid-ui-gallery::window 8
 paranoid-ui-image 0
 paranoid-ui-image::png 3
 paranoid-ui-text 5
 paranoid-ui-text::fit 5
 paranoid-ui-text::font 8
-paranoid-ui-x11 7
+paranoid-ui-x11 10
+paranoid-ui-x11::clipboard 7
+paranoid-ui::menu 16
 paranoid-ui::ui 22
 paranoid-ui::view 18

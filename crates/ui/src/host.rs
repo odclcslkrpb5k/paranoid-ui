@@ -8,6 +8,7 @@ use std::time::Duration;
 use paranoid_ui_base::{Button, Canvas, Modifiers, Point, Rect, Size};
 
 use crate::fonts::Fonts;
+use crate::menu::Open;
 use crate::scrollbar::{Bar, Part};
 use crate::theme::Theme;
 use crate::tree::{Id, Node, Raw, UiError};
@@ -386,6 +387,7 @@ impl<M: Clone + 'static> Ui<M> {
             self.timers.swap_remove(at);
             self.tell(timer.raw, ViewEvent::Timer(timer.tag));
         }
+        self.menu_advance();
         if let Some(hold) = &mut self.hold
             && hold.due <= self.clock
         {
@@ -400,6 +402,7 @@ impl<M: Clone + 'static> Ui<M> {
         // The shuttle follows the pointer and repeats nothing.
         let hold = self.hold.filter(|hold| !matches!(hold.part, Part::Shuttle { .. }));
         let dues = self.timers.iter().map(|timer| timer.due).chain(hold.map(|hold| hold.due));
+        let dues = dues.chain(self.menu.as_ref().and_then(Open::due));
         dues.min().map(|due| due.saturating_sub(self.clock))
     }
 }

@@ -1,0 +1,131 @@
+//! Copying and pasting. `Ui` only says what it wants done and is told what came of it, like
+//! everything else that needs a window system.
+
+use std::fmt;
+
+use paranoid_ui_base::{Got, Offer, Selection, Want};
+
+use crate::entry::Outcome;
+use crate::tree::{Node, Raw};
+use crate::ui::{Edit, Ui};
+use crate::widget::Kind;
+
+/// Something for the window system to do.
+#[derive(Debug)]
+pub enum ClipboardAsk {
+    Offer(Selection, Offer),
+    /// To be answered through `Ui::clipboard_answer`, with the same number.
+    Read(u64, Selection, Want),
+}
+
+/// Who waits for something to paste.
+pub(crate) enum Reader<M> {
+    Application(Box<dyn FnOnce(Got) -> M>),
+    Entry(Raw),
+}
+
+impl<M> fmt::Debug for Reader<M> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Application(_) => "Application",
+            Self::Entry(_) => "Entry",
+        })
+    }
+}
+
+/// The clipboard.
+impl<M: Clone + 'static> Ui<M> {
+    /// Puts something on the clipboard, in every format it can be had in. Do it in answer to what
+    /// the user did: a window system may refuse it at any other time.
+    pub fn copy(&mut self, offer: Offer) {
+        self.asks.push(ClipboardAsk::Offer(Selection::Clipboard, offer));
+    }
+
+    /// Reads the clipboard. The answer comes later, as the message made of it.
+    pub fn paste(&mut self, want: Want, message: impl FnOnce(Got) -> M + 'static) {
+        self.read(Selection::Clipboard, want, Reader::Application(Box::new(message)));
+    }
+
+    fn read(&mut self, selection: Selection, want: Want, reader: Reader<M>) {
+        self.last_read = self.last_read.saturating_add(1);
+        self.readers.insert(self.last_read, reader);
+        self.asks.push(ClipboardAsk::Read(self.last_read, selection, want));
+    }
+
+    /// What the window system has to do, in order.
+    #[must_use]
+    pub fn take_clipboard_asks(&mut self) -> Vec<ClipboardAsk> {
+        std::mem::take(&mut self.asks)
+    }
+
+    /// Hands over what a `ClipboardAsk::Read` brought.
+    pub fn clipboard_answer(&mut self, number: u64, got: Got) {
+        match self.readers.remove(&number) {
+            Some(Reader::Application(message)) => self.messages.push(message(got)),
+            Some(Reader::Entry(raw)) => {
+                if let Some(text) = got.text() {
+                    self.insert(raw, &text);
+                }
+            }
+            None => {}
+        }
+    }
+
+    /// Replaces the selection of an entry, as typing does.
+    fn insert(&mut self, raw: Raw, text: &str) {
+        if !self.tree.usable(raw) {
+            return;
+        }
+        if let Some(Node { kind: Kind::Entry(entry), .. }) = self.tree.get_mut(raw)
+            && entry.line.insert(text, entry.max)
+        {
+            let message = entry.on_change.as_ref().map(|message| message(entry.line.text()));
+            self.messages.extend(message);
+        }
+        self.redraw(raw);
+    }
+
+    /// Does to an entry what its menu and shortcuts offer.
+    pub(crate) fn edit(&mut self, raw: Raw, edit: Edit) {
+        if edit == Edit::Paste {
+            self.read(Selection::Clipboard, Want::text(), Reader::Entry(raw));
+            return;
+        }
+        if edit == Edit::All {
+            if let Some(Node { kind: Kind::Entry(entry), .. }) = self.tree.get_mut(raw)
+                && entry.line.select_all() == Outcome::Moved
+            {
+                self.redraw(raw);
+            }
+            self.offer_selected(raw);
+            return;
+        }
+        if let Some(text) = self.selected(raw) {
+            self.copy(Offer::new().text(text));
+            if edit == Edit::Cut {
+                self.insert(raw, "");
+            }
+        }
+    }
+
+    /// The selected text of an entry. A secret is never given away.
+    fn selected(&self, raw: Raw) -> Option<String> {
+        let Some(Node { kind: Kind::Entry(entry), .. }) = self.tree.get(raw) else {
+            return None;
+        };
+        let text = entry.line.text().get(entry.line.selection())?;
+        (!entry.secret && !text.is_empty()).then(|| text.to_owned())
+    }
+
+    /// What is selected in an entry goes to the primary selection.
+    pub(crate) fn offer_selected(&mut self, raw: Raw) {
+        if let Some(text) = self.selected(raw) {
+            self.asks.push(ClipboardAsk::Offer(Selection::Primary, Offer::new().text(text)));
+        }
+    }
+
+    /// The middle button pastes what was last selected anywhere.
+    pub(crate) fn paste_primary(&mut self, raw: Raw) {
+        self.read(Selection::Primary, Want::text(), Reader::Entry(raw));
+    }
+}

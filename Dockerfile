@@ -5,13 +5,15 @@ FROM ubuntu:26.04@sha256:c098726dd9b9733f3e885f8de0ef375206a311b0a317eadc40d347b
 
 # The snapshot service is HTTPS only and the base has no CA certificates, so those come from the
 # live archive first. --error-on=any: apt-get update otherwise exits 0 on a failed index.
-# xvfb, fontconfig and fonts-liberation are for the tests of a real window.
+# xvfb, fontconfig and fonts-liberation are for the tests of a real window; xclip and GTK 3 (from
+# Python) are the other side of the clipboard's.
 ARG APT_SNAPSHOT=20261020T000000Z
 RUN apt-get update --error-on=any \
  && apt-get install -y --no-install-recommends ca-certificates \
  && apt-get update --error-on=any --snapshot "$APT_SNAPSHOT" \
  && apt-get install -y --no-install-recommends --snapshot "$APT_SNAPSHOT" \
       build-essential curl git shellcheck xvfb fontconfig fonts-liberation \
+      xclip python3-gi gir1.2-gtk-3.0 \
  && rm -rf /var/lib/apt/lists/*
 
 ENV RUSTUP_HOME=/opt/rustup CARGO_HOME=/opt/cargo PATH=/opt/cargo/bin:$PATH

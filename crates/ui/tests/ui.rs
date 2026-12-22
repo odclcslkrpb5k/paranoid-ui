@@ -293,12 +293,12 @@ fn tab_goes_round_in_reading_order_and_shift_tab_back() {
 #[test]
 fn a_key_nobody_wants_goes_to_the_application() {
     let mut desk = Desk::new();
-    desk.ui.on_key(|key, _| (key == Key::Escape || key == Key::Char('x')).then_some(Escape));
+    desk.ui.on_key(|key, _| (key == Key::Escape || key == Key::Char('s')).then_some(Escape));
     assert_eq!(desk.key(Key::Escape, PLAIN), [Escape]);
     let entry = desk.ui.add(desk.ui.root(), Entry::new()).unwrap();
     desk.ui.focus(entry).unwrap();
-    assert_eq!(desk.key(Key::Char('x'), PLAIN), []);
-    assert_eq!(desk.key(Key::Char('x'), Modifiers { ctrl: true, ..PLAIN }), [Escape]);
+    assert_eq!(desk.key(Key::Char('s'), PLAIN), []);
+    assert_eq!(desk.key(Key::Char('s'), Modifiers { ctrl: true, ..PLAIN }), [Escape]);
 }
 
 #[test]

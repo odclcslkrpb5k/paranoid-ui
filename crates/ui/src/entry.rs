@@ -104,10 +104,14 @@ impl Line {
         if self.insert("", usize::MAX) { Outcome::Changed } else { Outcome::Moved }
     }
 
+    pub(crate) const fn select_all(&mut self) -> Outcome {
+        (self.anchor, self.caret) = (0, self.text.len());
+        Outcome::Moved
+    }
+
     pub(crate) fn key(&mut self, key: Key, held: Modifiers, max: usize) -> Outcome {
         if held.ctrl && !held.alt && !held.logo && key == Key::Char('a') {
-            (self.anchor, self.caret) = (0, self.text.len());
-            return Outcome::Moved;
+            return self.select_all();
         }
         if !held.types() {
             return Outcome::Ignored;
