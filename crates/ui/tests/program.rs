@@ -117,6 +117,8 @@ impl Desk {
             Order::Attention(id) => format!("attention {id:?}"),
             Order::Clipboard(id, ClipboardAsk::Offer(..)) => format!("offer {id:?}"),
             Order::Clipboard(id, ClipboardAsk::Read(..)) => format!("read {id:?}"),
+            Order::Drag(id, ..) => format!("drag {id:?}"),
+            Order::Give(request, _) => format!("give {request}"),
         });
         names.collect()
     }

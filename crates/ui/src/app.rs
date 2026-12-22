@@ -4,13 +4,14 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::time::Instant;
 
-use paranoid_ui_base::{Canvas, CanvasError, Desktop, Event, Image, Size};
+use paranoid_ui_base::{Canvas, CanvasError, Desktop, Event, Got, Image, Rect, Size};
 use paranoid_ui_x11::{
-    Asked, Display, Error as WindowError, Incoming, Options as WindowOptions, Popup, Side,
-    WindowId as Shown,
+    Asked, Display, DragNews, Error as WindowError, Incoming, Options as WindowOptions, Popup,
+    Side, WindowId as Shown,
 };
 
 use crate::clipboard::ClipboardAsk;
+use crate::drag::DragPlan;
 use crate::fonts::{FontChoice, Fonts, FontsError};
 use crate::menu::PopupId;
 use crate::program::{App, Moment, Opening, Order, Program, WindowId};
@@ -106,6 +107,8 @@ struct Screen {
     /// The windows that wait for the clipboard, by the number their question got here.
     reads: BTreeMap<u64, (WindowId, u64)>,
     last_read: u64,
+    /// What follows the pointer in a drag, with whether it has to be drawn.
+    dragged: Option<(Shown, Canvas, bool)>,
 }
 
 impl Screen {
@@ -148,6 +151,77 @@ impl Screen {
                 self.reads.insert(self.last_read, (id, number));
                 self.display.read(self.last_read, selection, want)?;
             }
+            Order::Drag(id, number, DragPlan { formats, actions, picture }) => {
+                // A window that is gone drags nothing, which the display then says.
+                let origin = self.shown(id).unwrap_or_default();
+                let size = picture.as_ref().map_or_else(Size::default, Canvas::size);
+                let panel = self.display.drag(number, origin, &formats, &actions, size)?;
+                self.dragged = panel.zip(picture).map(|(panel, picture)| (panel, picture, true));
+            }
+            Order::Give(request, bytes) => self.display.give(request, bytes)?,
+        }
+        Ok(())
+    }
+
+    /// Draws what follows the pointer.
+    fn draw_dragged(&mut self) -> Result<(), RunError> {
+        if let Some((panel, picture, is_stale)) = &mut self.dragged
+            && *is_stale
+            && self.display.ready(*panel)
+        {
+            self.display.present(*panel, picture, Rect::of(picture.size()))?;
+            *is_stale = false;
+        }
+        Ok(())
+    }
+
+    fn window(&self, shown: Shown) -> Option<WindowId> {
+        self.frames.iter().find(|(_, frame)| frame.shown == shown).map(|(&id, _)| id)
+    }
+
+    /// News of a drag, of this program or another.
+    fn drag_news<A: App>(
+        &mut self,
+        app: &mut A,
+        program: &mut Program<A::Message>,
+        news: DragNews,
+    ) -> Result<(), RunError> {
+        match news {
+            DragNews::Over(shown, over) => {
+                let verdict = match self.window(shown) {
+                    Some(id) => program.drag_over(app, id, over)?,
+                    None => None,
+                };
+                self.display.answer_drag(shown, verdict)?;
+            }
+            DragNews::Left(shown) => {
+                if let Some(id) = self.window(shown) {
+                    program.drag_left(app, id)?;
+                }
+            }
+            DragNews::Dropped(shown, over) => {
+                let moment = Moment::new(self.display.input());
+                let read = match self.window(shown) {
+                    Some(id) => program
+                        .dropped(app, id, &over, Some(moment))?
+                        .map(|(number, want)| (id, number, want)),
+                    None => None,
+                };
+                self.last_read = self.last_read.saturating_add(1);
+                let Some((id, number, want)) = read else {
+                    self.display.take_drop(self.last_read, None)?;
+                    return Ok(());
+                };
+                if self.display.take_drop(self.last_read, Some(want))? {
+                    self.reads.insert(self.last_read, (id, number));
+                } else {
+                    program.clipboard_answer(app, id, number, Got::Nothing)?;
+                }
+            }
+            DragNews::Wanted { drag, request, format, dropped } => {
+                program.drag_wanted(app, drag, request, format, dropped)?;
+            }
+            DragNews::Ended(number, end) => program.drag_ended(app, number, end)?,
         }
         Ok(())
     }
@@ -212,6 +286,9 @@ impl Screen {
                 frame.canvas = Canvas::new(size)?;
             }
             ui.layout(size);
+            if let Some(verdict) = ui.drag_again() {
+                display.answer_drag(frame.shown, verdict)?;
+            }
             let damage = ui.paint(&mut frame.canvas);
             display.present(frame.shown, &frame.canvas, damage)?;
         }
@@ -292,6 +369,7 @@ pub fn run<A: App>(
         frames: BTreeMap::new(),
         reads: BTreeMap::new(),
         last_read: 0,
+        dragged: None,
     };
     let mut app = start(&mut program)?;
     program.settle(&mut app, None)?;
@@ -319,6 +397,7 @@ pub fn run<A: App>(
                 screen.draw(id, ui)?;
             }
         }
+        screen.draw_dragged()?;
         // A layout may have sent messages.
         program.settle(&mut app, None)?;
         // Asking the server something may have brought events, which would not end `wait`. What they
@@ -346,12 +425,19 @@ fn take_events<A: App>(
         match screen.display.next_incoming()? {
             None => return Ok(count),
             Some(Incoming::Desktop(desktop)) => screen.follow(program, &desktop),
+            Some(Incoming::Drag(news)) => screen.drag_news(app, program, news)?,
             Some(Incoming::Read(number, got)) => {
                 if let Some((id, number)) = screen.reads.remove(&number) {
                     program.clipboard_answer(app, id, number, got)?;
                 }
             }
             Some(Incoming::Window(shown, event)) => {
+                if let Some((panel, _, is_stale)) = &mut screen.dragged
+                    && *panel == shown
+                {
+                    *is_stale |= matches!(event, Event::Exposed(_));
+                    continue;
+                }
                 let is_input = matches!(
                     event,
                     Event::Key(..) | Event::Pressed(..) | Event::Released(..) | Event::Wheel(..)

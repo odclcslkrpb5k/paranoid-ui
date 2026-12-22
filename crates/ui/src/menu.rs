@@ -290,9 +290,9 @@ impl<M> Open<M> {
 
 /// Menus.
 impl<M: Clone + 'static> Ui<M> {
-    /// Opens a menu at the pointer. Presses in the window are over: a view gets `Cancelled`.
+    /// Opens a menu at the pointer, or where something was dropped if it answers that. Presses in the window are over: a view gets `Cancelled`.
     pub fn open_menu(&mut self, menu: Menu<M>) {
-        let at = self.pointer;
+        let at = self.menu_at.unwrap_or(self.pointer);
         // Beside the pointer, so that the first item is not lit already.
         self.show_menu(menu, Rect::new(at.x.saturating_add(1), at.y, 1, 1));
     }

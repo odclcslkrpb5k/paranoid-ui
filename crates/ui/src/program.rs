@@ -12,9 +12,10 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::Duration;
 
-use paranoid_ui_base::{Desktop, Event, Got, Size};
+use paranoid_ui_base::{Action, Desktop, DragEnd, DragOver, Event, Got, Size, Want};
 
 use crate::clipboard::ClipboardAsk;
+use crate::drag::{Drag, DragPlan, Source, Wanted};
 use crate::fonts::{Fonts, SharedFonts};
 use crate::menu::PopupId;
 use crate::theme::Theme;
@@ -175,6 +176,10 @@ pub enum Order {
     /// Tell the user that something waits there.
     Attention(WindowId),
     Clipboard(WindowId, ClipboardAsk),
+    /// Drag something out of a window, under this number.
+    Drag(WindowId, u64, DragPlan),
+    /// Answer a request for data of a drag.
+    Give(u64, Option<Vec<u8>>),
 }
 
 /// How a window opens.
@@ -240,6 +245,30 @@ impl Drop for KeepAlive {
     }
 }
 
+/// Where the data of drags goes, from any thread.
+#[derive(Clone)]
+pub(crate) struct Gives {
+    answers: Sender<(u64, Option<Vec<u8>>)>,
+    held: Arc<Held>,
+}
+
+impl Gives {
+    pub(crate) fn give(&self, request: u64, bytes: Option<Vec<u8>>) {
+        // Once the program has ended, nobody waits.
+        if self.answers.send((request, bytes)).is_ok() {
+            self.held.wake();
+        }
+    }
+}
+
+/// A drag of this program that is not over.
+struct Dragged<M> {
+    window: WindowId,
+    drag: Drag<M>,
+    /// Another program may still ask for data when no window is left.
+    keep: KeepAlive,
+}
+
 /// Sends messages to the program from other threads. Work that waits, on a file or the network,
 /// belongs on a thread that has one of these.
 pub struct Proxy<M> {
@@ -295,7 +324,11 @@ pub struct Program<M> {
     theme: Theme,
     habits: Habits,
     orders: Vec<Order>,
-    /// The messages of windows that have closed.
+    drags: BTreeMap<u64, Dragged<M>>,
+    last_drag: u64,
+    gives: Gives,
+    answered: Receiver<(u64, Option<Vec<u8>>)>,
+    /// The messages of windows that have closed, and of drags.
     closed: VecDeque<(WindowId, M)>,
     /// What the user did that is being handled.
     now: Option<Moment>,
@@ -477,6 +510,9 @@ impl<M: Clone + 'static> Program<M> {
             end.set_nonblocking(true)?;
         }
         let (messages, inbox) = channel();
+        let (answers, answered) = channel();
+        let held = Arc::new(Held { count: AtomicUsize::new(0), wake });
+        let gives = Gives { answers, held: Arc::clone(&held) };
         Ok(Self {
             windows: Vec::new(),
             last: 0,
@@ -486,12 +522,16 @@ impl<M: Clone + 'static> Program<M> {
             theme,
             habits: Habits::default(),
             orders: Vec::new(),
+            drags: BTreeMap::new(),
+            last_drag: 0,
+            gives,
+            answered,
             closed: VecDeque::new(),
             now: None,
             reads: BTreeMap::new(),
             messages,
             inbox,
-            held: Arc::new(Held { count: AtomicUsize::new(0), wake }),
+            held,
             woken,
             started: false,
             quit: false,
@@ -611,10 +651,115 @@ impl<M: Clone + 'static> Program<M> {
         got: Got,
     ) -> Result<(), UiError> {
         let moment = self.reads.remove(&(id, number));
+        let is_blocked = self.blocked_by(id).is_some();
         if let Some(ui) = self.window(id) {
-            ui.clipboard_answer(number, got);
+            if is_blocked && ui.is_drop(number) {
+                // A menu would open behind the question that has to be answered first.
+                ui.forget_read(number);
+            } else {
+                ui.clipboard_answer(number, got);
+            }
         }
         self.settle(app, moment)
+    }
+
+    /// Something is dragged over a window. Returns what would become of it if it were dropped.
+    ///
+    /// # Errors
+    /// Those of the application.
+    pub fn drag_over<A: App<Message = M>>(
+        &mut self,
+        app: &mut A,
+        id: WindowId,
+        over: DragOver,
+    ) -> Result<Option<Action>, UiError> {
+        if self.blocked_by(id).is_some() {
+            return Ok(None);
+        }
+        let verdict = self.window(id).and_then(|ui| ui.drag_over(over));
+        self.settle(app, None)?;
+        Ok(verdict)
+    }
+
+    /// What was dragged over a window has left it.
+    ///
+    /// # Errors
+    /// Those of the application.
+    pub fn drag_left<A: App<Message = M>>(
+        &mut self,
+        app: &mut A,
+        id: WindowId,
+    ) -> Result<(), UiError> {
+        if let Some(ui) = self.window(id) {
+            ui.drag_left();
+        }
+        self.settle(app, None)
+    }
+
+    /// Something is dropped on a window. Returns the number to answer under, by `clipboard_answer`,
+    /// and what to read; `None` refuses it.
+    ///
+    /// # Errors
+    /// Those of the application.
+    pub fn dropped<A: App<Message = M>>(
+        &mut self,
+        app: &mut A,
+        id: WindowId,
+        over: &DragOver,
+        moment: Option<Moment>,
+    ) -> Result<Option<(u64, Want)>, UiError> {
+        if self.blocked_by(id).is_some() {
+            self.drag_left(app, id)?;
+            return Ok(None);
+        }
+        let read = self.window(id).and_then(|ui| ui.dropped(over));
+        if let (Some((number, _)), Some(moment)) = (&read, moment) {
+            self.reads.insert((id, *number), moment);
+        }
+        self.settle(app, None)?;
+        Ok(read)
+    }
+
+    /// Another program wants data of a drag. An `Order::Give` answers, now or later.
+    ///
+    /// # Errors
+    /// Those of the application.
+    pub fn drag_wanted<A: App<Message = M>>(
+        &mut self,
+        app: &mut A,
+        number: u64,
+        request: u64,
+        format: String,
+        dropped: bool,
+    ) -> Result<(), UiError> {
+        let dragged = self.drags.get(&number);
+        match dragged.and_then(|dragged| Some((dragged.window, dragged.drag.want(&format)?))) {
+            None => self.orders.push(Order::Give(request, None)),
+            Some((_, Source::Now(bytes))) => self.orders.push(Order::Give(request, Some(bytes))),
+            Some((window, Source::Later(message))) => {
+                let wanted = Wanted::new(request, format, dropped, self.gives.clone());
+                self.closed.push_back((window, message(wanted)));
+            }
+        }
+        self.settle(app, None)
+    }
+
+    /// A drag of this program is over.
+    ///
+    /// # Errors
+    /// Those of the application.
+    pub fn drag_ended<A: App<Message = M>>(
+        &mut self,
+        app: &mut A,
+        number: u64,
+        end: DragEnd,
+    ) -> Result<(), UiError> {
+        if let Some(Dragged { window, drag, keep }) = self.drags.remove(&number) {
+            self.closed.extend(drag.end(end).map(|message| (window, message)));
+            // The message counts as sent before this, so the program does not end without it.
+            drop(keep);
+        }
+        self.settle(app, None)
     }
 
     /// Moves the clock of every window on.
@@ -689,6 +834,9 @@ impl<M: Clone + 'static> Program<M> {
             self.collect_asks();
         }
         self.now = None;
+        for entry in &mut self.windows {
+            entry.ui.menu_at = None;
+        }
         Ok(())
     }
 
@@ -701,12 +849,21 @@ impl<M: Clone + 'static> Program<M> {
                 }
                 self.orders.push(Order::Clipboard(entry.id, ask));
             }
+            if let Some(drag) = entry.ui.take_drag() {
+                self.last_drag = self.last_drag.saturating_add(1);
+                let plan = drag.plan(&mut self.fonts.get(), &self.theme);
+                self.orders.push(Order::Drag(entry.id, self.last_drag, plan));
+                let keep = KeepAlive::new(&self.held);
+                self.drags.insert(self.last_drag, Dragged { window: entry.id, drag, keep });
+            }
         }
     }
 
     /// What the window system has to do, in order.
     #[must_use]
     pub fn take_orders(&mut self) -> Vec<Order> {
+        let given = self.answered.try_iter().map(|(request, bytes)| Order::Give(request, bytes));
+        self.orders.extend(given);
         std::mem::take(&mut self.orders)
     }
 

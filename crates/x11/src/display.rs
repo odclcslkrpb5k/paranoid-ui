@@ -6,8 +6,8 @@ use std::os::fd::{AsFd, BorrowedFd};
 use std::time::{Duration, Instant};
 
 use paranoid_ui_base::{
-    Button, Canvas, Desktop, Event, Got, Image, MAX_SIDE, Modifiers, Offer, Point, Rect, Selection,
-    Size, Want,
+    Action, Button, Canvas, Desktop, DragEnd, Event, Got, Image, Key, MAX_SIDE, Modifiers, Offer,
+    Point, Rect, Selection, Size, Want,
 };
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::io::Errno;
@@ -20,15 +20,18 @@ use x11rb::protocol::xinput::{
     XIEventMask,
 };
 use x11rb::protocol::xproto::{
-    Atom, AtomEnum, ClientMessageEvent, ConfigureWindowAux, ConnectionExt as _, CreateGCAux,
-    CreateWindowAux, EventMask, Gcontext, GrabMode, GrabStatus, Gravity, ImageOrder, KeyButMask,
-    NotifyDetail, NotifyMode, PropMode, Screen, Timestamp, VisualClass, WindowClass,
+    Atom, AtomEnum, ChangeWindowAttributesAux, ClientMessageEvent, ConfigureWindowAux,
+    ConnectionExt as _, CreateGCAux, CreateWindowAux, EventMask, Gcontext, GrabMode, GrabStatus,
+    Gravity, ImageOrder, KEY_PRESS_EVENT, KeyButMask, NotifyDetail, NotifyMode, PropMode, Screen,
+    StackMode, Timestamp, VisualClass, WindowClass,
 };
 use x11rb::rust_connection::RustConnection;
 use x11rb::wrapper::ConnectionExt as _;
 use x11rb::{CURRENT_TIME, NONE};
 
 use crate::Error;
+use crate::drag::{Out, Place};
+use crate::drags::{DragNews, Drags};
 use crate::keys::Keymap;
 use crate::place::{Side, place};
 use crate::selection::Selections;
@@ -98,8 +101,8 @@ pub struct Popup {
     pub size: Size,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub struct WindowId(u32);
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Default)]
+pub struct WindowId(pub(crate) u32);
 
 /// What arrives.
 #[derive(Debug)]
@@ -109,6 +112,21 @@ pub enum Incoming {
     Read(u64, Got),
     /// The user changed the desktop's settings.
     Desktop(Desktop),
+    Drag(DragNews),
+}
+
+/// A drag that has the pointer and the keyboard.
+#[derive(Debug)]
+struct Hand {
+    /// The window it started in.
+    origin: WindowId,
+    /// What follows the pointer. The pointer and the keyboard belong to it.
+    panel: WindowId,
+    actions: Vec<Action>,
+    /// Where it went since it was last dealt with.
+    news: Option<(Point, Modifiers, Timestamp)>,
+    /// The glyph the pointer shows.
+    shape: Option<u16>,
 }
 
 /// The connection to the X server, with everything on it.
@@ -123,6 +141,9 @@ pub struct Display {
     windows: BTreeMap<u32, Surface>,
     selections: Selections,
     settings: Settings,
+    drags: Drags,
+    /// The drag that has the pointer.
+    hand: Option<Hand>,
     /// Where fractions of a step come from, if the server can tell.
     wheels: Option<Wheels>,
     /// When the user last did something, by the server's clock.
@@ -156,6 +177,7 @@ impl Display {
         let atoms = Atoms::new(&connection)?.reply()?;
         let keymap = Keymap::load(&connection)?;
         let selections = Selections::new(&connection, root)?;
+        let drags = Drags::new(&connection)?;
         let settings = Settings::new(&connection, root, number)?;
         let wheels = find_wheels(&connection);
         let can_share = connection.shm_query_version().is_ok_and(|cookie| {
@@ -172,6 +194,8 @@ impl Display {
             windows: BTreeMap::new(),
             selections,
             settings,
+            drags,
+            hand: None,
             wheels,
             input: CURRENT_TIME,
             ready: VecDeque::new(),
@@ -186,6 +210,7 @@ impl Display {
         let size = options.size.max(options.min_size).max(Size::new(1, 1));
         let id = self.create(Rect::of(size), false)?;
         self.describe(id, options)?;
+        self.drags.welcome(&self.connection, id.0)?;
         self.connection.map_window(id.0)?;
         self.connection.flush()?;
         Ok(id)
@@ -287,7 +312,7 @@ impl Display {
         self.connection.change_property32(replace, id.0, name, window, &[parent.0])?;
         self.connection.map_window(id.0)?;
         let is_first = self.windows.values().filter(|surface| surface.is_popup).count() == 1;
-        if is_first && !self.grab(id)? {
+        if is_first && !self.grab(id, true)? {
             self.close(id)?;
             return Ok(None);
         }
@@ -295,18 +320,19 @@ impl Display {
         Ok(Some(id))
     }
 
-    /// Takes the mouse and keyboard for a popup. Events in windows of ours still name those
-    /// windows; everything else names the popup, with a point outside it.
-    fn grab(&self, id: WindowId) -> Result<bool, Error> {
+    /// Takes the mouse and keyboard for a popup. With `shared`, events in windows of ours still name
+    /// those windows. Everything else names the popup, with a point outside it.
+    fn grab(&self, id: WindowId, shared: bool) -> Result<bool, Error> {
         let mode = GrabMode::ASYNC;
-        let time = self.input;
-        let keyboard = self.connection.grab_keyboard(true, id.0, time, mode, mode)?;
+        // Whatever it answers may be long ago, when it waited for something dropped.
+        let time = CURRENT_TIME;
+        let keyboard = self.connection.grab_keyboard(shared, id.0, time, mode, mode)?;
         // While the button that opened a menu is down, its press holds the pointer already, and the
         // server lets only a grab of the same kind take over.
         let pointer = if self.wheels.is_some() {
             let device = self.pointer()?;
             let mask = [u32::from(pointer_events())];
-            let owner = GrabOwner::OWNER;
+            let owner = GrabOwner::from(shared);
             let grab = self
                 .connection
                 .xinput_xi_grab_device(id.0, time, NONE, device, mode, mode, owner, &mask)?;
@@ -316,7 +342,7 @@ impl Display {
             let events =
                 EventMask::BUTTON_PRESS | EventMask::BUTTON_RELEASE | EventMask::POINTER_MOTION;
             let grab =
-                self.connection.grab_pointer(true, id.0, events, mode, mode, NONE, NONE, time)?;
+                self.connection.grab_pointer(shared, id.0, events, mode, mode, NONE, NONE, time)?;
             grab.reply()?.status
         };
         let pointer = pointer == GrabStatus::SUCCESS;
@@ -363,6 +389,10 @@ impl Display {
     /// # Errors
     /// When the server is lost.
     pub fn close(&mut self, id: WindowId) -> Result<(), Error> {
+        if self.hand.as_ref().is_some_and(|hand| hand.origin == id) {
+            self.end_drag(Out::cancel)?;
+        }
+        self.drags.vanished(id.0);
         let Some(mut surface) = self.windows.remove(&id.0) else {
             return Ok(());
         };
@@ -505,6 +535,181 @@ impl Display {
         Ok(())
     }
 
+    /// Starts to drag something, while the left button is down. What becomes of it comes as
+    /// `DragNews`, under this number: at once that it is cancelled, if another program holds the
+    /// pointer. Returns the window that shows `picture` beside the pointer while there is one.
+    ///
+    /// # Errors
+    /// When the connection is lost.
+    pub fn drag(
+        &mut self,
+        number: u64,
+        origin: WindowId,
+        formats: &[String],
+        actions: &[Action],
+        picture: Size,
+    ) -> Result<Option<WindowId>, Error> {
+        if self.hand.is_some() || !self.windows.contains_key(&origin.0) || actions.is_empty() {
+            self.drags.news.push_back(DragNews::Ended(number, DragEnd::Cancelled));
+            return Ok(None);
+        }
+        let now = self.connection.query_pointer(self.root)?.reply()?;
+        let (at, held) = (at(now.root_x, now.root_y), modifiers(now.mask));
+        let panel = self.create(beside(at, picture.max(Size::new(1, 1))), true)?;
+        self.connection.map_window(panel.0)?;
+        if !self.grab(panel, false)? {
+            self.close(panel)?;
+            self.drags.news.push_back(DragNews::Ended(number, DragEnd::Cancelled));
+            return Ok(None);
+        }
+        let place = Place { at, time: self.input, action: asked(actions, held) };
+        let (connection, selections) = (&self.connection, &mut self.selections);
+        self.drags.begin(connection, selections, number, formats, actions, place)?;
+        let news = Some((at, held, self.input));
+        self.hand = Some(Hand { origin, panel, actions: actions.to_vec(), news, shape: None });
+        self.steer()?;
+        // The button may have come up before the pointer was ours, and would never do so again.
+        if !now.mask.contains(KeyButMask::BUTTON1) {
+            self.end_drag(|out| out.release(Instant::now()))?;
+        }
+        self.connection.flush()?;
+        Ok(self.hand.as_ref().map(|hand| hand.panel))
+    }
+
+    /// Moves what is dragged to where the pointer is.
+    fn steer(&mut self) -> Result<(), Error> {
+        let Some(hand) = &mut self.hand else {
+            return Ok(());
+        };
+        if let Some((at, held, time)) = hand.news.take() {
+            let size = self.windows.get(&hand.panel.0).map_or_else(Size::default, |s| s.size);
+            let to = beside(at, size);
+            let change = ConfigureWindowAux::new().x(to.x()).y(to.y()).stack_mode(StackMode::ABOVE);
+            // Out of the way first, or it would be what is under the pointer.
+            self.connection.configure_window(hand.panel.0, &change)?;
+            let action = asked(&hand.actions, held);
+            let over = self.drags.find(&self.connection, self.root, at)?;
+            if let Some(out) = self.drags.held() {
+                out.moved(over, Place { at, time, action });
+            }
+        }
+        self.speak()
+    }
+
+    fn speak(&mut self) -> Result<(), Error> {
+        let windows = &self.windows;
+        let is_ours = |window: u32| windows.contains_key(&window);
+        self.drags.speak(&self.connection, self.selections.owner, is_ours)?;
+        let Some(hand) = &mut self.hand else {
+            return Ok(());
+        };
+        let accepted = self.drags.held().and_then(|out| out.accepted());
+        let glyph = shape(accepted);
+        if hand.shape != Some(glyph) {
+            hand.shape = Some(glyph);
+            let cursor = self.connection.generate_id()?;
+            let font = self.connection.generate_id()?;
+            // The shapes that every X server has. Each is followed by its mask.
+            let (mask, white) = (glyph.saturating_add(1), u16::MAX);
+            self.connection.open_font(font, b"cursor")?;
+            self.connection.create_glyph_cursor(
+                cursor, font, font, glyph, mask, 0, 0, 0, white, white, white,
+            )?;
+            let look = ChangeWindowAttributesAux::new().cursor(cursor);
+            self.connection.change_window_attributes(hand.panel.0, &look)?;
+            self.connection.free_cursor(cursor)?;
+            self.connection.close_font(font)?;
+        }
+        Ok(())
+    }
+
+    /// Lets go of the pointer, after telling the drag why.
+    fn end_drag(&mut self, how: impl FnOnce(&mut Out)) -> Result<(), Error> {
+        self.steer()?;
+        if let Some(out) = self.drags.held() {
+            how(out);
+        }
+        if let Some(hand) = self.hand.take() {
+            self.close(hand.panel)?;
+        }
+        self.speak()
+    }
+
+    /// Takes the input that belongs to a drag. False for any other event.
+    #[expect(clippy::wildcard_enum_match_arm, reason = "x11rb names every event of X11")]
+    fn dragged(&mut self, event: &X) -> Result<bool, Error> {
+        let Some(hand) = &mut self.hand else {
+            return Ok(false);
+        };
+        let panel = hand.panel.0;
+        let is_up = match event {
+            X::XinputMotion(e) if e.event == panel => {
+                hand.news = Some((fixed(e.root_x, e.root_y), held(&e.mods), e.time));
+                false
+            }
+            X::MotionNotify(e) if e.event == panel => {
+                hand.news = Some((at(e.root_x, e.root_y), modifiers(e.state), e.time));
+                false
+            }
+            X::XinputButtonRelease(e) if e.event == panel => {
+                hand.news = Some((fixed(e.root_x, e.root_y), held(&e.mods), e.time));
+                self.input = e.time;
+                e.detail == 1
+            }
+            X::ButtonRelease(e) if e.event == panel => {
+                hand.news = Some((at(e.root_x, e.root_y), modifiers(e.state), e.time));
+                self.input = e.time;
+                e.detail == 1
+            }
+            X::KeyPress(e) | X::KeyRelease(e) if e.event == panel => {
+                let is_press = e.response_type & 0x7f == KEY_PRESS_EVENT;
+                let key = self.keymap.key(e.detail, e.state.into());
+                if is_press && matches!(key, Some((Key::Escape, _))) {
+                    self.end_drag(Out::cancel)?;
+                    return Ok(true);
+                }
+                // The event tells which keys were held before it, and not since.
+                let now = self.connection.query_pointer(self.root)?.reply()?;
+                hand.news = Some((at(now.root_x, now.root_y), modifiers(now.mask), e.time));
+                false
+            }
+            X::XinputButtonPress(e) if e.event == panel => false,
+            X::ButtonPress(e) if e.event == panel => false,
+            _ => return Ok(false),
+        };
+        if is_up {
+            self.end_drag(|out| out.release(Instant::now()))?;
+        }
+        Ok(true)
+    }
+
+    /// Says whether something dragged over a window may be dropped where it is, and what would
+    /// become of it. It may change without a movement.
+    ///
+    /// # Errors
+    /// When the connection is lost.
+    pub fn answer_drag(&mut self, id: WindowId, verdict: Option<Action>) -> Result<(), Error> {
+        self.drags.answer(&self.connection, id.0, verdict)
+    }
+
+    /// Reads what was dropped, in the first of these formats that there is, or refuses it with
+    /// `None`. `Incoming::Read` answers with the same token; false when it will not. The other
+    /// program is told that we are done as soon as the data is here.
+    ///
+    /// # Errors
+    /// When the connection is lost.
+    pub fn take_drop(&mut self, token: u64, want: Option<Want>) -> Result<bool, Error> {
+        self.drags.take(&self.connection, &mut self.selections, token, want)
+    }
+
+    /// Answers `DragNews::Wanted`, with nothing for data that cannot be had.
+    ///
+    /// # Errors
+    /// When the connection is lost.
+    pub fn give(&mut self, request: u64, bytes: Option<Vec<u8>>) -> Result<(), Error> {
+        self.drags.give(&self.connection, &mut self.selections, request, bytes)
+    }
+
     /// The desktop's settings now. `Incoming::Desktop` tells of changes from here on.
     ///
     /// # Errors
@@ -522,14 +727,25 @@ impl Display {
         for surface in self.windows.values_mut() {
             surface.rest(&self.connection)?;
         }
+        self.drags.expire(Instant::now());
+        self.speak()?;
         loop {
             if let Some((token, got)) = self.selections.take_done() {
+                self.drags.read(&self.connection, token, got != Got::Nothing)?;
                 return Ok(Some(Incoming::Read(token, got)));
             }
             if let Some(incoming) = self.ready.pop_front() {
                 return Ok(Some(incoming));
             }
+            if let Some(news) = self.drags.news.pop_front() {
+                return Ok(Some(Incoming::Drag(news)));
+            }
             let Some(event) = self.connection.poll_for_event()? else {
+                // Only the last of many movements counts.
+                if self.hand.as_ref().is_some_and(|hand| hand.news.is_some()) {
+                    self.steer()?;
+                    continue;
+                }
                 // Whoever waits for an answer from us gets it now.
                 self.connection.flush()?;
                 return Ok(None);
@@ -548,7 +764,7 @@ impl Display {
     pub fn wait(&self, wake: BorrowedFd<'_>, limit: Option<Duration>) -> Result<(), Error> {
         self.connection.flush()?;
         let rests = self.windows.values().filter_map(|surface| surface.rests);
-        let due = rests.chain(self.selections.deadline()).min();
+        let due = rests.chain(self.selections.deadline()).chain(self.drags.due()).min();
         let due = due.map(|due| due.saturating_duration_since(Instant::now()));
         let limit = limit.into_iter().chain(due).min().map(|limit| Timespec {
             tv_sec: i64::try_from(limit.as_secs()).unwrap_or(i64::MAX),
@@ -568,6 +784,9 @@ impl Display {
         // Any client may send any other a made-up event. Input is believed only from the server;
         // what window managers and selection owners send this way is read below.
         let made_up = event.sent_event();
+        if !made_up && self.dragged(&event)? {
+            return Ok(None);
+        }
         let (window, event) = match event {
             X::Error(why) => return Err(Error::Refused(Box::new(why))),
             X::Expose(e) => {
@@ -589,7 +808,21 @@ impl Display {
                 }
                 return Ok(None);
             }
-            X::ClientMessage(e) => (e.window, self.message(&e)?),
+            X::ClientMessage(e) => {
+                let (connection, owner) = (&self.connection, self.selections.owner);
+                let windows = &self.windows;
+                let is_ours = |id: u32| windows.get(&id).is_some_and(|window| !window.is_popup);
+                if self.drags.heard(connection, self.root, owner, is_ours, &e)? {
+                    self.speak()?;
+                    return Ok(None);
+                }
+                (e.window, self.message(&e)?)
+            }
+            X::DestroyNotify(e) => {
+                self.drags.vanished(e.window);
+                self.speak()?;
+                return Ok(None);
+            }
             X::SelectionNotify(e) => {
                 self.selections.answered(&self.connection, &e)?;
                 return Ok(None);
@@ -605,6 +838,10 @@ impl Display {
             }
             X::SelectionClear(e) => {
                 self.selections.lost(e.selection);
+                return Ok(None);
+            }
+            X::SelectionRequest(e) if self.drags.is_selection(e.selection) => {
+                self.drags.asked(&self.connection, &e)?;
                 return Ok(None);
             }
             X::SelectionRequest(e) => {
@@ -806,6 +1043,39 @@ fn find_wheels(connection: &RustConnection) -> Option<Wheels> {
     }
     let devices = connection.xinput_xi_query_device(Device::ALL).ok()?.reply().ok()?;
     Some(Wheels::new(&devices.infos))
+}
+
+/// Where what is dragged goes: beside the pointer and never under it.
+fn beside(at: Point, size: Size) -> Rect {
+    Rect::new(at.x.saturating_add(12), at.y.saturating_add(12), size.w(), size.h())
+}
+
+/// What the user asks for with the keys they hold, as GTK 3 has it. Without any it is a copy if there
+/// can be one, so that no program moves files by default.
+fn asked(actions: &[Action], held: Modifiers) -> Action {
+    let wish = match (held.ctrl, held.shift) {
+        (true, true) => Action::Link,
+        (false, true) => Action::Move,
+        (_, false) => Action::Copy,
+    };
+    let known = [wish, Action::Copy].into_iter().find(|action| actions.contains(action));
+    known.or(actions.first().copied()).unwrap_or(Action::Copy)
+}
+
+/// The glyph of X's own cursor font for what a drop would do.
+const fn shape(action: Option<Action>) -> u16 {
+    match action {
+        // X_cursor, a cross.
+        None => 0,
+        // left_ptr, the plain arrow.
+        Some(Action::Copy) => 68,
+        // fleur, four arrows.
+        Some(Action::Move) => 52,
+        // hand2.
+        Some(Action::Link) => 60,
+        // question_arrow.
+        Some(Action::Ask) => 92,
+    }
 }
 
 fn held(mods: &ModifierInfo) -> Modifiers {

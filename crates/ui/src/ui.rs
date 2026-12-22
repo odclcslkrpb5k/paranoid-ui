@@ -11,6 +11,7 @@ use paranoid_ui_base::{
 };
 
 use crate::clipboard::{ClipboardAsk, Reader};
+use crate::drag::{Drag, Guest, Rule};
 use crate::entry::Outcome;
 use crate::fonts::{Fonts, SharedFonts};
 use crate::host::{Hold, Timer};
@@ -114,6 +115,16 @@ pub struct Ui<M> {
     default: Option<Raw>,
     escape_closes: bool,
     pub(crate) habits: Habits,
+    /// What may be dropped on which widget.
+    pub(crate) rules: BTreeMap<Raw, Rule<M>>,
+    /// What is dragged over the window.
+    pub(crate) guest: Option<Guest>,
+    /// What a view wants to drag.
+    pub(crate) drag: Option<Drag<M>>,
+    /// The view is being told of a movement that may start a drag.
+    pub(crate) may_drag: bool,
+    /// Where something was dropped, while its message is handled.
+    pub(crate) menu_at: Option<Point>,
     /// A bar whose selected tab the next layout brings in sight.
     pub(crate) reveal: Option<Raw>,
 }
@@ -178,6 +189,11 @@ impl<M: Clone + 'static> Ui<M> {
             default: None,
             escape_closes: false,
             habits: Habits::default(),
+            rules: BTreeMap::new(),
+            guest: None,
+            drag: None,
+            may_drag: false,
+            menu_at: None,
             reveal: None,
         })
     }
@@ -513,6 +529,7 @@ impl<M: Clone + 'static> Ui<M> {
             bar: self.hold.map(|hold| (hold.raw, hold.part)),
             default: self.default,
             phase: self.phase(),
+            drop: self.guest.as_ref().and_then(Guest::highlight),
             drag_threshold: i32::try_from(self.habits.drag_threshold).unwrap_or(i32::MAX),
         };
         let Self { tree, fonts, theme, root, .. } = self;
@@ -547,6 +564,7 @@ impl<M: Clone + 'static> Ui<M> {
 
     /// Takes one event from the window.
     pub fn event(&mut self, event: Event) {
+        self.menu_at = None;
         if self.menu.is_some() && self.event_beside_menu(event) {
             return;
         }
@@ -629,7 +647,7 @@ impl<M: Clone + 'static> Ui<M> {
         self.tree.get(raw).is_some_and(|node| matches!(node.kind, Kind::Tabs(_)))
     }
 
-    fn is_view(&self, raw: Raw) -> bool {
+    pub(crate) fn is_view(&self, raw: Raw) -> bool {
         self.tree.get(raw).is_some_and(|node| matches!(node.kind, Kind::View(_)))
     }
 

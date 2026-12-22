@@ -3,7 +3,7 @@
 
 use std::fmt;
 
-use paranoid_ui_base::{Got, Offer, Selection, Want};
+use paranoid_ui_base::{Got, Offer, Point, Selection, Want};
 
 use crate::entry::Outcome;
 use crate::tree::{Node, Raw};
@@ -22,6 +22,8 @@ pub enum ClipboardAsk {
 pub(crate) enum Reader<M> {
     Application(Box<dyn FnOnce(Got) -> M>),
     Entry(Raw),
+    /// With where it was dropped.
+    Drop(Box<dyn FnOnce(Got) -> M>, Point),
 }
 
 impl<M> fmt::Debug for Reader<M> {
@@ -29,6 +31,7 @@ impl<M> fmt::Debug for Reader<M> {
         f.write_str(match self {
             Self::Application(_) => "Application",
             Self::Entry(_) => "Entry",
+            Self::Drop(..) => "Drop",
         })
     }
 }
@@ -62,6 +65,10 @@ impl<M: Clone + 'static> Ui<M> {
     pub fn clipboard_answer(&mut self, number: u64, got: Got) {
         match self.readers.remove(&number) {
             Some(Reader::Application(message)) => self.messages.push(message(got)),
+            Some(Reader::Drop(message, at)) => {
+                self.menu_at = Some(at);
+                self.messages.push(message(got));
+            }
             Some(Reader::Entry(raw)) => {
                 if let Some(text) = got.text() {
                     self.insert(raw, &text);

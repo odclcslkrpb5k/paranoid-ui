@@ -17,7 +17,7 @@ pub(crate) const MAX_DEPTH: u8 = 32;
 /// finds nothing in another.
 static NEXT: AtomicU64 = AtomicU64::new(0);
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Raw {
     index: usize,
     generation: u64,

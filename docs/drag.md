@@ -1,6 +1,7 @@
-# Drag and drop: a design, not built
+# Drag and drop
 
-For Quoin's session to review before any of it is written. It follows section 4 of Quoin's
+The code is `crates/ui/src/drag.rs`, and for X11 `crates/x11/src/drag.rs` and `drags.rs`. Quoin's
+session reviewed the design on 2026-12-22, and changed how a drag ends. It follows section 4 of Quoin's
 [list](https://github.com/odclcslkrpb5k/quoin/blob/main/docs/toolkit-needs.md). The protocol is XDND 5.
 
 ## Dragging out
@@ -8,11 +9,10 @@ For Quoin's session to review before any of it is written. It follows section 4 
 A view starts a drag in its answer to `Moved`, once the pointer is past `cx.drag_threshold`:
 
 ```rust,ignore
-let offer = Offer::new()
+let drag = Drag::new()
     .format("x-special/quoin-locations", move || own.clone())
-    .later("text/uri-list", |wanted| Message::Wanted(wanted))
-    .text(paths);
-let drag = Drag::new(offer)
+    .later("text/uri-list", Message::Wanted)
+    .text(paths)
     .actions(&[Action::Copy, Action::Move, Action::Link, Action::Ask])
     .label("3 items")
     .icon(icon)
@@ -27,16 +27,23 @@ Response::none().message(Message::Dragging(items)).drag(drag)
 - **`later`** is for bytes that are not there yet. When another program asks for them, the message
   brings a `Wanted`, which says whether the drop has happened yet: some programs look at the data
   during the drag, and a download may not be worth starting for that.
-- **`program.give(wanted, Some(bytes))`** answers, from any later message; `None` refuses. A `Wanted`
-  that is dropped refuses too, so one forgotten or lost with a thread cannot leave a program waiting.
+- **`wanted.give(Some(bytes))`** answers, from any thread; `None` refuses. If the last copy of a
+  `Wanted` is dropped unanswered, that refuses too, so one forgotten or lost with a thread cannot
+  leave a program waiting.
 - **What follows the pointer** is a small raised panel with the icon and the label. Its look is the
   theme's. The pointer's shape says copy, move, link, ask or no.
-- **Ctrl, Shift and both** ask for copy, move and link, as in GTK 3, if the drag offers them. Escape
-  cancels.
-- **`on_end`** comes exactly once, unless the window closed: `Dropped(Action)`, `Refused` or
-  `Cancelled`. `Dropped(Action::Move)` is what the other program says it did, and is no reason to
-  delete anything. The toolkit refuses the old request to delete the original by itself, and has no
-  way for an application to accept it.
+- **Ctrl, Shift and both** ask for copy, move and link, as in GTK 3, if the drag offers them. With no
+  key held it is copy if that is offered, and otherwise the first action of the list. Escape cancels.
+- **`on_end`** comes exactly once, whatever becomes of the window, and like `on_closed` it names the
+  window even if that is gone:
+  - `Cancelled`: there was no drop. `Refused`: the other program took nothing. Only after these two
+    is it safe to delete files that were made for the drag.
+  - `Dropped(Action)`: it has the data. Many programs say so before they begin to copy what the data
+    names. `Move` is what it says it did, and no reason to delete anything.
+  - `Lost { given }`: dropped, and never heard of again. If data was given, that program may still be
+    using what it names. `Cancelled` and `Refused` never come in that case.
+- **Deleting the original** is the application's own affair. The toolkit refuses the old request for
+  it by itself, and has no way for an application to accept it.
 - **After the drop** the offer lives until the other program says it is finished, its window is gone,
   or 60 seconds pass with nothing asked and nothing owed. The program does not end meanwhile, even
   without windows. A new drag may begin at once: the old offer lives on beside it.
@@ -46,23 +53,25 @@ Response::none().message(Message::Dragging(items)).drag(drag)
 A view gets two more methods. Both have a default that refuses.
 
 ```rust,ignore
-fn drag_over(&mut self, cx: &Context<'_>, over: Option<&DragOver<'_>>) -> (Verdict, Response<M>);
-fn dropped(&mut self, cx: &Context<'_>, over: &DragOver<'_>) -> Taking<M>;
+fn drag_over(&mut self, cx: &Context<'_>, over: Option<&DragOver>) -> (Verdict, Response<M>);
+fn dropped(&mut self, cx: &Context<'_>, over: &DragOver) -> Taking<M>;
 ```
 
 - **`DragOver`** has the point, the formats, the actions offered, and which of them the user asks for.
   `None` means that the drag has left, or was dropped: take the highlight away.
 - **`Verdict`** is `No` or `Yes(action)`. An action that was not offered counts as `No`.
-- **It is asked again** without any movement after a layout, a scroll or a timer of the view's, for the
-  item under a still pointer changes then. Scrolling near an edge is the view's, with its timers.
+- **It is asked again** without any movement after an event or timer of the view's, `update_view`, or
+  a change of its room, for the item under a still pointer may be another then. Scrolling near an edge is the view's, with its timers.
 - **At the drop it is asked once more,** and a `No` refuses the drop, whatever it said before.
-- **`Taking::read(want, |got| message)`** reads one format, by the same `Want` and `Got` as pasting.
+- **`Taking::read(&formats, |got| message)`** reads the first of these formats that there is.
   `Taking::none()` refuses.
 - **The transfer is finished as soon as the data is here,** before the message is handled, so the menu
   may stay open for as long as the user likes. What is reported is always `Copy`, or a failure when
   nothing came: a program that is told "moved" may delete its files.
-- **The menu:** the drop counts as input in this window. It gets the keyboard, and `ui.open_menu`
-  opens where the drop was.
+- **The menu:** `ui.open_menu` opens where the drop was. The menu holds the keyboard while it is open,
+  as every menu does. The window neither comes forward nor gets the focus, so afterwards the
+  keyboard is where it was, in another program perhaps.
+- **If the window closes** or is blocked by a modal one before the data is here, there is no message.
 - **Data that comes late** may find the view changed. The message must carry the folder that was under
   the pointer, not its place.
 
@@ -85,7 +94,8 @@ Any X program can send any of these messages, and X cannot say who did.
 - Only the window that entered may move, leave or drop. Whatever else arrives is dropped.
 - A drop with no accepted position before it is refused.
 - Formats are bounded in number, and data at 64 MiB; a program silent for 5 seconds in the middle has
-  failed. These are the clipboard's limits, and its code.
+  failed. These are the clipboard's limits, and its code. The first byte may take 30 seconds, since
+  the data may have to be fetched.
 - The bytes are only bytes. The toolkit does not read paths, open files or fetch anything.
 - A program we drag over that never answers counts as "no", and is sent one position at a time, so
   its queue does not grow.
@@ -101,20 +111,16 @@ added without changing the above.
 Wayland has copy, move and ask, and no link: there it will not be offered. Nothing above gives a
 screen position, and the drag starts from a press, which Wayland demands.
 
-## How it will be tested
+## What has been tried
 
-- The protocol's two sides are state machines without a connection: property tests give them any
-  messages in any order.
-- On Xvfb: with ourselves, a second process, GTK 3, GTK 4, Qt and Chromium, both ways, driven by real
-  X input. Which of these can run in the gate's image is still to be found out.
-- On the owner's desktop: Firefox, and whatever else they use.
-
-## Questions for Quoin
-
-1. When does the C version start to fetch a file on another machine: when the drag starts, when some
-   program first asks, or at the drop? Is `Wanted` saying "not dropped yet" enough?
-2. Is a drag between two views of one process special anywhere, beyond the items refusing themselves?
-3. Should Ctrl and Shift decide without a menu, or does Quoin ask even then?
-4. Should a dropped-on window come to the front, or only get the keyboard for its menu?
-5. Is one icon and a line of text enough for what follows the pointer?
-6. Does anything use dropping on a tab, or a folder that opens while the drag waits on it?
+- The source's side is a state machine without a connection. A property test gives it any messages in
+  any order: each window it enters hears a whole story, and the drag ends once.
+- On Xvfb, with real X input, in the gate: between two of our programs, within one, and with GTK 3
+  both ways; and programs that hang, vanish, lie about who they are, or drop what they never entered
+  with.
+- By hand on 2026-12-22: GTK 4.14, Qt 6.4 and Chromium, both ways. The first two are ignored tests in
+  `crates/x11/tests/drag.rs`, for a machine that has them. That each takes "ask" for an answer is
+  tested with both versions of GTK; Qt and Chromium do not offer it.
+- **Not tried:** Firefox, a window manager, a compositor, several monitors. Chromium's page heard that
+  its drag ended with nothing, though we took it and said so. It heard the same when it dragged onto
+  itself, so this X server may be the cause: look again on a desktop.

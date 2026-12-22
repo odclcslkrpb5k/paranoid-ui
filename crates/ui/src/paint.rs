@@ -26,6 +26,8 @@ pub(crate) struct State {
     /// How far the block of a busy progress bar is on its way to and fro, out of `Progress::WHOLE`.
     pub(crate) phase: u16,
     pub(crate) drag_threshold: i32,
+    /// The widget that would take what is dragged over it.
+    pub(crate) drop: Option<Raw>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -104,6 +106,11 @@ pub(crate) fn paint<M: 'static>(
             }
             Kind::Panel(panel) => edge(canvas, fonts, theme, node.rect, panel),
             Kind::Column(_) | Kind::Row(_) => {}
+        }
+        // A view shows the place itself, which may be only a part of it.
+        if state.drop == Some(raw) && !matches!(node.kind, Kind::View(_)) {
+            let all = Edges { top_left: theme.drop_target, bottom_right: theme.drop_target };
+            canvas.thick_bevel(node.rect, all, theme.bevel.saturating_mul(2));
         }
         for &child in &node.children {
             paint(tree, fonts, theme, canvas, child, state, enabled);

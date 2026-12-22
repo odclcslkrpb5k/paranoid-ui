@@ -6,9 +6,9 @@ use std::collections::BTreeMap;
 use std::process::ExitCode;
 
 use paranoid_ui::{
-    App, Button, Column, Dialog, Entry, Got, Id, Label, Menu, MenuItem, Offer, Options, Panel,
-    Program, Progress, Rect, Row, Size, TabBar, TabId, Toggle, Ui, UiError, Want, Window, WindowId,
-    run,
+    Accept, Action, App, Button, Column, Dialog, DragEnd, Entry, Got, Id, Label, Menu, MenuItem,
+    Offer, Options, Panel, Program, Progress, Rect, Row, Size, TEXT, TabBar, TabId, Toggle, Ui,
+    UiError, Want, Window, WindowId, run,
 };
 
 use list::List;
@@ -28,6 +28,10 @@ enum Message {
     PasteInto(Got),
     Paste,
     Said(&'static str),
+    /// Something was dropped on this row of the list, or on a button.
+    Dropped(String, Got),
+    /// What was dragged from the list has ended.
+    Dragged(DragEnd),
     CloseTab(TabId),
     Quit,
     NewWindow,
@@ -180,6 +184,16 @@ impl App for Gallery {
             }
             Message::CloseTab(tab) => ui.remove_tab(tabs, tab),
             Message::Said(what) => ui.set_text(status, what),
+            Message::Dropped(on, got) => {
+                let text = got.text().unwrap_or_else(|| String::from("nothing"));
+                let what = format!("{} on {on}", text.lines().next().unwrap_or_default());
+                ui.set_text(status, &what)?;
+                let copy = MenuItem::new("Copy Here", Message::Said("Copied."));
+                let cancel = MenuItem::new("Cancel", Message::Said("Cancelled."));
+                ui.open_menu(Menu::new().item(copy).separator().item(cancel));
+                Ok(())
+            }
+            Message::Dragged(end) => ui.set_text(status, &format!("{end:?}")),
             // Dealt with above.
             Message::Quit
             | Message::NewWindow
@@ -271,6 +285,8 @@ fn build(ui: &mut Ui<Message>) -> Result<Handles, UiError> {
     let off = ui.add(row, Button::new("Disabled", Message::Quit))?;
     ui.set_enabled(off, false)?;
     let greet = ui.add(row, Button::new("Greet", Message::Greet))?;
+    let accept = Accept::first_of(&[TEXT]).actions(&[Action::Ask, Action::Copy]);
+    ui.accept_drops(greet, accept, |got| Message::Dropped(String::from("Greet"), got))?;
     ui.add(row, Button::new("Quit", Message::Quit))?;
     Ok(Handles { name, greet, status, details, list, tabs })
 }

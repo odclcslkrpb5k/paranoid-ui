@@ -93,6 +93,9 @@ fn main() -> Result<(), RunError> {
 - **`on_close`** asks before closing; without it the window closes. `Window::on_closed` tells that it has. **`on_key`** sees the keys no
   widget used.
 - **The window** is never smaller than what its widgets need.
+- **Drag and drop:** a view answers `Moved` with `Response::drag`, and takes drops with `drag_over`
+  and `dropped`. Other widgets take them by `ui.accept_drops`. See
+  [drag.md](../../docs/drag.md).
 - **The font** is the desktop's, and changes with it, unless `Options::font` names another.
 - **Themes** are values: `Options::theme` at the start, `Ui::set_theme` while running. The default,
   and the only official one, is `theme::CLASSIC`; `Theme`'s documentation shows how to derive one.

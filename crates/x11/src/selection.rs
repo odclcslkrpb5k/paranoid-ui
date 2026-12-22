@@ -22,10 +22,13 @@ use crate::Error;
 const MAX_READ: usize = 64 * 1024 * 1024;
 
 /// The most formats looked at. Office programs offer some 30.
-const MAX_FORMATS: usize = 256;
+pub(crate) const MAX_FORMATS: usize = 256;
 
 /// How long another program may be silent in the middle of a transfer.
 const PATIENCE: Duration = Duration::from_secs(5);
+
+/// How long one may take to begin when something was dropped: it may have to be fetched.
+const DROP_PATIENCE: Duration = Duration::from_secs(30);
 
 /// Transfers in pieces to other programs at once.
 const MAX_SENDS: usize = 32;
@@ -35,7 +38,7 @@ const MAX_SENDS: usize = 32;
 const PIECE: usize = 256 * 1024;
 
 /// The names X programs used for plain text before MIME types.
-const OLD_TEXT: &str = "UTF8_STRING";
+pub(crate) const OLD_TEXT: &str = "UTF8_STRING";
 
 x11rb::atom_manager! {
     pub(crate) Atoms: AtomsCookie {
@@ -53,6 +56,16 @@ x11rb::atom_manager! {
 struct Owned {
     offer: Offer,
     since: Timestamp,
+}
+
+/// A read that waits for its turn.
+#[derive(Debug)]
+struct Pending {
+    token: u64,
+    selection: Atom,
+    want: Want,
+    /// Of something dropped: the format that is known to be there, by which name, and the time of the drop.
+    drop: Option<(String, Atom, Timestamp)>,
 }
 
 /// A selection being read. Each read has a window of its own, so that whatever is left of one that
@@ -93,11 +106,11 @@ pub(crate) struct Selections {
     atoms: Atoms,
     root: u32,
     /// Owns what we offer.
-    owner: u32,
+    pub(crate) owner: u32,
     clipboard: Option<Owned>,
     primary: Option<Owned>,
     reading: Option<Read>,
-    waiting: VecDeque<(u64, Selection, Want)>,
+    waiting: VecDeque<Pending>,
     sends: Vec<Send>,
     /// Atoms by name, for the formats this program uses: atoms are never freed by the server.
     known: BTreeMap<String, Atom>,
@@ -140,7 +153,7 @@ impl Selections {
         }
     }
 
-    fn atom(&mut self, connection: &RustConnection, name: &str) -> Result<Atom, Error> {
+    pub(crate) fn atom(&mut self, connection: &RustConnection, name: &str) -> Result<Atom, Error> {
         if let Some(&atom) = self.known.get(name) {
             return Ok(atom);
         }
@@ -185,7 +198,22 @@ impl Selections {
         want: Want,
         time: Timestamp,
     ) -> Result<(), Error> {
-        self.waiting.push_back((token, selection, want));
+        let selection = self.atom_of(selection);
+        self.waiting.push_back(Pending { token, selection, want, drop: None });
+        self.start_next(connection, time)
+    }
+
+    /// Reads something dropped, like `read`.
+    pub(crate) fn read_drop(
+        &mut self,
+        connection: &RustConnection,
+        token: u64,
+        selection: Atom,
+        (format, atom): (String, Atom),
+        time: Timestamp,
+    ) -> Result<(), Error> {
+        let (want, drop) = (Want::Formats, Some((format, atom, time)));
+        self.waiting.push_back(Pending { token, selection, want, drop });
         self.start_next(connection, time)
     }
 
@@ -193,15 +221,17 @@ impl Selections {
         if self.reading.is_some() {
             return Ok(());
         }
-        let Some((token, selection, want)) = self.waiting.pop_front() else {
+        let Some(Pending { token, selection, want, drop }) = self.waiting.pop_front() else {
             return Ok(());
         };
-        let selection = self.atom_of(selection);
         let window = helper(connection, self.root)?;
         let property = self.atoms.PARANOID_UI_DATA;
-        connection.convert_selection(window, selection, self.atoms.TARGETS, property, time)?;
-        let deadline = Instant::now().checked_add(PATIENCE).unwrap_or_else(Instant::now);
-        let stage = Stage::Formats;
+        let (target, stage, time, patience) = match drop {
+            None => (self.atoms.TARGETS, Stage::Formats, time, PATIENCE),
+            Some((format, atom, time)) => (atom, Stage::Data(format), time, DROP_PATIENCE),
+        };
+        connection.convert_selection(window, selection, target, property, time)?;
+        let deadline = Instant::now().checked_add(patience).unwrap_or_else(Instant::now);
         self.reading = Some(Read { token, selection, want, window, stage, deadline });
         Ok(())
     }
@@ -250,6 +280,7 @@ impl Selections {
             Stage::Data(format) if kind == self.atoms.INCR => {
                 // Taking the property off the window told the owner to begin.
                 read.stage = Stage::Pieces(std::mem::take(format), Vec::new());
+                read.deadline = Instant::now().checked_add(PATIENCE).unwrap_or(read.deadline);
                 Ok(())
             }
             Stage::Data(format) => {
@@ -272,7 +303,8 @@ impl Selections {
         };
         let wanted = match want {
             Want::Formats => {
-                let names = Self::names(connection, atoms)?;
+                let formats = Self::formats(connection, atoms)?;
+                let names = formats.into_iter().map(|(name, _)| name).collect();
                 return self.finish(connection, Got::Formats(names));
             }
             Want::FirstOf(wanted) => wanted,
@@ -296,26 +328,30 @@ impl Selections {
         self.finish(connection, Got::Nothing)
     }
 
-    /// The names of the formats among some atoms. The ones that are X's own business are left out.
-    fn names(connection: &RustConnection, atoms: &[Atom]) -> Result<Vec<String>, Error> {
+    /// The formats among some atoms, and the atom each goes by. The ones that are X's own business are
+    /// left out.
+    pub(crate) fn formats(
+        connection: &RustConnection,
+        atoms: &[Atom],
+    ) -> Result<Vec<(String, Atom)>, Error> {
         let cookies: Vec<_> = atoms
             .iter()
             .take(MAX_FORMATS)
-            .map(|&atom| connection.get_atom_name(atom))
-            .collect::<Result<_, _>>()?;
-        let mut names: Vec<String> = Vec::new();
-        for cookie in cookies {
+            .map(|&atom| Ok((atom, connection.get_atom_name(atom)?)))
+            .collect::<Result<_, Error>>()?;
+        let mut formats: Vec<(String, Atom)> = Vec::new();
+        for (atom, cookie) in cookies {
             // An atom that does not exist is the owner's mistake.
             let Ok(reply) = cookie.reply() else {
                 continue;
             };
             let name = String::from_utf8_lossy(&reply.name).into_owned();
             let name = if name == OLD_TEXT { TEXT.to_owned() } else { name };
-            if name.contains('/') && !names.contains(&name) {
-                names.push(name);
+            if name.contains('/') && !formats.iter().any(|(known, _)| *known == name) {
+                formats.push((name, atom));
             }
         }
-        Ok(names)
+        Ok(formats)
     }
 
     /// Takes our property off a window of ours: its type and bytes, or nothing if it is not there
@@ -384,17 +420,7 @@ impl Selections {
             } else {
                 self.answer(connection, e.selection, e.requestor, e.target, property)?
             };
-        let answer = SelectionNotifyEvent {
-            response_type: SELECTION_NOTIFY_EVENT,
-            sequence: 0,
-            time: e.time,
-            requestor: e.requestor,
-            selection: e.selection,
-            target: e.target,
-            property: if done { property } else { NONE },
-        };
-        connection.send_event(false, e.requestor, EventMask::NO_EVENT, answer)?.ignore_error();
-        Ok(())
+        answer(connection, e, if done { property } else { NONE })
     }
 
     /// Several conversions in one request: pairs of a target and a property, in a property.
@@ -469,9 +495,23 @@ impl Selections {
             Some(Some(Owned { offer, .. })) => offer.make(&format),
             _ => None,
         });
-        let Some(bytes) = bytes else {
-            return Ok(false);
-        };
+        match bytes {
+            Some(bytes) => self.put(connection, window, property, target, bytes),
+            None => Ok(false),
+        }
+    }
+
+    /// Puts bytes on another program's window, in pieces if they are many. False when too much is on
+    /// its way already.
+    pub(crate) fn put(
+        &mut self,
+        connection: &RustConnection,
+        window: u32,
+        property: Atom,
+        target: Atom,
+        bytes: Vec<u8>,
+    ) -> Result<bool, Error> {
+        let replace = PropMode::REPLACE;
         let piece = PIECE.min(connection.maximum_request_bytes() / 2);
         if bytes.len() <= piece {
             connection.change_property8(replace, window, property, target, &bytes)?.ignore_error();
@@ -481,7 +521,7 @@ impl Selections {
             return Ok(false);
         }
         // Each time the other program takes the property off, it wants the next piece.
-        let watch = ChangeWindowAttributesAux::new().event_mask(EventMask::PROPERTY_CHANGE);
+        let watch = ChangeWindowAttributesAux::new().event_mask(foreign_events());
         connection.change_window_attributes(window, &watch)?.ignore_error();
         let length = u32::try_from(bytes.len()).unwrap_or(u32::MAX);
         let kind = self.atoms.INCR;
@@ -543,4 +583,29 @@ fn helper(connection: &RustConnection, root: u32) -> Result<u32, Error> {
     let class = WindowClass::INPUT_ONLY;
     connection.create_window(0, window, root, -1, -1, 1, 1, 0, class, 0, &look)?;
     Ok(window)
+}
+
+/// What is to be heard of a window of another program: that it takes a piece of data, and that it is
+/// gone. Always both, for asking again replaces what was asked before.
+pub(crate) fn foreign_events() -> EventMask {
+    EventMask::PROPERTY_CHANGE | EventMask::STRUCTURE_NOTIFY
+}
+
+/// Tells a program where its data is, or with `NONE` that there is none.
+pub(crate) fn answer(
+    connection: &RustConnection,
+    e: &SelectionRequestEvent,
+    property: Atom,
+) -> Result<(), Error> {
+    let answer = SelectionNotifyEvent {
+        response_type: SELECTION_NOTIFY_EVENT,
+        sequence: 0,
+        time: e.time,
+        requestor: e.requestor,
+        selection: e.selection,
+        target: e.target,
+        property,
+    };
+    connection.send_event(false, e.requestor, EventMask::NO_EVENT, answer)?.ignore_error();
+    Ok(())
 }

@@ -13,7 +13,7 @@ use crate::scrollbar::{Bar, Part};
 use crate::theme::Theme;
 use crate::tree::{Id, Node, Raw, UiError};
 use crate::ui::Ui;
-use crate::view::{Axis, Context, Measure, Painter, Redraw, Response, View, ViewEvent};
+use crate::view::{Axis, Buttons, Context, Measure, Painter, Redraw, Response, View, ViewEvent};
 use crate::widget::{Container, Kind};
 
 /// Holding an arrow or the trough scrolls again after this long, and then this often.
@@ -73,6 +73,10 @@ const fn local(inside: Rect, at: Point) -> Point {
 }
 
 impl<M: 'static> Host<M> {
+    pub(crate) const fn local(&self, at: Point) -> Point {
+        local(self.inside, at)
+    }
+
     /// Draws the edge, the content and the scrollbar.
     pub(crate) fn paint(
         &self,
@@ -161,6 +165,7 @@ impl<M: Clone + 'static> Ui<M> {
         change: impl FnOnce(&mut V) -> Response<M>,
     ) -> Result<(), UiError> {
         self.view(id)?;
+        self.guest_is_stale();
         self.with_view(id.raw, |view, _, _| {
             let view: &mut dyn Any = view;
             view.downcast_mut().map_or_else(Response::none, change)
@@ -180,7 +185,7 @@ impl<M: Clone + 'static> Ui<M> {
     }
 
     /// Calls a view and does what it answers. False when it had no use for the event, or is gone.
-    fn with_view(
+    pub(crate) fn with_view(
         &mut self,
         raw: Raw,
         call: impl FnOnce(&mut dyn View<M>, &Context<'_>, &mut Fonts) -> Response<M>,
@@ -209,6 +214,9 @@ impl<M: Clone + 'static> Ui<M> {
         self.damage = self.damage.union(part);
         self.messages.extend(response.messages);
         self.bell |= response.bell;
+        if self.may_drag {
+            self.drag = response.drag;
+        }
         for (tag, after) in response.timers {
             self.timers.retain(|timer| (timer.raw, timer.tag) != (raw, tag));
             if let Some(after) = after {
@@ -221,6 +229,7 @@ impl<M: Clone + 'static> Ui<M> {
     }
 
     pub(crate) fn tell(&mut self, raw: Raw, event: ViewEvent) -> bool {
+        self.guest_is_stale();
         self.with_view(raw, |view, cx, _| view.event(cx, event))
     }
 
@@ -231,7 +240,11 @@ impl<M: Clone + 'static> Ui<M> {
                 continue;
             };
             let wanted = (*rect, self.look);
-            if host.stale || host.laid != Some(wanted) {
+            let is_moved = host.laid != Some(wanted);
+            if host.stale || is_moved {
+                if is_moved {
+                    self.guest_is_stale();
+                }
                 self.lay_out_view(raw, wanted);
             }
         }
@@ -312,7 +325,14 @@ impl<M: Clone + 'static> Ui<M> {
             && let Some(Node { kind: Kind::View(host), .. }) = self.tree.get(raw)
         {
             let at = local(host.inside, at);
+            self.may_drag = self.down.left;
             self.tell(raw, ViewEvent::Moved { at, down: self.down });
+            self.may_drag = false;
+            if let Some(drag) = self.drag.take() {
+                // The press belongs to the drag now.
+                self.end_presses();
+                self.drag = Some(drag);
+            }
         }
     }
 
@@ -344,7 +364,7 @@ impl<M: Clone + 'static> Ui<M> {
         if let Some(hold) = self.hold.take() {
             self.redraw(hold.raw);
         }
-        self.down = crate::view::Buttons::default();
+        self.down = Buttons::default();
         if let Some(raw) = self.capture.take() {
             self.tell(raw, ViewEvent::Cancelled);
         }

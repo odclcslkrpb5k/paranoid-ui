@@ -6,6 +6,8 @@
 //! (a remote display), frames go through the socket.
 
 mod display;
+mod drag;
+mod drags;
 mod error;
 mod frame;
 mod keys;
@@ -16,5 +18,6 @@ mod surface;
 mod wheel;
 
 pub use display::{Asked, Display, Incoming, Options, Popup, WindowId};
+pub use drags::DragNews;
 pub use error::Error;
 pub use place::Side;

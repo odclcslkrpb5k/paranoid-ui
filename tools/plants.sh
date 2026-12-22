@@ -59,9 +59,15 @@ plant_guard_ignored() { sed -i 's/self.held.count.load(Ordering::Acquire) > 0/se
 plant_late_window_takes_keyboard() { sed -i 's/None => Asked::Nobody,/None => Asked::Start,/' crates/ui/src/app.rs; }
 plant_handle_of_another_window() { sed -i 's/slot.node.as_mut().filter(|_| slot.generation == raw.generation)/slot.node.as_mut().filter(|_| slot.generation >= raw.generation)/' crates/ui/src/tree.rs; }
 plant_wheel_loses_its_rest() { sed -i 's/axis.rest = parts - whole;/axis.rest = 0.0 * (parts - whole);/' crates/x11/src/wheel.rs; }
+plant_drag_loses_its_release() { sed -i 's/self.grab(panel, false)?/self.grab(panel, true)?/' "$window"; }
+plant_drop_reported_as_moved() { sed -i 's/let action = if took { self.atoms.XdndActionCopy }/let action = if took { self.atoms.XdndActionMove }/' crates/x11/src/drags.rs; }
+plant_drop_nobody_agreed_to() { sed -i 's/over.seen().filter(|_| over.accepted.is_some())/over.seen().filter(|_| over.last.is_some())/' crates/x11/src/drags.rs; }
+plant_no_forgets_what_was_given() { sed -i 's/None if self.given => self.lose(),/None if self.given \&\& self.owed > 0 => self.lose(),/' crates/x11/src/drag.rs; }
+plant_forgotten_request_gets_data() { sed -i 's/^        self.answer(None);/        self.answer(Some(Vec::new()));/' crates/ui/src/drag.rs; }
+plant_action_not_offered() { sed -i 's/Self::Yes(action) if over.actions.contains(&action) => Some(action),/Self::Yes(action) if !over.actions.is_empty() => Some(action),/' crates/ui/src/drag.rs; }
 plant_drift_scrolls_back() { sed -i 's/if gesture.rival >= gesture.led.min(TURN) {/if gesture.rival >= gesture.led.min(TURN) \/ 64 {/' crates/x11/src/wheel.rs; }
 plant_size_in_whole_pixels() { sed -i 's/f32::from(self.0) \/ 64.0/(f32::from(self.0) \/ 64.0).round()/' crates/text/src/font.rs; }
-plant_settings_length_trusted() { sed -i 's/let (taken, rest) = self.bytes.split_at_checked(count)?;/let (taken, rest) = self.bytes.split_at_checked(count.min(self.bytes.len()))?;/' crates/x11/src/settings.rs; }
+plant_settings_padding_forgotten() { sed -i 's/self.take(length.wrapping_neg() % 4)?;/self.take(length.wrapping_neg() % 2)?;/' crates/x11/src/settings.rs; }
 plant_drag_jumps_early() { sed -i 's/&& x < place.x().saturating_add(place.w().min(width) \/ 2)/\&\& x < place.right()/' "$tabs"; }
 plant_page_left_showing() { sed -i 's/                node.visible = visible;/                node.visible |= visible;/' "$tabs"; }
 plant_menu_refused_while_held() { sed -i 's/let pointer = if self.wheels.is_some() {/let pointer = if self.wheels.is_none() {/' "$window"; }

@@ -1,8 +1,8 @@
 //! A list the program draws itself: how an application makes a view.
 
 use paranoid_ui::{
-    Context, Key, Measure, MouseButton, Painter, Point, Rect, Response, Scroll, TextStyle, View,
-    ViewEvent,
+    Action, Context, Drag, DragOver, Key, Measure, MouseButton, Painter, Point, Rect, Response,
+    Scroll, TEXT, Taking, TextStyle, Verdict, View, ViewEvent,
 };
 
 use crate::Message;
@@ -22,6 +22,10 @@ pub(crate) struct List {
     row_height: i32,
     width: i32,
     page: i32,
+    /// Where the left button went down.
+    pressed: Option<Point>,
+    /// The row that would take what is dragged over it.
+    target: Option<usize>,
 }
 
 impl List {
@@ -78,12 +82,26 @@ impl View<Message> for List {
         Scroll { position: scroll.clamp(self.position), ..scroll }
     }
 
-    fn event(&mut self, _cx: &Context<'_>, event: ViewEvent) -> Response<Message> {
+    fn event(&mut self, cx: &Context<'_>, event: ViewEvent) -> Response<Message> {
         match event {
             ViewEvent::Pressed { at, button: MouseButton::Right, .. } => {
                 self.select(self.row_at(at.y)).message(Message::ListMenu(None))
             }
-            ViewEvent::Pressed { at, .. } => self.select(self.row_at(at.y)),
+            ViewEvent::Pressed { at, .. } => {
+                self.pressed = Some(at);
+                self.select(self.row_at(at.y))
+            }
+            ViewEvent::Moved { at, .. } => {
+                let limit = cx.drag_threshold.unsigned_abs();
+                let is_far =
+                    |from: &Point| from.x.abs_diff(at.x) > limit || from.y.abs_diff(at.y) > limit;
+                if self.pressed.take_if(|from| is_far(from)).is_none() {
+                    return Response::none();
+                }
+                let row = self.selected().to_owned();
+                let drag = Drag::new().text(&*row).label(row).on_end(Message::Dragged);
+                Response::none().drag(drag.actions(&[Action::Copy, Action::Ask]))
+            }
             ViewEvent::Key(Key::Menu, _) => {
                 let place = self.place(self.selected);
                 Response::none().message(Message::ListMenu(Some(place)))
@@ -101,12 +119,34 @@ impl View<Message> for List {
                 Response::none().redraw()
             }
             ViewEvent::Focus(_) => Response::none().redraw(),
-            ViewEvent::Released { .. }
-            | ViewEvent::Moved { .. }
-            | ViewEvent::Cancelled
-            | ViewEvent::Timer(_)
-            | _ => Response::none(),
+            ViewEvent::Released { .. } | ViewEvent::Cancelled => {
+                self.pressed = None;
+                Response::none()
+            }
+            ViewEvent::Timer(_) | _ => Response::none(),
         }
+    }
+
+    fn drag_over(
+        &mut self,
+        _cx: &Context<'_>,
+        over: Option<&DragOver>,
+    ) -> (Verdict, Response<Message>) {
+        let over = over.filter(|over| over.formats.iter().any(|format| format == TEXT));
+        let before = self.target;
+        self.target = over.map(|over| self.row_at(over.at.y)).filter(|&row| row < self.rows.len());
+        let is_ask = over.is_some_and(|over| over.actions.contains(&Action::Ask));
+        let action = if is_ask { Action::Ask } else { Action::Copy };
+        let verdict = if self.target.is_some() { Verdict::Yes(action) } else { Verdict::No };
+        let places = [before, self.target].into_iter().flatten().map(|row| self.place(row));
+        let changed = places.fold(Rect::default(), Rect::union);
+        let is_same = before == self.target;
+        (verdict, Response::none().redraw_only(if is_same { Rect::default() } else { changed }))
+    }
+
+    fn dropped(&mut self, _cx: &Context<'_>, over: &DragOver) -> Taking<Message> {
+        let row = self.rows.get(self.row_at(over.at.y)).cloned().unwrap_or_default();
+        Taking::read(&[TEXT], |got| Message::Dropped(row, got))
     }
 
     fn paint(&self, cx: &Context<'_>, painter: &mut Painter<'_>) {
@@ -121,6 +161,10 @@ impl View<Message> for List {
                     if cx.focused { cx.theme.selected } else { cx.theme.selected_inactive };
                 painter.fill(place, behind);
                 ink = cx.theme.text_on_selected;
+            }
+            if self.target == Some(row) {
+                painter.fill(place, cx.theme.drop_target);
+                ink = cx.theme.text_on_drop_target;
             }
             let room = place.inset(PADDING);
             let name = painter.measure().shorten(TextStyle::Regular, name, room.w());

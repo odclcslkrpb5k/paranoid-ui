@@ -5,9 +5,10 @@ use std::any::Any;
 use std::fmt;
 use std::time::Duration;
 
-use paranoid_ui_base::{Button, Canvas, Color, Image, Key, Modifiers, Point, Rect, Size};
+use paranoid_ui_base::{Button, Canvas, Color, DragOver, Image, Key, Modifiers, Point, Rect, Size};
 use paranoid_ui_text::Font;
 
+use crate::drag::{Drag, Taking, Verdict};
 use crate::fonts::Fonts;
 use crate::theme::Theme;
 
@@ -27,6 +28,20 @@ pub trait View<M>: Any {
 
     /// Paints what meets `painter.exposed()`. The background is already there.
     fn paint(&self, cx: &Context<'_>, painter: &mut Painter<'_>);
+
+    /// Something is dragged over the view, by this program or another: says whether it may be dropped
+    /// there. `None` when it has left or was dropped: take away what showed the place.
+    ///
+    /// It is asked at each movement, when the view scrolled or was changed under it, and once more
+    /// at the drop.
+    fn drag_over(&mut self, _cx: &Context<'_>, _over: Option<&DragOver>) -> (Verdict, Response<M>) {
+        (Verdict::No, Response::none())
+    }
+
+    /// Something was dropped where `drag_over` would take it.
+    fn dropped(&mut self, _cx: &Context<'_>, _over: &DragOver) -> Taking<M> {
+        Taking::none()
+    }
 }
 
 /// What a view is told with each call.
@@ -155,6 +170,7 @@ pub struct Response<M> {
     /// Tags, with when each is due or `None` to stop it.
     pub(crate) timers: Vec<(u32, Option<Duration>)>,
     pub(crate) bell: bool,
+    pub(crate) drag: Option<Drag<M>>,
 }
 
 impl<M> fmt::Debug for Response<M> {
@@ -175,6 +191,7 @@ impl<M> Response<M> {
             layout: false,
             timers: Vec::new(),
             bell: false,
+            drag: None,
         }
     }
 
@@ -183,6 +200,13 @@ impl<M> Response<M> {
         let mut none = Self::none();
         none.used = false;
         none
+    }
+
+    /// Drags something out of the view. Only in answer to `Moved` with the left button down; every
+    /// press is over then. The messages of this response are handled before anything moves.
+    pub fn drag(mut self, drag: Drag<M>) -> Self {
+        self.drag = Some(drag);
+        self
     }
 
     /// Everything looks different.
