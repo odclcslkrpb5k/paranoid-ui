@@ -75,6 +75,7 @@ impl Side {
             resizable: true,
             parent: None,
             modal: false,
+            popup: false,
             asked: Asked::Start,
         });
         Self {

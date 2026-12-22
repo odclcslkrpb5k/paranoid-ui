@@ -84,11 +84,18 @@ impl<M: Clone + 'static> Ui<M> {
             return;
         }
         if let Some(Node { kind: Kind::Entry(entry), .. }) = self.tree.get_mut(raw)
-            && entry.line.insert(text, entry.max)
+            && match &entry.number {
+                Some(number) => {
+                    let text: String = text.chars().filter(|&c| number.takes(c)).collect();
+                    entry.line.insert(&text, entry.max)
+                }
+                None => entry.line.insert(text, entry.max),
+            }
         {
             let message = entry.on_change.as_ref().map(|message| message(entry.line.text()));
             self.messages.extend(message);
         }
+        self.number_typed(raw);
         self.redraw(raw);
     }
 

@@ -10,6 +10,7 @@ use paranoid_ui_text::Font;
 use crate::entry::{Line, MAX_BYTES};
 use crate::fonts::Fonts;
 use crate::host::Host;
+use crate::number::Number;
 use crate::tabs::TabBar;
 use crate::tree::Raw;
 
@@ -28,6 +29,7 @@ pub struct Label {
     pub(crate) letter: Option<char>,
     /// What its letter goes to.
     pub(crate) names: Option<Raw>,
+    pub(crate) dim: bool,
 }
 
 impl Label {
@@ -112,6 +114,13 @@ impl Label {
     #[must_use]
     pub const fn bold(mut self) -> Self {
         self.bold = true;
+        self
+    }
+
+    /// Less black than the rest: a note beside it.
+    #[must_use]
+    pub const fn dim(mut self) -> Self {
+        self.dim = true;
         self
     }
 }
@@ -254,6 +263,8 @@ pub struct Entry<M> {
     pub(crate) scroll: i32,
     pub(crate) on_change: Option<OnEdit<M>>,
     pub(crate) on_submit: Option<M>,
+    pub(crate) hint: String,
+    pub(crate) number: Option<Number<M>>,
 }
 
 impl<M> Default for Entry<M> {
@@ -273,6 +284,8 @@ impl<M> Entry<M> {
             scroll: 0,
             on_change: None,
             on_submit: None,
+            hint: String::new(),
+            number: None,
         }
     }
 
@@ -280,6 +293,16 @@ impl<M> Entry<M> {
     #[must_use]
     pub fn value(mut self, text: &str) -> Self {
         self.line.set(text, self.max);
+        if let Some(number) = &mut self.number {
+            number.set(text);
+        }
+        self
+    }
+
+    /// What it shows, dimmed, while it is empty: what to type.
+    #[must_use]
+    pub fn hint(mut self, hint: impl Into<String>) -> Self {
+        self.hint = hint.into();
         self
     }
 
@@ -369,6 +392,31 @@ macro_rules! spaced {
 spaced!(Column);
 spaced!(Row);
 
+/// Puts its children side by side in rows of so many, with every column as wide as its widest and
+/// every row as high as its highest: labels, and what they name. A child that is hidden leaves its
+/// place empty. A column with a child that expands takes a share of the room left.
+#[derive(Clone, Copy, Debug)]
+pub struct Grid {
+    pub(crate) columns: usize,
+    /// `None` is the theme's.
+    pub(crate) spacing: Option<u16>,
+}
+
+impl Grid {
+    /// At least one column.
+    #[must_use]
+    pub fn new(columns: usize) -> Self {
+        Self { columns: columns.max(1), spacing: None }
+    }
+
+    /// Pixels between children. Without this, the theme's.
+    #[must_use]
+    pub const fn spacing(mut self, spacing: u16) -> Self {
+        self.spacing = Some(spacing);
+        self
+    }
+}
+
 /// How far something has got.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Progress {
@@ -453,6 +501,7 @@ pub enum Kind<M> {
     Entry(Entry<M>),
     Column(Column),
     Row(Row),
+    Grid(Grid),
     Panel(Panel),
     View(Host<M>),
     Progress(Progress),
@@ -478,6 +527,7 @@ impl<M> Kind<M> {
             | Self::Picture(_)
             | Self::Column(_)
             | Self::Row(_)
+            | Self::Grid(_)
             | Self::Panel(_)
             | Self::Progress(_) => None,
         }
@@ -492,6 +542,7 @@ impl<M> Kind<M> {
             | Self::Picture(_)
             | Self::Column(_)
             | Self::Row(_)
+            | Self::Grid(_)
             | Self::Panel(_)
             | Self::Progress(_) => false,
         }
@@ -510,6 +561,7 @@ pub trait Widget<M>: sealed::Sealed + Sized {
 pub trait Container: sealed::Sealed {}
 impl Container for Column {}
 impl Container for Row {}
+impl Container for Grid {}
 impl Container for Panel {}
 
 /// A widget whose text can be replaced: `Label`, `Button`, `Toggle` and `Entry`.
@@ -550,6 +602,7 @@ widget!(Toggle, Toggle<M>, M);
 widget!(Entry, Entry<M>, M);
 widget!(Column, Column);
 widget!(Row, Row);
+widget!(Grid, Grid);
 widget!(Panel, Panel);
 widget!(Progress, Progress);
 widget!(Tabs, TabBar<M>, M);

@@ -233,9 +233,9 @@ fn menus_open_in_windows_of_their_own_and_hold_the_mouse() {
     right_click(80, 420);
     let menu = wait_for("a menu", || popups(&screen).first().copied());
     assert_eq!((menu.1, menu.2), (81, 421));
-    // "Sort By" is the fourth of nine items, after the first of two lines of 10 pixels; the menu's
+    // "Sort By" is the fourth of eleven items, after the first of two lines of 10 pixels; the menu's
     // edge is one more. How tall an item is depends on the font.
-    let item = (menu.4 - 22) / 9;
+    let item = (menu.4 - 22) / 11;
     let sort = menu.2 + 1 + item * 3 + 10 + item / 2;
     // It opens another menu beside it, after a rest.
     screen.fake(MOTION_NOTIFY_EVENT, 0, 100, sort);
@@ -448,4 +448,52 @@ fn a_tip_shows_and_lets_the_pointer_through() {
     wait_for("no tip", || popups(&screen).is_empty().then_some(()));
     let amber = |s: &Screen| s.pixels().chunks(4).any(|p| p[..3] == AMBER);
     wait_for("an amber button", || amber(&screen).then_some(()));
+}
+
+/// "Popup Window" is the third item from the end of the list's menu.
+#[test]
+fn a_popup_window_is_typed_in_and_closes_at_a_press_elsewhere() {
+    let mut screen = Screen::start(&[]);
+    screen.fake(MOTION_NOTIFY_EVENT, 0, 80, 420);
+    screen.fake(4, 3, 0, 0);
+    screen.fake(5, 3, 0, 0);
+    let menu = wait_for("a menu", || popups(&screen).first().copied());
+    for _ in 0..3 {
+        screen.key(0xff52);
+    }
+    screen.key(0xff0d);
+    let is_other = |popup: &(u32, i16, i16, i16, i16)| popup.0 != menu.0;
+    let popup = wait_for("the popup window", || popups(&screen).into_iter().find(is_other));
+    assert_eq!((popup.1, popup.2), (80, 420), "at the pointer");
+    assert_eq!(title(&screen.x, popup.0), "Colours");
+    let look = || {
+        let format = ImageFormat::Z_PIXMAP;
+        let (w, h) = (u16::try_from(popup.3).unwrap(), u16::try_from(popup.4).unwrap());
+        screen.x.get_image(format, popup.0, 0, 0, w, h, !0).unwrap().reply().unwrap().data
+    };
+    // The search field has the keyboard, though no window manager gave it to the window.
+    wait_for("an amber field", || look().chunks(4).any(|p| p[..3] == AMBER).then_some(()));
+    let before = look();
+    screen.key(0x67);
+    wait_for("fewer colours", || (look() != before).then_some(()));
+    screen.fake(MOTION_NOTIFY_EVENT, 0, 5, 5);
+    screen.fake(4, 1, 0, 0);
+    screen.fake(5, 1, 0, 0);
+    wait_for("it to close", || popups(&screen).is_empty().then_some(()));
+    assert!(screen.gallery.try_wait().unwrap().is_none(), "the window is still there");
+}
+
+/// The second tab's page needs more room than the first.
+#[test]
+fn a_window_grows_when_its_widgets_need_more_room() {
+    let screen = Screen::start(&[]);
+    let height = || screen.x.get_geometry(screen.window).unwrap().reply().unwrap().height;
+    let (before, bar) = (height(), 383);
+    // Where the bar is depends on the font: somewhere above the list.
+    for y in (330..=bar).step_by(8) {
+        screen.fake(MOTION_NOTIFY_EVENT, 0, 105, y);
+        screen.fake(4, 1, 0, 0);
+        screen.fake(5, 1, 0, 0);
+    }
+    wait_for("a higher window", || (height() > before).then_some(()));
 }

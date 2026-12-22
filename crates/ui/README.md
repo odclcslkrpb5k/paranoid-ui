@@ -93,6 +93,11 @@ fn main() -> Result<(), RunError> {
 - **`on_close`** asks before closing; without it the window closes. `Window::on_closed` tells that it has. **`on_key`** sees the keys no
   widget used.
 - **The window** is never smaller than what its widgets need.
+- **Numbers:** `Entry::number(&(1..=99))` has arrows and keys to step. `ui.number(id)` is always in the
+  range, whatever is typed there.
+- **Lists:** `List` is a ready `View`: rows with a text, something short at the right and room for a
+  picture. Steer it from a search field with `ui.update_view(list, |list| list.step(1))`.
+- **Hints and notes:** `Entry::hint` shows in an empty field, and `Label::dim` steps back.
 - **Pictures in buttons:** `.icon(image)` and `ui.set_icon`, before the text or alone.
 - **Menus on widgets:** `ui.on_menu(id, message)` tells of a right press or the Menu key on a widget,
   or on anything in a container. Then `ui.open_menu`.
@@ -123,11 +128,12 @@ fn main() -> Result<(), RunError> {
 | `Entry` | one line to type in; `secret` for passwords |
 | `Progress` | how far something has got: `ui.set_progress(id, done, all)`, or `ui.set_busy(id)` |
 | `TabBar` | tabs: `ui.add_tab`, then `ui.set_tab_page` with a `Column` the bar shows and hides |
+| `Grid` | columns that line up: labels, and what they name |
 | `Row`, `Column` | children side by side, or stacked |
 | `Panel` | a column with an edge: `titled`, `raised`, `sunken`, or `notice` for an information bar |
 | a `View` of your own | whatever you draw, with a scrollbar: lists, files, documents |
 
-`docs/view.md` in the repository says what a `View` may count on, and `crates/gallery/src/list.rs` is a
+`docs/view.md` in the repository says what a `View` may count on, and `crates/gallery/src/rows.rs` is a
 small one to start from.
 
 ## Testing an application without a display

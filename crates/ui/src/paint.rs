@@ -32,6 +32,8 @@ pub(crate) struct State {
     pub(crate) drag_threshold: i32,
     /// The widget that would take what is dragged over it.
     pub(crate) drop: Option<Raw>,
+    /// The arrow of which entry for numbers is held down: the upper one or not.
+    pub(crate) arrow: Option<(Raw, bool)>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -75,7 +77,8 @@ pub(crate) fn paint<M: 'static>(
                     (true, true) => &mut fonts.bold,
                     (true, false) => &mut fonts.regular,
                 };
-                let color = if enabled { theme.text } else { theme.text_disabled };
+                let is_dim = label.dim || !enabled;
+                let color = if is_dim { theme.text_disabled } else { theme.text };
                 let lines = label.lines(font, node.rect.w());
                 paragraph(canvas, font, node.rect, &lines, color);
                 if let (Some(letter), Some(line)) = (label.letter, lines.first()) {
@@ -103,6 +106,8 @@ pub(crate) fn paint<M: 'static>(
             Kind::Entry(entry) => {
                 let font = if enabled { &mut fonts.regular } else { &mut fonts.italic };
                 field(canvas, font, theme, node.rect, entry, look);
+                let held = state.arrow.filter(|arrow| arrow.0 == raw).map(|arrow| arrow.1);
+                entry.paint_arrows(canvas, theme, node.rect, held, enabled);
             }
             Kind::Progress(progress) => bar(canvas, theme, node.rect, *progress, state.phase),
             Kind::Tabs(tabs) => tabs.paint(canvas, fonts, theme, node.rect, enabled, look.outlined),
@@ -118,7 +123,7 @@ pub(crate) fn paint<M: 'static>(
                 host.paint(canvas, fonts, theme, node.rect, attention, enabled);
             }
             Kind::Panel(panel) => edge(canvas, fonts, theme, node.rect, panel),
-            Kind::Column(_) | Kind::Row(_) => {}
+            Kind::Column(_) | Kind::Row(_) | Kind::Grid(_) => {}
         }
         // A view shows the place itself, which may be only a part of it.
         if state.drop == Some(raw) && !matches!(node.kind, Kind::View(_)) {
@@ -291,12 +296,14 @@ fn indicator<M>(
 }
 
 /// The part of an entry its text shows in.
-pub(crate) fn field_inside(theme: &Theme, rect: Rect) -> Rect {
+pub(crate) fn field_inside(theme: &Theme, rect: Rect, has_arrows: bool) -> Rect {
     let inside = rect.inset(theme.bevel.into());
+    let arrows = if has_arrows { i32::from(theme.scrollbar) } else { 0 };
+    let around = i32::from(theme.padding).saturating_mul(2).saturating_add(arrows);
     Rect::new(
         inside.x().saturating_add(theme.padding.into()),
         inside.y(),
-        inside.w().saturating_sub(i32::from(theme.padding).saturating_mul(2)),
+        inside.w().saturating_sub(around),
         inside.h(),
     )
 }
@@ -316,7 +323,7 @@ fn field<M>(
     };
     canvas.fill(rect, fill);
     canvas.thick_bevel(rect, theme.sunken(), theme.bevel);
-    let inside = field_inside(theme, rect);
+    let inside = field_inside(theme, rect, entry.number.is_some());
     let (left, y) = (inside.x().saturating_sub(entry.scroll), inside.middle(font.line_height()));
     // One pixel more, for a caret after the last character that fits.
     let clip = Rect::new(inside.x(), inside.y(), inside.w().saturating_add(1), inside.h());
@@ -324,6 +331,9 @@ fn field<M>(
         let text = entry.line.text();
         let shown = entry.shown(text);
         font.draw(canvas, left, y, &shown, ink);
+        if text.is_empty() {
+            font.draw(canvas, left, y, &entry.hint, ink.over(fill, 0xa0));
+        }
         if !look.focused {
             return;
         }
@@ -392,7 +402,7 @@ fn bar(canvas: &mut Canvas, theme: &Theme, rect: Rect, progress: Progress, phase
 pub(crate) fn scroll<M>(font: &mut Font, theme: &Theme, entry: &Entry<M>, rect: Rect) -> i32 {
     let text = entry.line.text();
     let caret = font.width(&entry.shown(text.get(..entry.line.caret()).unwrap_or_default()));
-    let room = field_inside(theme, rect).w();
+    let room = field_inside(theme, rect, entry.number.is_some()).w();
     let most = font.width(&entry.shown(text)).saturating_sub(room).max(0);
     entry.scroll.min(caret).max(caret.saturating_sub(room)).clamp(0, most)
 }

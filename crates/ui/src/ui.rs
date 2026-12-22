@@ -17,6 +17,7 @@ use crate::fonts::{Fonts, SharedFonts};
 use crate::host::{Hold, Timer};
 use crate::layout::{arrange, measure};
 use crate::menu::{Open, menu_of};
+use crate::number::Spin;
 use crate::paint::{State, before, field_inside, paint, scroll};
 use crate::theme::{CLASSIC, Theme};
 use crate::tip::Tip;
@@ -118,6 +119,10 @@ pub struct Ui<M> {
     escape_closes: bool,
     pub(crate) habits: Habits,
     pub(crate) tip: Tip,
+    /// The arrow of an entry for numbers that is held down.
+    pub(crate) spin: Option<Spin>,
+    /// The window has no frame, and closes at a press outside it.
+    pub(crate) is_popup: bool,
     /// What may be dropped on which widget.
     pub(crate) rules: BTreeMap<Raw, Rule<M>>,
     /// What a right click on which widget says.
@@ -195,6 +200,8 @@ impl<M: Clone + 'static> Ui<M> {
             escape_closes: false,
             habits: Habits::default(),
             tip: Tip::default(),
+            spin: None,
+            is_popup: false,
             rules: BTreeMap::new(),
             menus: BTreeMap::new(),
             guest: None,
@@ -291,12 +298,16 @@ impl<M: Clone + 'static> Ui<M> {
             Kind::Toggle(toggle) => &mut toggle.text,
             Kind::Entry(entry) => {
                 entry.line.set(text, entry.max);
+                if let Some(number) = &mut entry.number {
+                    number.set(text);
+                }
                 self.redraw(id.raw);
                 return Ok(());
             }
             Kind::Picture(_)
             | Kind::Column(_)
             | Kind::Row(_)
+            | Kind::Grid(_)
             | Kind::Panel(_)
             | Kind::View(_)
             | Kind::Progress(_)
@@ -615,11 +626,17 @@ impl<M: Clone + 'static> Ui<M> {
             phase: self.phase(),
             drop: self.guest.as_ref().and_then(Guest::highlight),
             drag_threshold: i32::try_from(self.habits.drag_threshold).unwrap_or(i32::MAX),
+            arrow: self.held_arrow(),
         };
+        let edge = self.is_popup.then(|| (Rect::of(self.size), self.theme.raised()));
         let Self { tree, fonts, theme, root, .. } = self;
         canvas.clipped(damage, |canvas| {
             canvas.fill(damage, theme.face);
             paint(tree, &mut fonts.get(), theme, canvas, *root, state, true);
+            // No window manager draws one.
+            if let Some((rect, edges)) = edge {
+                canvas.thick_bevel(rect, edges, theme.bevel);
+            }
         });
         damage
     }
@@ -681,7 +698,7 @@ impl<M: Clone + 'static> Ui<M> {
         }
     }
 
-    fn close_requested(&mut self) {
+    pub(crate) fn close_requested(&mut self) {
         match &self.on_close {
             Some(message) => self.messages.push(message.clone()),
             None => self.closing = true,
@@ -707,6 +724,7 @@ impl<M: Clone + 'static> Ui<M> {
 
     /// Ends whatever is held down in the window.
     pub(crate) fn end_presses(&mut self) {
+        self.end_spin();
         self.hide_tip();
         if let Some(raw) = self.pressed.take() {
             self.cancel_tabs(raw);
@@ -716,6 +734,10 @@ impl<M: Clone + 'static> Ui<M> {
 
     fn pointer_to(&mut self, at: Point) {
         self.pointer = at;
+        if let Some(spin) = self.spin {
+            // It lights up only while the pointer is on it.
+            self.redraw(spin.raw());
+        }
         if let Some(raw) = self.pressed {
             self.point_caret(raw, at, true);
             self.move_in_tabs(raw, at);
@@ -745,6 +767,10 @@ impl<M: Clone + 'static> Ui<M> {
 
     fn press(&mut self, at: Point, button: MouseButton, held: Modifiers, time: u32) {
         self.pointer = at;
+        if self.is_popup && self.capture.is_none() && !Rect::of(self.size).contains(at) {
+            self.close_requested();
+            return;
+        }
         let count = self.count_click(at, button, time);
         self.set_keyboard_used(false);
         if let Some(raw) = self.capture {
@@ -771,6 +797,9 @@ impl<M: Clone + 'static> Ui<M> {
             self.press_tabs(raw, at, button);
         } else if button == MouseButton::Left {
             self.move_focus(Some(raw));
+            if self.press_number(raw, at) {
+                return;
+            }
             self.point_caret(raw, at, held.shift && count == 1);
             if count > 1 && self.select_by_clicks(raw, count) {
                 // Moving on would select by the letter again.
@@ -838,7 +867,7 @@ impl<M: Clone + 'static> Ui<M> {
 
     fn release(&mut self, at: Point, button: MouseButton) {
         self.pointer = at;
-        if self.release_view(at, button) || button != MouseButton::Left {
+        if self.release_view(at, button) || button != MouseButton::Left || self.end_spin() {
             return;
         }
         self.pointer_to(at);
@@ -856,6 +885,10 @@ impl<M: Clone + 'static> Ui<M> {
         if let Some(raw) = self.under(at) {
             if self.is_tabs(raw) {
                 self.scroll_tabs(raw, amount.signum());
+            }
+            // Only where the user is typing: a page that scrolls under the pointer changes nothing.
+            if self.focus == Some(raw) && amount != 0 {
+                self.step_number(raw, if amount < 0 { 1 } else { -1 });
             }
             self.tell(raw, ViewEvent::Wheel { amount, held });
         }
@@ -936,7 +969,7 @@ impl<M: Clone + 'static> Ui<M> {
         if self.is_tabs(raw) {
             return held.types() && self.key_to_tabs(raw, key);
         }
-        if self.open_entry_menu(raw, key, held) {
+        if self.open_entry_menu(raw, key, held) || self.key_to_number(raw, key, held) {
             return true;
         }
         if let Some(edit) = self.edit_key(raw, key, held) {
@@ -944,6 +977,18 @@ impl<M: Clone + 'static> Ui<M> {
             return true;
         }
         let plain = held.types();
+        if let Key::Char(c) = key
+            && plain
+            && let Some(Node { kind: Kind::Entry(Entry { number: Some(number), .. }), .. }) =
+                self.tree.get(raw)
+            && !number.takes(c)
+        {
+            // Typing it would do nothing, but it is no shortcut either.
+            return true;
+        }
+        if key == Key::Enter {
+            self.number_done(raw);
+        }
         let Some(node) = self.tree.get_mut(raw) else {
             return false;
         };
@@ -964,6 +1009,7 @@ impl<M: Clone + 'static> Ui<M> {
                     }
                 }
                 self.redraw(raw);
+                self.number_typed(raw);
                 if held.shift {
                     self.offer_selected(raw);
                 }
@@ -993,6 +1039,7 @@ impl<M: Clone + 'static> Ui<M> {
             | Kind::Picture(_)
             | Kind::Column(_)
             | Kind::Row(_)
+            | Kind::Grid(_)
             | Kind::Panel(_)
             | Kind::View(_)
             | Kind::Progress(_)
@@ -1063,6 +1110,7 @@ impl<M: Clone + 'static> Ui<M> {
             | Kind::Picture(_)
             | Kind::Column(_)
             | Kind::Row(_)
+            | Kind::Grid(_)
             | Kind::Panel(_)
             | Kind::View(_)
             | Kind::Progress(_)
@@ -1097,7 +1145,8 @@ impl<M: Clone + 'static> Ui<M> {
             return;
         };
         let goal =
-            at.x.saturating_sub(field_inside(&self.theme, *rect).x()).saturating_add(entry.scroll);
+            at.x.saturating_sub(field_inside(&self.theme, *rect, entry.number.is_some()).x())
+                .saturating_add(entry.scroll);
         let text = entry.line.text();
         let (mut before, mut place) = (0_i32, 0);
         for stop in entry.line.stops() {
@@ -1157,6 +1206,9 @@ impl<M: Clone + 'static> Ui<M> {
     fn move_focus(&mut self, to: Option<Raw>) {
         if self.focus != to {
             let from = std::mem::replace(&mut self.focus, to);
+            if let Some(raw) = from {
+                self.number_done(raw);
+            }
             for (raw, has) in [(from, false), (to, true)] {
                 if let Some(raw) = raw {
                     self.redraw(raw);

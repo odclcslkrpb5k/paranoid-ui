@@ -9,7 +9,9 @@ mod fonts;
 mod host;
 mod launch;
 mod layout;
+mod list;
 mod menu;
+mod number;
 mod paint;
 mod program;
 mod scrollbar;
@@ -27,6 +29,7 @@ pub use dialog::Dialog;
 pub use drag::{Accept, Drag, DragPlan, Taking, Verdict, Wanted};
 pub use fonts::{FontChoice, FontFiles, Fonts, FontsError};
 pub use launch::{Launch, LaunchToken, without_token};
+pub use list::{List, ListRow};
 pub use menu::{Menu, MenuItem, PopupId, PopupPlan};
 pub use paranoid_ui_base::{
     Action, Button as MouseButton, Canvas, CanvasError, Color, Desktop, DragEnd, DragOver, Event,
@@ -45,6 +48,6 @@ pub use view::{
     Axis, Buttons, Context, Measure, Painter, Response, Scroll, TextStyle, View, ViewEvent,
 };
 pub use widget::{
-    Button, Column, Container, Entry, Label, Panel, Picture, Pictured, Progress, Row, Text, Toggle,
-    Widget,
+    Button, Column, Container, Entry, Grid, Label, Panel, Picture, Pictured, Progress, Row, Text,
+    Toggle, Widget,
 };

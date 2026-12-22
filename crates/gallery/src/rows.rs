@@ -15,8 +15,8 @@ const WHEEL: i64 = 2;
 
 /// Rows of text, one of them selected.
 #[derive(Debug, Default)]
-pub(crate) struct List {
-    rows: Vec<String>,
+pub(crate) struct Rows {
+    names: Vec<String>,
     selected: usize,
     position: i64,
     row_height: i32,
@@ -28,13 +28,13 @@ pub(crate) struct List {
     target: Option<usize>,
 }
 
-impl List {
-    pub(crate) fn new(rows: Vec<String>) -> Self {
-        Self { rows, ..Self::default() }
+impl Rows {
+    pub(crate) fn new(names: Vec<String>) -> Self {
+        Self { names, ..Self::default() }
     }
 
     pub(crate) fn selected(&self) -> &str {
-        self.rows.get(self.selected).map_or("", |row| row)
+        self.names.get(self.selected).map_or("", |row| row)
     }
 
     /// Where a row is in the view, or far outside it.
@@ -51,7 +51,7 @@ impl List {
     }
 
     fn select(&mut self, row: usize) -> Response<Message> {
-        self.selected = row.min(self.rows.len().saturating_sub(1));
+        self.selected = row.min(self.names.len().saturating_sub(1));
         let place = self.place(self.selected);
         let over = place.bottom().saturating_sub(self.page).max(0);
         let by = if place.y() < 0 { place.y() } else { over };
@@ -60,7 +60,7 @@ impl List {
     }
 }
 
-impl View<Message> for List {
+impl View<Message> for Rows {
     fn layout(&mut self, cx: &Context<'_>, text: &mut Measure<'_>) -> Response<Message> {
         let line = text.line_height(TextStyle::Regular);
         self.row_height = line.saturating_add(PADDING.saturating_mul(2));
@@ -70,7 +70,7 @@ impl View<Message> for List {
     }
 
     fn scroll(&self) -> Scroll {
-        let rows = i64::try_from(self.rows.len()).unwrap_or(i64::MAX);
+        let rows = i64::try_from(self.names.len()).unwrap_or(i64::MAX);
         let step = i64::from(self.row_height);
         let scroll = Scroll {
             length: rows.saturating_mul(step),
@@ -134,7 +134,7 @@ impl View<Message> for List {
     ) -> (Verdict, Response<Message>) {
         let over = over.filter(|over| over.formats.iter().any(|format| format == TEXT));
         let before = self.target;
-        self.target = over.map(|over| self.row_at(over.at.y)).filter(|&row| row < self.rows.len());
+        self.target = over.map(|over| self.row_at(over.at.y)).filter(|&row| row < self.names.len());
         let is_ask = over.is_some_and(|over| over.actions.contains(&Action::Ask));
         let action = if is_ask { Action::Ask } else { Action::Copy };
         let verdict = if self.target.is_some() { Verdict::Yes(action) } else { Verdict::No };
@@ -145,14 +145,14 @@ impl View<Message> for List {
     }
 
     fn dropped(&mut self, _cx: &Context<'_>, over: &DragOver) -> Taking<Message> {
-        let row = self.rows.get(self.row_at(over.at.y)).cloned().unwrap_or_default();
+        let row = self.names.get(self.row_at(over.at.y)).cloned().unwrap_or_default();
         Taking::read(&[TEXT], |got| Message::Dropped(row, got))
     }
 
     fn paint(&self, cx: &Context<'_>, painter: &mut Painter<'_>) {
         let exposed = painter.exposed();
         let (first, last) = (self.row_at(exposed.y()), self.row_at(exposed.bottom()));
-        let shown = self.rows.iter().enumerate().skip(first);
+        let shown = self.names.iter().enumerate().skip(first);
         for (row, name) in shown.take(last.saturating_sub(first).saturating_add(1)) {
             let place = self.place(row);
             let mut ink = cx.theme.text_on_view;

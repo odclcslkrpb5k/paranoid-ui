@@ -84,6 +84,7 @@ pub struct Window<M> {
     resizable: bool,
     bond: Option<(WindowId, Bond)>,
     modal: bool,
+    popup: bool,
     on_close: Option<M>,
     on_closed: Option<M>,
     moment: Option<Moment>,
@@ -98,6 +99,7 @@ impl<M> Window<M> {
             resizable: true,
             bond: None,
             modal: false,
+            popup: false,
             on_close: None,
             on_closed: None,
             moment: None,
@@ -138,6 +140,17 @@ impl<M> Window<M> {
     #[must_use]
     pub const fn modal(mut self) -> Self {
         self.modal = true;
+        self
+    }
+
+    /// Opens at the pointer without a frame, and has the mouse and keyboard until it closes: what a
+    /// key shows from anywhere, to choose from and be gone. A press outside it closes it, and so do
+    /// Escape, another window that this program opens, and another program that will not give up the
+    /// keyboard. It is as large as `size` and its widgets say, and follows nobody.
+    #[must_use]
+    pub const fn popup(mut self) -> Self {
+        self.popup = true;
+        self.resizable = false;
         self
     }
 
@@ -189,6 +202,7 @@ pub enum Order {
 
 /// How a window opens.
 #[derive(Clone, Debug)]
+#[expect(clippy::struct_excessive_bools, reason = "independent facts, not one state")]
 pub struct Opening {
     pub title: String,
     /// The least size to open with: it is never smaller than `min_size`.
@@ -197,6 +211,8 @@ pub struct Opening {
     pub resizable: bool,
     pub parent: Option<WindowId>,
     pub modal: bool,
+    /// It has no frame, and opens at the pointer with the mouse and keyboard.
+    pub popup: bool,
     /// What the user did that it answers.
     pub moment: Option<Moment>,
     /// It is one of the first windows of a program just started. Unless it is, or answers something,
@@ -387,7 +403,9 @@ impl<M: Clone + 'static> Program<M> {
         window: Window<M>,
         build: impl FnOnce(&mut Ui<M>) -> Result<T, UiError>,
     ) -> Result<Option<(WindowId, T)>, UiError> {
-        let Window { title, size, resizable, bond, modal, on_close, on_closed, moment } = window;
+        let Window { title, size, resizable, bond, modal, popup, on_close, on_closed, moment } =
+            window;
+        let bond = bond.filter(|_| !popup);
         let bond = match bond {
             Some((parent, Bond::Follows)) if !self.is_open(parent) => return Ok(None),
             Some((parent, Bond::Belongs)) if !self.is_open(parent) => None,
@@ -397,10 +415,13 @@ impl<M: Clone + 'static> Program<M> {
         if let Some(message) = on_close {
             ui.on_close(message);
         }
-        ui.escape_closes(bond.is_some());
+        ui.escape_closes(bond.is_some() || popup);
+        ui.is_popup = popup;
         ui.habits = self.habits;
         let made = build(&mut ui)?;
         let min_size = ui.natural_size();
+        // It would lie over this one, and keep the keyboard from it.
+        self.close_popups();
         self.last = self.last.saturating_add(1);
         let id = WindowId(self.last);
         let modal = modal && matches!(bond, Some((_, Bond::Follows)));
@@ -411,11 +432,19 @@ impl<M: Clone + 'static> Program<M> {
         }
         let moment = moment.or(self.now);
         let at_start = !self.started;
-        let opening = Opening { title, size, min_size, resizable, parent, modal, moment, at_start };
+        let opening =
+            Opening { title, size, min_size, resizable, parent, modal, popup, moment, at_start };
         self.orders.push(Order::Open(id, opening));
         self.windows.push(Entry { id, ui, bond, modal, on_closed });
         self.used.push(id);
         Ok(Some((id, made)))
+    }
+
+    fn close_popups(&mut self) {
+        let popups = self.windows.iter().filter(|entry| entry.ui.is_popup).map(|entry| entry.id);
+        for popup in popups.collect::<Vec<_>>() {
+            self.close(popup);
+        }
     }
 
     /// The widgets of a window, or `None` once it is closed.
@@ -661,6 +690,14 @@ impl<M: Clone + 'static> Program<M> {
             | Event::PointerLeft
             | Event::Wheel(..)
             | Event::Key(..) => {
+                let popup = self.windows.iter_mut().find(|entry| entry.ui.is_popup);
+                if let Some(popup) = popup.filter(|popup| popup.id != id) {
+                    // It has the mouse and keyboard, but windows of ours still hear of them.
+                    if matches!(event, Event::Pressed(..)) {
+                        popup.ui.close_requested();
+                    }
+                    return self.settle(app, moment);
+                }
                 if let Some(front) = self.blocked_by(id) {
                     if matches!(event, Event::Pressed(..)) {
                         self.orders.push(Order::Raise(front, moment));

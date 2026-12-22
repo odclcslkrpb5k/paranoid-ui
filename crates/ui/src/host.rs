@@ -409,6 +409,7 @@ impl<M: Clone + 'static> Ui<M> {
         }
         self.menu_advance();
         self.tip_advance();
+        self.spin_advance();
         if let Some(hold) = &mut self.hold
             && hold.due <= self.clock
         {
@@ -424,6 +425,7 @@ impl<M: Clone + 'static> Ui<M> {
         let hold = self.hold.filter(|hold| !matches!(hold.part, Part::Shuttle { .. }));
         let dues = self.timers.iter().map(|timer| timer.due).chain(hold.map(|hold| hold.due));
         let dues = dues.chain(self.menu.as_ref().and_then(Open::due)).chain(self.tip_due());
+        let dues = dues.chain(self.spin.map(|spin| spin.due));
         let due = dues.min().map(|due| due.saturating_sub(self.clock));
         due.into_iter().chain(self.next_frame()).min()
     }

@@ -5,7 +5,7 @@ use paranoid_ui_base::{Image, Rect, Size};
 use crate::fonts::Fonts;
 use crate::theme::Theme;
 use crate::tree::{Raw, Tree};
-use crate::widget::{Kind, Look, Panel, ToggleStyle};
+use crate::widget::{Grid, Kind, Look, Panel, ToggleStyle};
 
 /// Asks each node below `raw` how much room it wants. A hidden one wants none.
 pub(crate) fn measure<M>(tree: &mut Tree<M>, fonts: &mut Fonts, theme: &Theme, raw: Raw) -> Size {
@@ -43,7 +43,9 @@ pub(crate) fn measure<M>(tree: &mut Tree<M>, fonts: &mut Fonts, theme: &Theme, r
             Size::new(w, i32::from(theme.indicator).max(fonts.regular.line_height())).grow(2)
         }
         Kind::Entry(entry) => {
-            control(fonts.regular.width("0").saturating_mul(entry.columns.into()), fonts, theme)
+            let digits = fonts.regular.width("0").saturating_mul(entry.columns.into());
+            let arrows = if entry.number.is_some() { theme.scrollbar.into() } else { 0 };
+            control(digits.saturating_add(arrows), fonts, theme)
         }
         Kind::Column(column) => {
             let spacing = own(column.spacing, theme);
@@ -55,6 +57,18 @@ pub(crate) fn measure<M>(tree: &mut Tree<M>, fonts: &mut Fonts, theme: &Theme, r
                 let child = measure(tree, fonts, theme, child);
                 Size::new(size.w().saturating_add(child.w()), size.h().max(child.h()))
             })
+        }
+        Kind::Grid(grid) => {
+            let (columns, spacing) = (grid.columns, own(grid.spacing, theme));
+            let children = node.children.clone();
+            for &child in &children {
+                measure(tree, fonts, theme, child);
+            }
+            let cells = Cells::of(tree, &children, columns);
+            let sum = |sizes: &[i32]| {
+                sizes.iter().fold(gaps(spacing, sizes.len()), |sum, &size| sum.saturating_add(size))
+            };
+            Size::new(sum(&cells.widths), sum(&cells.heights))
         }
         Kind::Panel(panel) => {
             let title = title_size(panel, fonts);
@@ -82,7 +96,6 @@ fn panel_edge(theme: &Theme, panel: &Panel) -> i32 {
     i32::from(theme.bevel).saturating_mul(2).saturating_add(padding.into())
 }
 
-/// A button or field around text this wide.
 /// The size of a push button.
 fn push(text: &str, icon: Option<&Image>, fonts: &mut Fonts, theme: &Theme) -> Size {
     let icon = icon.map_or_else(Size::default, Image::size);
@@ -98,9 +111,83 @@ pub(crate) fn icon_gap(icon: i32, text: i32, theme: &Theme) -> i32 {
     if icon > 0 && text > 0 { theme.spacing.into() } else { 0 }
 }
 
+/// A button or field around text this wide.
 fn control(text: i32, fonts: &Fonts, theme: &Theme) -> Size {
     let line = fonts.regular.line_height().max(fonts.bold.line_height());
     Size::new(text, line).grow(i32::from(theme.padding).saturating_add(theme.bevel.into()))
+}
+
+/// The columns and rows of a grid.
+struct Cells {
+    widths: Vec<i32>,
+    heights: Vec<i32>,
+    /// Which columns take what room is left.
+    takers: Vec<bool>,
+}
+
+impl Cells {
+    /// Once every child is measured.
+    fn of<M>(tree: &Tree<M>, children: &[Raw], columns: usize) -> Self {
+        let mut cells = Self { widths: Vec::new(), heights: Vec::new(), takers: Vec::new() };
+        for row in children.chunks(columns.max(1)) {
+            let mut height = 0;
+            for (column, &child) in row.iter().enumerate() {
+                let shown = tree.get(child).filter(|node| node.visible);
+                let size = shown.map_or_else(Size::default, |node| node.natural);
+                let expands = shown.is_some_and(|node| node.expand);
+                let known = cells.widths.get_mut(column).zip(cells.takers.get_mut(column));
+                if let Some((width, takes)) = known {
+                    *width = size.w().max(*width);
+                    *takes |= expands;
+                } else {
+                    cells.widths.push(size.w());
+                    cells.takers.push(expands);
+                }
+                height = size.h().max(height);
+            }
+            cells.heights.push(height);
+        }
+        cells
+    }
+}
+
+/// Places the children of a grid.
+fn arrange_grid<M>(
+    tree: &mut Tree<M>,
+    fonts: &mut Fonts,
+    theme: &Theme,
+    children: &[Raw],
+    grid: Grid,
+    rect: Rect,
+) -> Rect {
+    let spacing = own(grid.spacing, theme);
+    let mut cells = Cells::of(tree, children, grid.columns);
+    let wanted = cells
+        .widths
+        .iter()
+        .fold(gaps(spacing, cells.widths.len()), |sum, &width| sum.saturating_add(width));
+    let mut left_over = rect.w().saturating_sub(wanted).max(0);
+    let mut takers = i32::try_from(cells.takers.iter().filter(|&&t| t).count()).unwrap_or(i32::MAX);
+    for (width, _) in cells.widths.iter_mut().zip(&cells.takers).filter(|(_, takes)| **takes) {
+        let share = left_over.checked_div(takers).unwrap_or(0);
+        *width = width.saturating_add(share);
+        left_over = left_over.saturating_sub(share);
+        takers = takers.saturating_sub(1);
+    }
+    let mut damage = Rect::default();
+    let mut below = rect;
+    for (row, &height) in children.chunks(grid.columns.max(1)).zip(&cells.heights) {
+        let mut free = Rect::new(below.x(), below.y(), below.w(), height.min(below.h()));
+        for (&child, &width) in row.iter().zip(&cells.widths) {
+            if tree.get(child).is_some_and(|node| node.visible) {
+                let place = Rect::new(free.x(), free.y(), width.min(free.w()), free.h());
+                damage = damage.union(arrange(tree, fonts, theme, child, place));
+            }
+            free = free.skip_left(width.saturating_add(spacing));
+        }
+        below = below.skip_top(height.saturating_add(spacing));
+    }
+    damage
 }
 
 fn stack<M>(
@@ -164,6 +251,10 @@ pub(crate) fn arrange<M>(
         }
         Kind::Column(column) => (rect, own(column.spacing, theme), false),
         Kind::Row(row) => (rect, own(row.spacing, theme), true),
+        Kind::Grid(grid) => {
+            let (grid, children) = (*grid, node.children.clone());
+            return damage.union(arrange_grid(tree, fonts, theme, &children, grid, rect));
+        }
         Kind::Panel(panel) => {
             let edge = panel_edge(theme, panel);
             (rect.skip_top(title_size(panel, fonts).h()).inset(edge), theme.spacing.into(), false)

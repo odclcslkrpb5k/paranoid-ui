@@ -129,6 +129,7 @@ fn open(display: &mut Display) {
         resizable: true,
         parent: None,
         modal: false,
+        popup: false,
         asked: Asked::Start,
     };
     display.open(&options).unwrap();

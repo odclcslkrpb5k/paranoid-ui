@@ -1,0 +1,199 @@
+//! A popup window on a real X server: where it opens, and how it gets the keyboard from whoever has
+//! it.
+
+use std::io::{BufRead, BufReader};
+use std::process::{Child, Command, Stdio};
+use std::thread::sleep;
+use std::time::{Duration, Instant};
+
+use paranoid_ui_base::{Event, Key, Point, Size};
+use paranoid_ui_x11::{Asked, Display, Incoming, Options, WindowId};
+use x11rb::connection::Connection;
+use x11rb::protocol::xproto::{
+    AtomEnum, BUTTON_PRESS_EVENT, BUTTON_RELEASE_EVENT, ConnectionExt as _, GrabMode, GrabStatus,
+    KEY_PRESS_EVENT, KEY_RELEASE_EVENT, MOTION_NOTIFY_EVENT, PropMode,
+};
+use x11rb::protocol::xtest::ConnectionExt as _;
+use x11rb::rust_connection::RustConnection;
+use x11rb::wrapper::ConnectionExt as _;
+
+/// Far longer than anything here takes.
+const PATIENCE: Duration = Duration::from_secs(20);
+const ASYNC: GrabMode = GrabMode::ASYNC;
+/// The keycode of "a" on Xvfb's keyboard.
+const A: u8 = 38;
+
+/// The server, a program of ours, and another one.
+struct Desk {
+    server: Child,
+    display: Display,
+    other: RustConnection,
+    root: u32,
+}
+
+impl Drop for Desk {
+    fn drop(&mut self) {
+        drop(self.server.kill());
+        drop(self.server.wait());
+    }
+}
+
+#[expect(clippy::unwrap_used, clippy::expect_used, reason = "test helpers: a panic is the failure")]
+impl Desk {
+    fn new() -> Self {
+        let mut server = Command::new("Xvfb")
+            .args(["-displayfd", "1", "-screen", "0", "400x300x24", "-nolisten", "tcp"])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("Xvfb is installed");
+        let mut number = String::new();
+        BufReader::new(server.stdout.take().unwrap()).read_line(&mut number).unwrap();
+        let name = format!(":{}", number.trim());
+        let start = Instant::now();
+        // It names its display a moment before it listens.
+        let (other, _) = loop {
+            match RustConnection::connect(Some(&name)) {
+                Ok(connection) => break connection,
+                Err(why) => assert!(start.elapsed() < PATIENCE, "{why}"),
+            }
+            sleep(Duration::from_millis(5));
+        };
+        let root = other.setup().roots.first().unwrap().root;
+        Self { server, display: Display::connect(Some(&name)).unwrap(), other, root }
+    }
+
+    fn fake(&self, kind: u8, detail: u8, x: i16, y: i16) {
+        self.other.xtest_fake_input(kind, detail, 0, self.root, x, y, 0).unwrap();
+        self.other.sync().unwrap();
+    }
+
+    fn open(&mut self, size: Size) -> WindowId {
+        let options = Options {
+            title: "Popup".into(),
+            class: "test".into(),
+            size,
+            min_size: size,
+            icon: None,
+            resizable: false,
+            parent: None,
+            modal: false,
+            popup: true,
+            asked: Asked::Nobody,
+        };
+        let id = self.display.open(&options).unwrap();
+        // It waits for an answer, so the server has done all of it.
+        self.display.desktop().unwrap();
+        id
+    }
+
+    /// Where the only window is, and how large.
+    fn place(&self) -> (i16, i16, u16, u16) {
+        let windows = self.other.query_tree(self.root).unwrap().reply().unwrap().children;
+        let shown = |&window: &u32| {
+            let look = self.other.get_window_attributes(window).unwrap().reply().unwrap();
+            look.map_state == x11rb::protocol::xproto::MapState::VIEWABLE
+        };
+        let window = windows.into_iter().find(shown).unwrap();
+        let place = self.other.get_geometry(window).unwrap().reply().unwrap();
+        (place.x, place.y, place.width, place.height)
+    }
+
+    /// The next event that `wanted` knows, as a program of ours would wait for it.
+    fn await_event(&mut self, wanted: impl Fn(&Event) -> bool) -> Event {
+        let start = Instant::now();
+        loop {
+            if let Some(Incoming::Window(_, event)) = self.display.next_incoming().unwrap()
+                && wanted(&event)
+            {
+                return event;
+            }
+            assert!(start.elapsed() < PATIENCE, "waited too long");
+            sleep(Duration::from_millis(1));
+        }
+    }
+
+    fn grab_keyboard(&self) -> GrabStatus {
+        let grab = self.other.grab_keyboard(false, self.root, 0_u32, ASYNC, ASYNC).unwrap();
+        grab.reply().unwrap().status
+    }
+
+    fn cardinals(&self, name: &str, values: &[u32]) {
+        let name = self.other.intern_atom(false, name.as_bytes()).unwrap().reply().unwrap().atom;
+        let (replace, kind) = (PropMode::REPLACE, AtomEnum::CARDINAL);
+        self.other.change_property32(replace, self.root, name, kind, values).unwrap();
+        self.other.sync().unwrap();
+    }
+}
+
+#[test]
+fn it_opens_at_the_pointer_where_no_panel_is() {
+    let mut desk = Desk::new();
+    desk.fake(MOTION_NOTIFY_EVENT, 0, 50, 60);
+    let id = desk.open(Size::new(100, 80));
+    assert_eq!(desk.place(), (50, 60, 100, 80));
+    desk.display.close(id).unwrap();
+    // The second desktop has a panel of 30 at the bottom, and it is the one shown.
+    desk.cardinals("_NET_WORKAREA", &[0, 0, 400, 300, 0, 0, 400, 270]);
+    desk.cardinals("_NET_CURRENT_DESKTOP", &[1]);
+    desk.fake(MOTION_NOTIFY_EVENT, 0, 390, 290);
+    let id = desk.open(Size::new(100, 80));
+    assert_eq!(desk.place(), (300, 190, 100, 80));
+    let size = Size::new(120, 200);
+    desk.display.set_sizes(id, size, Some(size)).unwrap();
+    desk.display.desktop().unwrap();
+    assert_eq!(desk.place(), (280, 70, 120, 200), "it grew, and all of it can still be seen");
+    // Nonsense from a window manager is not believed.
+    desk.display.close(id).unwrap();
+    desk.cardinals("_NET_WORKAREA", &[9, 9, 9, 9, 5000, 5000, u32::MAX, 0]);
+    desk.open(Size::new(100, 80));
+    assert_eq!(desk.place(), (300, 220, 100, 80));
+}
+
+#[test]
+fn it_waits_for_the_keyboard_and_then_hears_every_key_and_press() {
+    let mut desk = Desk::new();
+    desk.fake(MOTION_NOTIFY_EVENT, 0, 50, 60);
+    assert_eq!(desk.grab_keyboard(), GrabStatus::SUCCESS);
+    let id = desk.open(Size::new(100, 80));
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_millis(200) {
+        assert!(!matches!(
+            desk.display.next_incoming(),
+            Ok(Some(Incoming::Window(_, Event::CloseRequested)))
+        ));
+        sleep(Duration::from_millis(5));
+    }
+    desk.other.ungrab_keyboard(0_u32).unwrap();
+    desk.other.sync().unwrap();
+    // As the hotkey's owner lets go, it takes hold.
+    while desk.grab_keyboard() == GrabStatus::SUCCESS {
+        desk.other.ungrab_keyboard(0_u32).unwrap();
+        desk.other.sync().unwrap();
+        desk.display.next_incoming().unwrap();
+        sleep(Duration::from_millis(5));
+        assert!(start.elapsed() < PATIENCE, "it never took the keyboard");
+    }
+    desk.fake(KEY_PRESS_EVENT, A, 0, 0);
+    desk.fake(KEY_RELEASE_EVENT, A, 0, 0);
+    let key = desk.await_event(|event| matches!(event, Event::Key(..)));
+    assert!(matches!(key, Event::Key(Key::Char('a'), _)));
+    desk.fake(MOTION_NOTIFY_EVENT, 0, 10, 20);
+    desk.fake(BUTTON_PRESS_EVENT, 1, 0, 0);
+    desk.fake(BUTTON_RELEASE_EVENT, 1, 0, 0);
+    let press = desk.await_event(|event| matches!(event, Event::Pressed(..)));
+    assert!(matches!(press, Event::Pressed(at, ..) if at == Point::new(-40, -40)), "{press:?}");
+    desk.display.close(id).unwrap();
+    desk.display.desktop().unwrap();
+    assert_eq!(desk.grab_keyboard(), GrabStatus::SUCCESS, "free again");
+}
+
+#[test]
+fn it_gives_up_when_nobody_lets_go_of_the_keyboard() {
+    let mut desk = Desk::new();
+    assert_eq!(desk.grab_keyboard(), GrabStatus::SUCCESS);
+    desk.open(Size::new(100, 80));
+    let start = Instant::now();
+    desk.await_event(|event| matches!(event, Event::CloseRequested));
+    assert!(start.elapsed() > Duration::from_millis(900));
+}

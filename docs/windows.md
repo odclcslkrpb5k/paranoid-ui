@@ -21,6 +21,12 @@ closes and finds windows; each window's widgets are a `Ui`, as before.
   draws and changes size. A press on it brings the newest modal window forward. The window
   manager's close button still works, and closes both.
 - **`fixed()`:** the user cannot change the size, which grows and shrinks with what the widgets need.
+- **`popup()`:** no frame, at the pointer, and inside what panels leave free. It has the mouse and
+  keyboard until it closes, whichever window had them before. If another program holds the keyboard,
+  as the owner of a hotkey does for a moment, it tries for a second, and then is asked to close.
+  A press outside it, Escape, and any other window that this program opens close it too. With
+  `on_close` the application decides. Wayland has nothing like it for a key pressed elsewhere.
+- **A window grows** when its widgets need more room than it has.
 - **`Dialog`** makes the common kind: a heading, a text, buttons that close it. Enter presses the
   default button, unless the widget with the keyboard uses it. Escape does what closing does, in
   windows that have a parent.

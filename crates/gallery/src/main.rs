@@ -1,17 +1,17 @@
 //! Every widget in every state, for looking at on a real screen, and an example of an application.
 
-mod list;
+mod rows;
 
 use std::collections::BTreeMap;
 use std::process::{Command, ExitCode};
 
 use paranoid_ui::{
-    Accept, Action, App, Button, Column, Dialog, DragEnd, Entry, Got, Id, Label, Launch,
-    LaunchToken, Menu, MenuItem, Offer, Options, Panel, Program, Progress, Rect, Row, Size, TEXT,
-    TabBar, TabId, Toggle, Ui, UiError, Want, Window, WindowId, run,
+    Accept, Action, App, Button, Column, Dialog, DragEnd, Entry, Got, Grid, Id, Key, Label, Launch,
+    LaunchToken, List, ListRow, Menu, MenuItem, Offer, Options, Panel, Program, Progress, Rect,
+    Row, Size, TEXT, TabBar, TabId, Toggle, Ui, UiError, Want, Window, WindowId, run,
 };
 
-use list::List;
+use rows::Rows;
 
 /// Enough for a handful of rows.
 const LIST_HEIGHT: i32 = 130;
@@ -35,6 +35,8 @@ enum Message {
     CloseTab(TabId),
     Quit,
     NewWindow,
+    /// For the popup window.
+    Colours(Colours),
     /// Start this program once more, and then with the token for it.
     NewProcess,
     Start(LaunchToken),
@@ -55,14 +57,28 @@ struct Handles {
     greet: Id<Button<Message>>,
     status: Id<Label>,
     details: Id<Panel>,
-    list: Id<List>,
+    list: Id<Rows>,
     tabs: Id<TabBar<Message>>,
 }
+
+/// What happens to the popup window, which has colours to search in and choose from.
+#[derive(Clone, Copy, Debug)]
+enum Colours {
+    Open,
+    Typed,
+    Step(isize),
+    Chosen,
+    Closed,
+}
+
+/// The popup window, its field and its list.
+type Search = (WindowId, Id<Entry<Message>>, Id<List<Message>>);
 
 /// Every gallery window, and the window to rename in while there is one.
 #[derive(Default)]
 struct Gallery {
     windows: BTreeMap<WindowId, Handles>,
+    popup: Option<Search>,
     renaming: Option<(WindowId, WindowId, Id<Entry<Message>>)>,
 }
 
@@ -127,6 +143,8 @@ impl App for Gallery {
         if matches!(message, Message::Quit) {
             program.quit();
             return Ok(());
+        } else if let Message::Colours(what) = message {
+            return self.search(program, what);
         } else if matches!(message, Message::NewProcess) {
             program.launch(Launch::new("Gallery").announced(), Message::Start);
             return Ok(());
@@ -206,12 +224,62 @@ impl App for Gallery {
             // Dealt with above.
             Message::Quit
             | Message::NewProcess
+            | Message::Colours(_)
             | Message::Start(_)
             | Message::NewWindow
             | Message::Renamed
             | Message::Closed
             | Message::Nothing => Ok(()),
         }
+    }
+}
+
+/// What the popup window has to choose from.
+const COLOURS: [&str; 9] =
+    ["Amber", "Black", "Blue", "Brown", "Green", "Grey", "Red", "Slate", "White"];
+
+impl Gallery {
+    /// Opens the popup window, or does in it what its search field asks for.
+    fn search(&mut self, program: &mut Program<Message>, what: Colours) -> Result<(), UiError> {
+        if matches!(what, Colours::Open) {
+            let window =
+                Window::new("Colours").popup().on_closed(Message::Colours(Colours::Closed));
+            let built = program.open(window, |ui| {
+                let search =
+                    Entry::new().hint("Search").on_change(|_| Message::Colours(Colours::Typed));
+                let search =
+                    ui.add(ui.root(), search.on_submit(Message::Colours(Colours::Chosen)))?;
+                let list = List::new().driven().at_one_click().empty_text("No match");
+                let list = list.on_activate(|_| Message::Colours(Colours::Chosen));
+                let list = ui.add_view(ui.root(), list, Size::new(260, 130))?;
+                ui.on_key(|key, _| {
+                    let down = isize::from(key == Key::Down);
+                    let step = down.saturating_sub(isize::from(key == Key::Up));
+                    (step != 0).then_some(Message::Colours(Colours::Step(step)))
+                });
+                ui.focus(search)?;
+                Ok((search, list))
+            })?;
+            self.popup = built.map(|(id, (search, list))| (id, search, list));
+        }
+        let Some((id, search, list)) = self.popup else {
+            return Ok(());
+        };
+        if matches!(what, Colours::Chosen) {
+            program.close(id);
+        } else if matches!(what, Colours::Closed) {
+            self.popup = None;
+        }
+        let Some(ui) = program.window(id) else {
+            return Ok(());
+        };
+        if let Colours::Step(by) = what {
+            return ui.update_view(list, |list| list.step(by));
+        }
+        let wanted = ui.get(search)?.text().to_lowercase();
+        let found = COLOURS.iter().filter(|colour| colour.to_lowercase().contains(&wanted));
+        let rows = found.map(|&colour| ListRow::new(colour).detail("a colour")).collect();
+        ui.update_view(list, |list| list.set_rows(rows))
     }
 }
 
@@ -248,6 +316,7 @@ fn list_menu() -> Menu<Message> {
         .item(MenuItem::new("Move to Trash", Message::Nothing).shortcut("Delete").enabled(false))
         .item(MenuItem::new("New Window", Message::NewWindow))
         .item(MenuItem::new("New Process", Message::NewProcess))
+        .item(MenuItem::new("Popup Window", Message::Colours(Colours::Open)))
         .item(MenuItem::new("About...", Message::About))
         .item(MenuItem::new("Quit", Message::Quit).shortcut("Ctrl+Q"))
         .on_dismiss(Message::Said("Nothing chosen."))
@@ -302,13 +371,23 @@ fn build(ui: &mut Ui<Message>) -> Result<Handles, UiError> {
     ui.set_tab_tip(tabs, first, "/home/someone/a-list")?;
     let page = ui.add_expanding(root, Column::new())?;
     ui.set_tab_page(tabs, first, page)?;
-    let list = ui.add_view(page, List::new(names.collect()), Size::new(0, LIST_HEIGHT))?;
+    let list = ui.add_view(page, Rows::new(names.collect()), Size::new(0, LIST_HEIGHT))?;
     let second = ui.add_tab(tabs, "Progress")?;
     let page = ui.add(root, Column::new())?;
     ui.set_tab_page(tabs, second, page)?;
     let some = ui.add(page, Progress::new())?;
     ui.set_progress(some, 2, 5)?;
     ui.add(page, Progress::busy())?;
+    let grid = ui.add(page, Grid::new(3))?;
+    for (name, letter, most, unit) in
+        [("Entries kept", 'e', 9999, "unpinned"), ("Size", 'z', 512, "MiB, at most")]
+    {
+        let label = ui.add(grid, Label::new(name).letter(letter))?;
+        let number = Entry::new().number(&(1..=most)).value("100");
+        let number = ui.add(grid, number.on_number(|_| Message::Said("Another number.")))?;
+        ui.set_label_for(label, number)?;
+        ui.add(grid, Label::new(unit).dim())?;
+    }
     let notice = ui.add(page, Panel::notice())?;
     let row = ui.add(notice, Row::new())?;
     ui.add_expanding(row, Label::new("The folder changed on disk."))?;

@@ -59,6 +59,9 @@ plant_guard_ignored() { sed -i 's/self.held.count.load(Ordering::Acquire) > 0/se
 plant_late_window_takes_keyboard() { sed -i 's/None => Asked::Nobody,/None => Asked::Start,/' crates/ui/src/app.rs; }
 plant_handle_of_another_window() { sed -i 's/slot.node.as_mut().filter(|_| slot.generation == raw.generation)/slot.node.as_mut().filter(|_| slot.generation >= raw.generation)/' crates/ui/src/tree.rs; }
 plant_wheel_loses_its_rest() { sed -i 's/axis.rest = parts - whole;/axis.rest = 0.0 * (parts - whole);/' crates/x11/src/wheel.rs; }
+plant_popup_keys_go_astray() { sed -i 's/let is_held = self.grab(id, Shared { mouse: true, keys: false })?;/let is_held = self.grab(id, Shared { mouse: true, keys: true })?;/' "$window"; }
+plant_window_stays_too_small() { sed -i 's/fixed.unwrap_or_else(|| now.max(min))/fixed.unwrap_or_else(|| now.max(now))/' "$window"; }
+plant_number_past_its_range() { sed -i 's/number.value = to.clamp(number.least, number.most);/number.value = to.clamp(number.least, number.most.max(9999));/' crates/ui/src/number.rs; }
 plant_font_panic_gets_out() { sed -i 's/contained(|| self.read_outline(id)).unwrap_or_else/std::iter::once(self.read_outline(id)).next().unwrap_or_else/' crates/text/src/font.rs; }
 plant_theme_name_leads_away() { sed -i "s/!name.contains('\/')/!name.contains('|')/" crates/x11/src/settings.rs; }
 plant_nearer_menu_passed_over() { sed -i 's/            if menu_of(node, raw).is_some() {/            if menu_of(node, raw).is_some() \&\& node.parent.is_none() {/' "$ui"; }
@@ -71,7 +74,7 @@ plant_cut_label_says_nothing() { sed -i 's/any(|line| font.width(line) > room)/a
 plant_appears_again_and_again() { sed -i 's/if let Some(id) = self.started_with.take() {/if let Some(id) = self.started_with.clone() {/' "$window"; }
 plant_unused_token_kept() { sed -i 's/if !\*self.is_used.get_mut() {/if *self.is_used.get_mut() {/' crates/ui/src/launch.rs; }
 plant_quote_ends_a_name() { sed -i "s/if c == '\"' || c == /if c == '|' || c == /" crates/x11/src/startup.rs; }
-plant_drag_loses_its_release() { sed -i 's/self.grab(panel, false)?/self.grab(panel, true)?/' "$window"; }
+plant_drag_loses_its_release() { sed -i 's/Shared { mouse: false, keys: false }/Shared { mouse: true, keys: false }/' "$window"; }
 plant_drop_reported_as_moved() { sed -i 's/let action = if took { self.atoms.XdndActionCopy }/let action = if took { self.atoms.XdndActionMove }/' crates/x11/src/drags.rs; }
 plant_drop_nobody_agreed_to() { sed -i 's/over.seen().filter(|_| over.accepted.is_some())/over.seen().filter(|_| over.last.is_some())/' crates/x11/src/drags.rs; }
 plant_no_forgets_what_was_given() { sed -i 's/None if self.given => self.lose(),/None if self.given \&\& self.owed > 0 => self.lose(),/' crates/x11/src/drag.rs; }

@@ -1,0 +1,407 @@
+//! A list of rows with one selected, for applications that need nothing of their own. It is a `View`
+//! like any other: add it with `Ui::add_view`, and change it with `Ui::update_view`.
+
+use std::fmt;
+use std::sync::Arc;
+
+use paranoid_ui_base::{Button, Image, Key, Point, Rect, Size};
+
+use crate::view::{Context, Measure, Painter, Response, Scroll, TextStyle, View, ViewEvent};
+
+/// Between a row's edge and what is in it, and between the parts of a row.
+const PADDING: i32 = 3;
+const GAP: i32 = 12;
+
+/// A step of the wheel, 120 parts, is some three rows of text.
+const WHEEL: i64 = 2;
+
+type OnRow<M> = Box<dyn Fn(usize) -> M>;
+
+/// One row: a picture, a text, and something short at the right.
+#[derive(Clone, Debug, Default)]
+pub struct ListRow {
+    text: String,
+    detail: String,
+    bold: bool,
+    picture: Option<Arc<Image>>,
+    /// Kept free for the picture, whether it is there or not.
+    room: Size,
+}
+
+impl ListRow {
+    #[must_use]
+    pub fn new(text: impl Into<String>) -> Self {
+        Self { text: text.into(), ..Self::default() }
+    }
+
+    /// Dimmed, at the right.
+    #[must_use]
+    pub fn detail(mut self, detail: impl Into<String>) -> Self {
+        self.detail = detail.into();
+        self
+    }
+
+    #[must_use]
+    pub const fn bold(mut self) -> Self {
+        self.bold = true;
+        self
+    }
+
+    /// Keeps this much room for a picture before the text. One that is larger is cut.
+    #[must_use]
+    pub const fn picture_room(mut self, room: Size) -> Self {
+        self.room = room;
+        self
+    }
+
+    /// Shows a picture in the middle of its room, or at its own size if there is none.
+    #[must_use]
+    pub fn picture(mut self, picture: impl Into<Arc<Image>>) -> Self {
+        self.set_picture(picture.into());
+        self
+    }
+
+    fn set_picture(&mut self, picture: Arc<Image>) {
+        if self.room == Size::default() {
+            self.room = picture.size();
+        }
+        self.picture = Some(picture);
+    }
+}
+
+/// Rows, the first of them selected.
+pub struct List<M> {
+    rows: Vec<ListRow>,
+    /// Where each row ends, from the top of the first.
+    ends: Vec<i64>,
+    selected: usize,
+    position: i64,
+    room: Size,
+    line: i32,
+    /// What it says when it has no rows.
+    empty: String,
+    on_select: Option<OnRow<M>>,
+    on_activate: Option<OnRow<M>>,
+    at_one_click: bool,
+    is_driven: bool,
+}
+
+impl<M> fmt::Debug for List<M> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut s = f.debug_struct("List");
+        s.field("rows", &self.rows.len()).field("selected", &self.selected).finish_non_exhaustive()
+    }
+}
+
+impl<M: 'static> Default for List<M> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<M: 'static> List<M> {
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            rows: Vec::new(),
+            ends: Vec::new(),
+            selected: 0,
+            position: 0,
+            room: Size::new(0, 0),
+            line: 0,
+            empty: String::new(),
+            on_select: None,
+            on_activate: None,
+            at_one_click: false,
+            is_driven: false,
+        }
+    }
+
+    /// What it says in the middle when it has no rows.
+    #[must_use]
+    pub fn empty_text(mut self, text: impl Into<String>) -> Self {
+        self.empty = text.into();
+        self
+    }
+
+    /// The message when the user selects another row.
+    #[must_use]
+    pub fn on_select(mut self, message: impl Fn(usize) -> M + 'static) -> Self {
+        self.on_select = Some(Box::new(message));
+        self
+    }
+
+    /// The message at a double click on a row, or at Enter.
+    #[must_use]
+    pub fn on_activate(mut self, message: impl Fn(usize) -> M + 'static) -> Self {
+        self.on_activate = Some(Box::new(message));
+        self
+    }
+
+    /// One click is enough to activate a row.
+    #[must_use]
+    pub const fn at_one_click(mut self) -> Self {
+        self.at_one_click = true;
+        self
+    }
+
+    /// The selected row always looks as if the list had the keyboard: for one that is steered from a
+    /// search field beside it.
+    #[must_use]
+    pub const fn driven(mut self) -> Self {
+        self.is_driven = true;
+        self
+    }
+
+    /// Replaces the rows. The same row number stays selected, or the last there is.
+    pub fn set_rows(&mut self, rows: Vec<ListRow>) -> Response<M> {
+        self.rows = rows;
+        self.selected = self.selected.min(self.rows.len().saturating_sub(1));
+        Response::none().layout()
+    }
+
+    /// Shows a picture in the room a row has for one. Nothing moves, unless it had none.
+    pub fn set_picture(&mut self, row: usize, picture: impl Into<Arc<Image>>) -> Response<M> {
+        let place = self.place(row);
+        let Some(row) = self.rows.get_mut(row) else {
+            return Response::none();
+        };
+        let before = row.room;
+        row.set_picture(picture.into());
+        if row.room == before {
+            Response::none().redraw_only(place)
+        } else {
+            Response::none().layout()
+        }
+    }
+
+    #[must_use]
+    pub const fn len(&self) -> usize {
+        self.rows.len()
+    }
+
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
+        self.rows.is_empty()
+    }
+
+    /// The selected row; nothing when there are no rows.
+    #[must_use]
+    pub fn selected(&self) -> Option<usize> {
+        (!self.rows.is_empty()).then_some(self.selected)
+    }
+
+    /// Selects a row, or the last there is, and brings it in sight. Sends no message.
+    pub fn select(&mut self, row: usize) -> Response<M> {
+        self.selected = row.min(self.rows.len().saturating_sub(1));
+        self.reveal();
+        Response::none().redraw()
+    }
+
+    /// Selects the row this many further down, or up for a negative number, but none past the ends.
+    /// Sends no message.
+    pub fn step(&mut self, by: isize) -> Response<M> {
+        self.select(self.selected.saturating_add_signed(by))
+    }
+
+    fn reveal(&mut self) {
+        let (start, end) = self.span(self.selected);
+        let page = i64::from(self.room.h());
+        self.position = self.position.max(end.saturating_sub(page)).min(start);
+        self.position = self.scroll().position;
+    }
+
+    /// Where a row begins and ends, from the top of the first.
+    fn span(&self, row: usize) -> (i64, i64) {
+        let end = |row: usize| self.ends.get(row).copied();
+        let start = row.checked_sub(1).and_then(end).unwrap_or(0);
+        (start, end(row).unwrap_or(start))
+    }
+
+    /// Where a row is in the view, or far outside it.
+    fn place(&self, row: usize) -> Rect {
+        let (start, end) = self.span(row);
+        let small = |n: i64| i32::try_from(n).unwrap_or(i32::MAX);
+        let y = small(start.saturating_sub(self.scroll().position));
+        Rect::new(0, y, self.room.w(), small(end.saturating_sub(start)))
+    }
+
+    /// The row at this height in the view, or the number of rows below the last.
+    fn row_at(&self, y: i32) -> usize {
+        let down = self.scroll().position.saturating_add(y.into());
+        self.ends.partition_point(|&end| end <= down)
+    }
+
+    /// The user selected a row.
+    fn choose(&mut self, row: usize) -> Response<M> {
+        let before = self.selected;
+        let response = self.select(row);
+        match &self.on_select {
+            Some(message) if self.selected != before => response.message(message(self.selected)),
+            _ => response,
+        }
+    }
+
+    fn activate(&self, response: Response<M>) -> Response<M> {
+        match (&self.on_activate, self.selected()) {
+            (Some(message), Some(row)) => response.message(message(row)),
+            _ => response,
+        }
+    }
+}
+
+impl<M: 'static> View<M> for List<M> {
+    fn layout(&mut self, cx: &Context<'_>, text: &mut Measure<'_>) -> Response<M> {
+        (self.room, self.line) = (cx.size, text.line_height(TextStyle::Regular));
+        let line = self.line.max(text.line_height(TextStyle::Bold));
+        let mut end = 0_i64;
+        self.ends.clear();
+        self.ends.extend(self.rows.iter().map(|row| {
+            let inside = line.max(row.room.h());
+            end = end.saturating_add(inside.saturating_add(PADDING.saturating_mul(2)).into());
+            end
+        }));
+        Response::none()
+    }
+
+    fn scroll(&self) -> Scroll {
+        let scroll = Scroll {
+            length: self.ends.last().copied().unwrap_or(0),
+            page: self.room.h().into(),
+            step: self.line.saturating_add(PADDING.saturating_mul(2)).into(),
+            ..Scroll::default()
+        };
+        Scroll { position: scroll.clamp(self.position), ..scroll }
+    }
+
+    fn event(&mut self, _cx: &Context<'_>, event: ViewEvent) -> Response<M> {
+        match event {
+            ViewEvent::Pressed { at, button: Button::Left, count, .. } => {
+                let row = self.row_at(at.y);
+                if row >= self.rows.len() {
+                    return Response::none();
+                }
+                let response = self.choose(row);
+                if count == 2 && !self.at_one_click { self.activate(response) } else { response }
+            }
+            ViewEvent::Released { at, button: Button::Left } if self.at_one_click => {
+                // Let go elsewhere, it was not meant.
+                let is_same = self.selected().is_some_and(|row| self.place(row).contains(at));
+                let response = Response::none();
+                if is_same { self.activate(response) } else { response }
+            }
+            ViewEvent::Wheel { amount, .. } => {
+                let by = i64::from(amount).checked_div(WHEEL).unwrap_or(0);
+                self.position = self.scroll().position.saturating_add(by);
+                self.position = self.scroll().position;
+                Response::none().redraw()
+            }
+            ViewEvent::ScrollTo(position) => {
+                self.position = position;
+                Response::none().redraw()
+            }
+            ViewEvent::Key(key, held) if held.types() => self.key(key),
+            ViewEvent::Key(..) => Response::unused(),
+            ViewEvent::Focus(_) => Response::none().redraw(),
+            ViewEvent::Pressed { .. }
+            | ViewEvent::Released { .. }
+            | ViewEvent::Moved { .. }
+            | ViewEvent::Cancelled
+            | ViewEvent::Timer(_) => Response::none(),
+        }
+    }
+
+    fn paint(&self, cx: &Context<'_>, painter: &mut Painter<'_>) {
+        let theme = cx.theme;
+        if self.rows.is_empty() {
+            let width = painter.measure().width(TextStyle::Regular, &self.empty);
+            let all = Rect::of(self.room);
+            let at = Point::new(all.center(width), all.middle(self.line));
+            painter.text(at, TextStyle::Regular, &self.empty, theme.text_on_view);
+            return;
+        }
+        let exposed = painter.exposed();
+        let (first, end) = (self.row_at(exposed.y()), self.row_at(exposed.bottom()));
+        for (at, row) in self.rows.iter().enumerate().skip(first) {
+            if at > end {
+                break;
+            }
+            let place = self.place(at);
+            let is_selected = at == self.selected;
+            let mut ink = theme.text_on_view;
+            let mut behind = theme.view;
+            if is_selected {
+                let is_active = cx.focused || self.is_driven;
+                behind = if is_active { theme.selected } else { theme.selected_inactive };
+                ink = theme.text_on_selected;
+                painter.fill(place, behind);
+            }
+            self.paint_row(painter, place, row, ink, ink.over(behind, 0xa0));
+            if is_selected && cx.focus_visible {
+                painter.dotted(place, ink);
+            }
+        }
+    }
+}
+
+impl<M: 'static> List<M> {
+    fn key(&mut self, key: Key) -> Response<M> {
+        let last = self.rows.len().saturating_sub(1);
+        let page = {
+            let step = self.scroll().step.max(1);
+            let rows = i64::from(self.room.h()).checked_div(step).unwrap_or(1).max(1);
+            usize::try_from(rows).unwrap_or(1)
+        };
+        let to = if key == Key::Up {
+            self.selected.saturating_sub(1)
+        } else if key == Key::Down {
+            self.selected.saturating_add(1)
+        } else if key == Key::PageUp {
+            self.selected.saturating_sub(page)
+        } else if key == Key::PageDown {
+            self.selected.saturating_add(page)
+        } else if key == Key::Home {
+            0
+        } else if key == Key::End {
+            last
+        } else if key == Key::Enter && self.on_activate.is_some() {
+            return self.activate(Response::none());
+        } else {
+            return Response::unused();
+        };
+        self.choose(to)
+    }
+
+    fn paint_row(
+        &self,
+        painter: &mut Painter<'_>,
+        place: Rect,
+        row: &ListRow,
+        ink: paranoid_ui_base::Color,
+        dim: paranoid_ui_base::Color,
+    ) {
+        let mut inside = place.inset(PADDING);
+        if let Some(picture) = &row.picture {
+            let size = picture.size();
+            let room =
+                Rect::new(inside.x(), inside.middle(row.room.h()), row.room.w(), row.room.h());
+            let at = Point::new(room.center(size.w()), room.middle(size.h()));
+            painter.clipped(room, |painter| painter.image(at, picture));
+        }
+        if row.room.w() > 0 {
+            inside = inside.skip_left(row.room.w().saturating_add(GAP));
+        }
+        let y = inside.middle(self.line);
+        // The text has the first claim on half of the room.
+        let half = inside.w() / 2;
+        let detail = painter.measure().shorten(TextStyle::Regular, &row.detail, half);
+        let width = painter.measure().width(TextStyle::Regular, &detail);
+        let x = inside.right().saturating_sub(width);
+        painter.text(Point::new(x, y), TextStyle::Regular, &detail, dim);
+        let taken = if width > 0 { width.saturating_add(GAP) } else { 0 };
+        let style = if row.bold { TextStyle::Bold } else { TextStyle::Regular };
+        let room = inside.w().saturating_sub(taken);
+        let text = painter.measure().shorten(style, &row.text, room);
+        painter.text(Point::new(inside.x(), y), style, &text, ink);
+    }
+}

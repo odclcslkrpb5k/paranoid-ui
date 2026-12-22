@@ -1,6 +1,6 @@
 //! Where a popup goes.
 
-use paranoid_ui_base::{Rect, Size};
+use paranoid_ui_base::{Point, Rect, Size};
 
 /// Which side of its anchor a popup opens on, if there is room.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -29,6 +29,14 @@ pub(crate) fn place(anchor: Rect, size: Size, opens: Side, area: Rect) -> Rect {
     };
     let x = x.min(area.right().saturating_sub(w)).max(area.x());
     let y = y.min(area.bottom().saturating_sub(h)).max(area.y());
+    Rect::new(x, y, w, h)
+}
+
+/// The place for a window of `size` with its corner at a point, or as near to it as `area` allows.
+pub(crate) fn near(at: Point, size: Size, area: Rect) -> Rect {
+    let (w, h) = (size.w().min(area.w()), size.h().min(area.h()));
+    let x = at.x.min(area.right().saturating_sub(w)).max(area.x());
+    let y = at.y.min(area.bottom().saturating_sub(h)).max(area.y());
     Rect::new(x, y, w, h)
 }
 
@@ -63,5 +71,14 @@ mod tests {
     fn a_menu_larger_than_the_screen_is_cut_to_it() {
         let placed = place(Rect::new(300, 400, 9, 9), Size::new(5000, 5000), Side::Below, AREA);
         assert_eq!(placed, AREA);
+    }
+
+    #[test]
+    fn a_window_at_the_pointer_is_moved_in_and_cut_only_when_larger() {
+        let at = |x, y, w, h| near(Point::new(x, y), Size::new(w, h), AREA);
+        assert_eq!(at(300, 200, 50, 60), Rect::new(300, 200, 50, 60));
+        assert_eq!(at(1090, 790, 50, 60), Rect::new(1050, 740, 50, 60));
+        assert_eq!(at(0, -5, 50, 60), Rect::new(100, 0, 50, 60));
+        assert_eq!(at(500, 500, 5000, 5000), AREA);
     }
 }

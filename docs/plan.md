@@ -91,7 +91,12 @@ Its session's requirements, in [quoin.md](quoin.md), set the order.
 - **M3.5, for its switch, done:** drag and drop in and out ([drag.md](drag.md)), launch tokens with
   startup notification ([windows.md](windows.md)), tips, text to select and not edit, letters to
   press with Alt.
-- **M4, Jackstay:** a number field, a list, popup windows with grabs.
+- **M4, Jackstay, done but for its tray icon:** number fields, grids, a ready list, popup windows
+  opened by a key from anywhere ([windows.md](windows.md)). Written from its code of 2026-12-21; its
+  session has not reviewed them.
+- **A tray icon** is what Jackstay has from GTK's D-Bus code and nobody here has yet. Open: a tray
+  icon of X11's own (XEmbed), which Xfce's panel hosts and needs no new dependency, or D-Bus
+  (StatusNotifierItem), which Wayland would need, and which nobody has written for us.
 - **M5, Galley:** a file dialog, text that wraps and mixes styles.
 
 ## Known gaps

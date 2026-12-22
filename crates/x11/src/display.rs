@@ -35,7 +35,7 @@ use crate::Error;
 use crate::drag::{Out, Place};
 use crate::drags::{DragNews, Drags};
 use crate::keys::Keymap;
-use crate::place::{Side, place};
+use crate::place::{Side, near, place};
 use crate::selection::Selections;
 use crate::settings::Settings;
 use crate::startup::{Starting, Startups, checked, time_of};
@@ -57,6 +57,8 @@ x11rb::atom_manager! {
         _NET_WM_STATE_DEMANDS_ATTENTION,
         _NET_WM_USER_TIME,
         _NET_STARTUP_ID,
+        _NET_CURRENT_DESKTOP,
+        _NET_WORKAREA,
         _NET_ACTIVE_WINDOW,
         _NET_WM_WINDOW_TYPE_POPUP_MENU,
         _NET_WM_WINDOW_TYPE_TOOLTIP,
@@ -81,6 +83,8 @@ pub struct Options {
     pub parent: Option<WindowId>,
     /// Its parent takes no input meanwhile.
     pub modal: bool,
+    /// No frame, at the pointer, and it holds the mouse and keyboard until it closes.
+    pub popup: bool,
     pub asked: Asked,
 }
 
@@ -122,6 +126,27 @@ pub enum Incoming {
     Drag(DragNews),
 }
 
+/// How long a popup window tries to get the mouse and keyboard, and how often: the key that opened it
+/// is held by its owner for a moment longer.
+const TAKE_FOR: Duration = Duration::from_secs(1);
+const TAKE_EVERY: Duration = Duration::from_millis(25);
+
+/// What windows of ours go on hearing of while one of them holds the mouse and keyboard.
+#[derive(Clone, Copy, Debug)]
+struct Shared {
+    mouse: bool,
+    keys: bool,
+}
+
+/// The popup window, and where it was opened.
+#[derive(Debug)]
+struct Corner {
+    id: WindowId,
+    at: Point,
+    /// Until when it tries to get the mouse and keyboard, and when next.
+    takes: Option<(Instant, Instant)>,
+}
+
 /// A drag that has the pointer and the keyboard.
 #[derive(Debug)]
 struct Hand {
@@ -154,6 +179,7 @@ pub struct Display {
     started_with: Option<String>,
     /// The drag that has the pointer.
     hand: Option<Hand>,
+    corner: Option<Corner>,
     /// Where fractions of a step come from, if the server can tell.
     wheels: Option<Wheels>,
     /// When the user last did something, by the server's clock.
@@ -209,6 +235,7 @@ impl Display {
             startups,
             started_with: None,
             hand: None,
+            corner: None,
             wheels,
             input: CURRENT_TIME,
             ready: VecDeque::new(),
@@ -221,9 +248,16 @@ impl Display {
     /// When the server refuses it or is lost.
     pub fn open(&mut self, options: &Options) -> Result<WindowId, Error> {
         let size = options.size.max(options.min_size).max(Size::new(1, 1));
-        let id = self.create(Rect::of(size), Role::Window)?;
+        let corner = if options.popup { Some(self.pointer_place()?) } else { None };
+        let (rect, role) = match corner {
+            Some(at) => (near(at, size, self.room_at(at)?), Role::Popup),
+            None => (Rect::of(size), Role::Window),
+        };
+        let id = self.create(rect, role)?;
         self.describe(id, options)?;
-        self.drags.welcome(&self.connection, id.0)?;
+        if role == Role::Window {
+            self.drags.welcome(&self.connection, id.0)?;
+        }
         if let Some(token) = &self.started_with {
             let (name, kind) = (self.atoms._NET_STARTUP_ID, self.atoms.UTF8_STRING);
             let bytes = token.as_bytes();
@@ -231,8 +265,60 @@ impl Display {
         }
         self.connection.map_window(id.0)?;
         self.started()?;
+        if let Some(at) = corner {
+            let now = Instant::now();
+            let until = now.checked_add(TAKE_FOR).unwrap_or(now);
+            self.corner = Some(Corner { id, at, takes: Some((until, now)) });
+            self.take_hold()?;
+        }
         self.connection.flush()?;
         Ok(id)
+    }
+
+    /// Where the pointer is on the screen.
+    fn pointer_place(&self) -> Result<Point, Error> {
+        let now = self.connection.query_pointer(self.root)?.reply()?;
+        Ok(at(now.root_x, now.root_y))
+    }
+
+    /// The part of a point's monitor that panels leave free.
+    fn room_at(&self, at: Point) -> Result<Rect, Error> {
+        let monitor = self.monitor(Rect::new(at.x, at.y, 1, 1))?;
+        let numbers = |name| -> Result<Vec<u32>, Error> {
+            let kind = AtomEnum::CARDINAL;
+            let reply = self.connection.get_property(false, self.root, name, kind, 0, 1024)?;
+            Ok(reply.reply()?.value32().map_or_else(Vec::new, Iterator::collect))
+        };
+        let desktop = numbers(self.atoms._NET_CURRENT_DESKTOP)?.first().copied().unwrap_or(0);
+        let areas = numbers(self.atoms._NET_WORKAREA)?;
+        let area = areas.as_chunks::<4>().0.get(usize::try_from(desktop).unwrap_or(0));
+        let small = |n: u32| i32::try_from(n).unwrap_or(i32::MAX);
+        let free = area.map(|&[x, y, w, h]| Rect::new(small(x), small(y), small(w), small(h)));
+        let free = free.map_or(monitor, |free| free.intersect(monitor));
+        Ok(if free.is_empty() { monitor } else { free })
+    }
+
+    /// Tries to get the mouse and keyboard for the popup window, if it is time to. When another
+    /// program will not let go of them, the window is asked to close: nobody could use it.
+    fn take_hold(&mut self) -> Result<(), Error> {
+        let now = Instant::now();
+        let Some(Corner { id, takes: Some((until, next)), .. }) = self.corner else {
+            return Ok(());
+        };
+        if now < next {
+            return Ok(());
+        }
+        // The mouse is for menus opened from it as well. Keys are for it alone, or they would go to
+        // whichever window of ours has the focus.
+        let is_held = self.grab(id, Shared { mouse: true, keys: false })?;
+        if !is_held && now >= until {
+            self.ready.push_back(Incoming::Window(id, Event::CloseRequested));
+        }
+        if let Some(corner) = &mut self.corner {
+            let next = now.checked_add(TAKE_EVERY).unwrap_or(until);
+            corner.takes = (!is_held && now < until).then_some((until, next));
+        }
+        Ok(())
     }
 
     /// Notes the id this program was started with. Its first window has it.
@@ -343,6 +429,11 @@ impl Display {
                 (self.atoms._NET_WM_WINDOW_TYPE, self.atoms._NET_WM_WINDOW_TYPE_DIALOG);
             connection.change_property32(replace, id.0, name, atom, &[kind])?;
         }
+        if options.popup {
+            let kind = self.atoms._NET_WM_WINDOW_TYPE_POPUP_MENU;
+            let name = self.atoms._NET_WM_WINDOW_TYPE;
+            connection.change_property32(replace, id.0, name, atom, &[kind])?;
+        }
         if options.modal {
             let (name, state) = (self.atoms._NET_WM_STATE, self.atoms._NET_WM_STATE_MODAL);
             connection.change_property32(replace, id.0, name, atom, &[state])?;
@@ -379,7 +470,7 @@ impl Display {
         self.connection.map_window(id.0)?;
         let is_first =
             self.windows.values().filter(|surface| surface.role == Role::Popup).count() == 1;
-        if !is_tip && is_first && !self.grab(id, true)? {
+        if !is_tip && is_first && !self.grab(id, Shared { mouse: true, keys: true })? {
             self.close(id)?;
             return Ok(None);
         }
@@ -402,19 +493,19 @@ impl Display {
         Ok(())
     }
 
-    /// Takes the mouse and keyboard for a popup. With `shared`, events in windows of ours still name
-    /// those windows. Everything else names the popup, with a point outside it.
-    fn grab(&self, id: WindowId, shared: bool) -> Result<bool, Error> {
+    /// Takes the mouse and keyboard for a window without a frame. Events that are not `shared` with the
+    /// windows of ours they would be for name this one, with a point outside it.
+    fn grab(&self, id: WindowId, shared: Shared) -> Result<bool, Error> {
         let mode = GrabMode::ASYNC;
         // Whatever it answers may be long ago, when it waited for something dropped.
         let time = CURRENT_TIME;
-        let keyboard = self.connection.grab_keyboard(shared, id.0, time, mode, mode)?;
+        let keyboard = self.connection.grab_keyboard(shared.keys, id.0, time, mode, mode)?;
         // While the button that opened a menu is down, its press holds the pointer already, and the
         // server lets only a grab of the same kind take over.
         let pointer = if self.wheels.is_some() {
             let device = self.pointer()?;
             let mask = [u32::from(pointer_events())];
-            let owner = GrabOwner::from(shared);
+            let owner = GrabOwner::from(shared.mouse);
             let grab = self
                 .connection
                 .xinput_xi_grab_device(id.0, time, NONE, device, mode, mode, owner, &mask)?;
@@ -423,8 +514,16 @@ impl Display {
             // Only events a pointer grab may ask for.
             let events =
                 EventMask::BUTTON_PRESS | EventMask::BUTTON_RELEASE | EventMask::POINTER_MOTION;
-            let grab =
-                self.connection.grab_pointer(shared, id.0, events, mode, mode, NONE, NONE, time)?;
+            let grab = self.connection.grab_pointer(
+                shared.mouse,
+                id.0,
+                events,
+                mode,
+                mode,
+                NONE,
+                NONE,
+                time,
+            )?;
             grab.reply()?.status
         };
         let pointer = pointer == GrabStatus::SUCCESS;
@@ -475,6 +574,7 @@ impl Display {
             self.end_drag(Out::cancel)?;
         }
         self.drags.vanished(id.0);
+        self.corner.take_if(|corner| corner.id == id);
         let Some(mut surface) = self.windows.remove(&id.0) else {
             return Ok(());
         };
@@ -500,15 +600,27 @@ impl Display {
         Ok(())
     }
 
-    /// Asks the window manager not to make the window smaller than `min`. With `fixed` the window
-    /// becomes that size, and the user cannot change it.
+    /// Asks the window manager not to make the window smaller than `min`, and makes it larger if it
+    /// is. With `fixed` the window becomes that size, and the user cannot change it.
     ///
     /// # Errors
     /// When the connection is lost.
     pub fn set_sizes(&self, id: WindowId, min: Size, fixed: Option<Size>) -> Result<(), Error> {
         self.set_hints(id, min, fixed)?;
-        if let Some(size) = fixed {
-            let (w, h) = (side(size.w()).max(1), side(size.h()).max(1));
+        if let Some(corner) = self.corner.as_ref().filter(|corner| corner.id == id) {
+            // It may have to move, to stay where all of it can be seen.
+            let rect = near(corner.at, fixed.unwrap_or(min), self.room_at(corner.at)?);
+            let (w, h) = (side(rect.w()).max(1), side(rect.h()).max(1));
+            let change = ConfigureWindowAux::new().x(rect.x()).y(rect.y());
+            let change = change.width(u32::from(w)).height(u32::from(h));
+            self.connection.configure_window(id.0, &change)?;
+            return Ok(());
+        }
+        // Nobody makes a window larger for being told that it is too small.
+        let now = self.size(id);
+        let needs = fixed.unwrap_or_else(|| now.max(min));
+        if needs != now {
+            let (w, h) = (side(needs.w()).max(1), side(needs.h()).max(1));
             let change = ConfigureWindowAux::new().width(u32::from(w)).height(u32::from(h));
             self.connection.configure_window(id.0, &change)?;
         }
@@ -641,7 +753,7 @@ impl Display {
         let (at, held) = (at(now.root_x, now.root_y), modifiers(now.mask));
         let panel = self.create(beside(at, picture.max(Size::new(1, 1))), Role::Popup)?;
         self.connection.map_window(panel.0)?;
-        if !self.grab(panel, false)? {
+        if !self.grab(panel, Shared { mouse: false, keys: false })? {
             self.close(panel)?;
             self.drags.news.push_back(DragNews::Ended(number, DragEnd::Cancelled));
             return Ok(None);
@@ -715,6 +827,12 @@ impl Display {
         }
         if let Some(hand) = self.hand.take() {
             self.close(hand.panel)?;
+            // The popup window had them before, and they went with the panel.
+            if let Some(corner) = &mut self.corner {
+                let now = Instant::now();
+                corner.takes = Some((now.checked_add(TAKE_FOR).unwrap_or(now), now));
+            }
+            self.take_hold()?;
         }
         self.speak()
     }
@@ -811,6 +929,7 @@ impl Display {
         for surface in self.windows.values_mut() {
             surface.rest(&self.connection)?;
         }
+        self.take_hold()?;
         self.startups.expire(&self.connection, self.selections.owner)?;
         self.drags.expire(Instant::now());
         self.speak()?;
@@ -850,7 +969,8 @@ impl Display {
         self.connection.flush()?;
         let rests = self.windows.values().filter_map(|surface| surface.rests);
         let due = rests.chain(self.selections.deadline()).chain(self.drags.due());
-        let due = due.chain(self.startups.due()).min();
+        let takes = self.corner.as_ref().and_then(|corner| corner.takes).map(|(_, next)| next);
+        let due = due.chain(self.startups.due()).chain(takes).min();
         let due = due.map(|due| due.saturating_duration_since(Instant::now()));
         let limit = limit.into_iter().chain(due).min().map(|limit| Timespec {
             tv_sec: i64::try_from(limit.as_secs()).unwrap_or(i64::MAX),
