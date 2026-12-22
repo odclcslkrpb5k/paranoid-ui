@@ -383,6 +383,7 @@ fn a_theme_changes_colours_and_measures_and_may_change_while_running() {
     assert_eq!(desk.show(), Rect::new(0, 0, 300, 400));
     let after = desk.ui.rect(save).unwrap();
     assert_eq!(after.h() - before.h(), 2 * (3 - 1) + 2 * (9 - 5));
+    assert_eq!(desk.canvas.pixel(0, 0), Some(NIGHT.face), "the window itself");
     let at = |step| desk.canvas.pixel(after.x() + step, after.y() + step).unwrap();
     assert_eq!([at(0), at(2), at(3)], [NIGHT.light, NIGHT.light, NIGHT.face]);
 
