@@ -1,0 +1,15 @@
+[package]
+name = "paranoid-ui-x11"
+description = "One X11 window: frames out, input events in"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+paranoid-ui-base.workspace = true
+rustix.workspace = true
+x11rb.workspace = true
+
+[lints]
+workspace = true

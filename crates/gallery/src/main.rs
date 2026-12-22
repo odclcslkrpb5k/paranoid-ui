@@ -1,0 +1,105 @@
+//! Every widget in every state, for looking at on a real screen, and an example of an application.
+
+use std::process::ExitCode;
+
+use paranoid_ui::{
+    App, Button, Entry, Id, Label, Options, Panel, Row, Size, Toggle, Ui, UiError, run,
+};
+
+#[derive(Clone, Debug)]
+enum Message {
+    Greet,
+    NameChanged,
+    Shown(bool),
+    Allowed(bool),
+    Quit,
+}
+
+struct Gallery {
+    name: Id<Entry<Message>>,
+    greet: Id<Button<Message>>,
+    status: Id<Label>,
+    details: Id<Panel>,
+}
+
+impl App for Gallery {
+    type Message = Message;
+
+    fn update(&mut self, ui: &mut Ui<Message>, message: Message) -> Result<(), UiError> {
+        match message {
+            Message::Greet => {
+                let greeting = format!("Hello, {}.", ui.get(self.name)?.text());
+                ui.set_text(self.status, &greeting)
+            }
+            Message::NameChanged => {
+                let named = !ui.get(self.name)?.text().is_empty();
+                ui.set_enabled(self.greet, named)
+            }
+            Message::Shown(shown) => ui.set_visible(self.details, shown),
+            Message::Allowed(allowed) => ui.set_enabled(self.details, allowed),
+            Message::Quit => {
+                ui.quit();
+                Ok(())
+            }
+        }
+    }
+}
+
+fn build(ui: &mut Ui<Message>) -> Result<Gallery, UiError> {
+    let root = ui.root();
+
+    let form = ui.add(root, Panel::titled("Entries"))?;
+    let row = ui.add(form, Row::new())?;
+    ui.add(row, Label::new("Name"))?;
+    let name = Entry::new().value("Ada").on_change(|_| Message::NameChanged);
+    let name = ui.add_expanding(row, name.on_submit(Message::Greet))?;
+    let row = ui.add(form, Row::new())?;
+    ui.add(row, Label::new("Secret"))?;
+    ui.add_expanding(row, Entry::new().value("hunter2").secret())?;
+    let off = ui.add(form, Entry::new().value("A disabled entry"))?;
+    ui.set_enabled(off, false)?;
+
+    let row = ui.add(root, Row::new())?;
+    let checks = ui.add_expanding(row, Panel::titled("Check boxes"))?;
+    ui.add(checks, Toggle::check("Show the details").on(true).on_change(Message::Shown))?;
+    ui.add(checks, Toggle::check("Allow the details").on(true).on_change(Message::Allowed))?;
+    let off = ui.add(checks, Toggle::check("Disabled").on(true))?;
+    ui.set_enabled(off, false)?;
+    let radios = ui.add_expanding(row, Panel::titled("Radio buttons"))?;
+    ui.add(radios, Toggle::radio("Compact").on(true))?;
+    ui.add(radios, Toggle::radio("Icons"))?;
+    let off = ui.add(radios, Toggle::radio("Disabled"))?;
+    ui.set_enabled(off, false)?;
+
+    let details = ui.add(root, Panel::titled("Details"))?;
+    let row = ui.add(details, Row::new())?;
+    let raised = ui.add_expanding(row, Panel::raised())?;
+    ui.add(raised, Label::new("Raised"))?;
+    let sunken = ui.add_expanding(row, Panel::sunken())?;
+    ui.add(sunken, Label::new("Sunken").bold())?;
+    ui.add(row, Toggle::button("Stays down").on(true))?;
+
+    ui.add_expanding(root, Label::default())?;
+    let row = ui.add(root, Row::new())?;
+    let status = ui.add_expanding(row, Label::new("Ready."))?;
+    let off = ui.add(row, Button::new("Disabled", Message::Quit))?;
+    ui.set_enabled(off, false)?;
+    let greet = ui.add(row, Button::new("Greet", Message::Greet))?;
+    ui.add(row, Button::new("Quit", Message::Quit))?;
+    Ok(Gallery { name, greet, status, details })
+}
+
+fn main() -> ExitCode {
+    let mut options = Options::new("Gallery", "paranoid-ui-gallery");
+    options.size = Size::new(460, 0);
+    match run(options, |ui, _proxy| build(ui)) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(why) => {
+            #[expect(clippy::print_stderr, reason = "a program says why it ends")]
+            {
+                eprintln!("paranoid-ui-gallery: {why}");
+            }
+            ExitCode::FAILURE
+        }
+    }
+}

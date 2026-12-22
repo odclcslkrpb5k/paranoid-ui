@@ -1,0 +1,78 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+publish = false
+
+# Every version is an exact `=` pin (TC-3), and a member only inherits them: tools/structure.
+[workspace.dependencies]
+paranoid-ui-base = { path = "crates/base" }
+paranoid-ui-text = { path = "crates/text" }
+paranoid-ui-x11 = { path = "crates/x11" }
+paranoid-ui = { path = "crates/ui" }
+# Font files: outlines, hinting and character maps, in Rust that forbids unsafe (docs/dependencies.md).
+skrifa = { version = "=0.50.0", default-features = false, features = ["std"] }
+# Where a caret may stand: user-perceived characters.
+unicode-segmentation = { version = "=1.14.0" }
+# The X protocol in Rust: no Xlib, no dlopen. Only crates/x11.
+x11rb = { version = "=0.14.0", default-features = false, features = ["shm", "xtest"] }
+# System calls: the memory file behind a shared frame, and poll.
+rustix = { version = "=1.1.6", default-features = false, features = ["std", "fs", "event"] }
+# Tests only: properties of what reads outside data (TS-16).
+proptest = { version = "=1.12.0", default-features = false, features = ["std"] }
+
+# Every member opts in with `[lints] workspace = true` (LN-1): rust-checks workspace-lints.
+# An exception is `#[expect(lint, reason = "...")]`, never `#[allow]`.
+[workspace.lints.rust]
+# First, so that a misspelled or renamed lint fails the build instead of warning.
+unknown_lints = { level = "deny", priority = -100 }
+rust_2018_idioms = { level = "deny", priority = -1 }
+unsafe_code = "forbid"
+unused_must_use = "deny"
+missing_debug_implementations = "deny"
+unreachable_pub = "deny"
+
+[workspace.lints.clippy]
+pedantic = { level = "deny", priority = -1 }
+# Panics (ER-2). In a service that reads what strangers send, each is a way to stop it.
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+unreachable = "deny"
+panic_in_result_fn = "deny"
+unwrap_in_result = "deny"
+indexing_slicing = "deny"
+string_slice = "deny"
+arithmetic_side_effects = "deny"
+# Conversions that lose a value.
+as_conversions = "deny"
+# Matches and results that hide a case.
+wildcard_enum_match_arm = "deny"
+let_underscore_must_use = "deny"
+map_err_ignore = "deny"
+# A suppression expires and says why.
+allow_attributes = "deny"
+allow_attributes_without_reason = "deny"
+undocumented_unsafe_blocks = "deny"
+multiple_unsafe_ops_per_block = "deny"
+dbg_macro = "deny"
+print_stdout = "deny"
+print_stderr = "deny"
+
+# The tests draw whole windows thousands of times.
+[profile.dev]
+opt-level = 1
+
+# Read only here: cargo ignores a member's profile.
+[profile.release]
+# A wrong number becomes a panic that a boundary can contain (ER-7).
+overflow-checks = true
+panic = "unwind"
+lto = "fat"
+codegen-units = 1

@@ -1,0 +1,23 @@
+# paranoid-ui
+
+A GUI toolkit for X11 in safe Rust. Priorities in order: security, speed, accuracy. It follows the
+[Paranoid standard](https://github.com/odclcslkrpb5k/paranoid-typescript) and its Rust appendix.
+
+- **Using the toolkit** from another project: read `crates/ui/README.md`. Its example is compiled
+  by the gate.
+- **Working on it:** `docs/plan.md` has the decisions, the milestones and the known gaps. Update it
+  in the same commit as what changes it.
+
+## Rules
+
+- `unsafe` is forbidden in every crate. Do not propose an exception; find the design without it.
+- The gate is `docker compose run --build --rm check`. The pre-push hook wants its pass. Planted
+  bugs: `docker compose run --rm prove-checks`. A new check or behaviour worth protecting gets a
+  plant.
+- A new dependency needs a row in `docs/dependencies.md`, with its `unsafe` counted.
+- All arithmetic on pixels saturates. All drawing goes through `Canvas::each_row`, which clips.
+- Colours and measures live in `theme.rs`, never in a widget.
+- Test a widget through `Ui` (`crates/ui/tests/ui.rs`), as events and pixels. Only what needs a real
+  server goes in `crates/gallery/tests/window.rs`.
+- Look at what you draw: run the gallery under Xvfb and open a screenshot.
+- Do not add files from any existing GTK theme: they derive from GPL work.

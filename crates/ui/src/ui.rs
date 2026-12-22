@@ -1,0 +1,522 @@
+//! The widgets of a window and what the user is doing with them. It knows no window system: events
+//! go in, messages and pixels come out, so a test drives it exactly as a person would.
+
+use std::fmt;
+
+use paranoid_ui_base::{Button as MouseButton, Canvas, Event, Key, Modifiers, Point, Rect, Size};
+
+use crate::entry::Outcome;
+use crate::fonts::Fonts;
+use crate::layout::{arrange, measure};
+use crate::paint::{State, field_inside, paint, scroll};
+use crate::theme;
+use crate::tree::{Id, Node, Raw, Tree, UiError};
+use crate::widget::{Button, Column, Container, Entry, Kind, Text, Toggle, ToggleStyle, Widget};
+
+type OnKey<M> = Box<dyn Fn(Key, Modifiers) -> Option<M>>;
+
+/// The widgets of one window. `M` is the application's message type.
+pub struct Ui<M> {
+    tree: Tree<M>,
+    root: Raw,
+    fonts: Fonts,
+    size: Size,
+    focus: Option<Raw>,
+    /// The widget the left button went down on, until it comes up.
+    pressed: Option<Raw>,
+    /// The widget last drawn as held down.
+    drawn_held: Option<Raw>,
+    pointer: Point,
+    /// The window has the keyboard.
+    active: bool,
+    stale: bool,
+    /// The natural size, until something changes it.
+    natural: Option<Size>,
+    damage: Rect,
+    messages: Vec<M>,
+    on_close: Option<M>,
+    on_key: Option<OnKey<M>>,
+    title: Option<String>,
+    quit: bool,
+}
+
+impl<M> fmt::Debug for Ui<M> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Ui").field("size", &self.size).finish_non_exhaustive()
+    }
+}
+
+/// Building and changing widgets.
+impl<M: Clone + 'static> Ui<M> {
+    /// # Errors
+    /// Never in practice: an empty tree has room for its first widget.
+    pub fn new(fonts: Fonts) -> Result<Self, UiError> {
+        let mut tree = Tree::new();
+        let root = tree.add(None, Kind::Column(Column::new()), false)?;
+        Ok(Self {
+            tree,
+            root,
+            fonts,
+            size: Size::default(),
+            focus: None,
+            pressed: None,
+            drawn_held: None,
+            pointer: Point::new(-1, -1),
+            active: true,
+            stale: true,
+            natural: None,
+            damage: Rect::default(),
+            messages: Vec::new(),
+            on_close: None,
+            on_key: None,
+            title: None,
+            quit: false,
+        })
+    }
+
+    /// The outermost column. It fills the window, less a margin.
+    #[must_use]
+    pub const fn root(&self) -> Id<Column> {
+        Id::new(self.root)
+    }
+
+    /// Adds a widget at the end of a container, at its natural size along the container.
+    ///
+    /// # Errors
+    /// When the container was removed, or is nested too deeply.
+    pub fn add<W: Widget<M>>(
+        &mut self,
+        parent: Id<impl Container>,
+        widget: W,
+    ) -> Result<Id<W>, UiError> {
+        self.touch();
+        self.tree.add(Some(parent.raw), widget.into_kind(), false).map(Id::new)
+    }
+
+    /// Like `add`, but the widget also takes a share of the room its container has left.
+    ///
+    /// # Errors
+    /// When the container was removed, or is nested too deeply.
+    pub fn add_expanding<W: Widget<M>>(
+        &mut self,
+        parent: Id<impl Container>,
+        widget: W,
+    ) -> Result<Id<W>, UiError> {
+        self.touch();
+        self.tree.add(Some(parent.raw), widget.into_kind(), true).map(Id::new)
+    }
+
+    /// Reads a widget, `entry.text()` say.
+    ///
+    /// # Errors
+    /// When it was removed.
+    pub fn get<W: Widget<M>>(&self, id: Id<W>) -> Result<&W, UiError> {
+        self.tree.get(id.raw).and_then(|node| W::of(&node.kind)).ok_or(UiError::Gone)
+    }
+
+    /// Removes a widget and all it holds. Their handles find nothing from then on.
+    ///
+    /// # Errors
+    /// When it was removed before, or is the outermost column.
+    pub fn remove<W>(&mut self, id: Id<W>) -> Result<(), UiError> {
+        self.redraw(id.raw);
+        self.tree.remove(id.raw)?;
+        self.touch();
+        self.settle();
+        Ok(())
+    }
+
+    /// Replaces a widget's text. An entry sends no message for it.
+    ///
+    /// # Errors
+    /// When the widget was removed.
+    pub fn set_text<W: Text>(&mut self, id: Id<W>, text: &str) -> Result<(), UiError> {
+        let node = self.tree.get_mut(id.raw).ok_or(UiError::Gone)?;
+        let old = match &mut node.kind {
+            Kind::Label(label) => &mut label.text,
+            Kind::Button(button) => &mut button.text,
+            Kind::Toggle(toggle) => &mut toggle.text,
+            Kind::Entry(entry) => {
+                entry.line.set(text, entry.max);
+                self.redraw(id.raw);
+                return Ok(());
+            }
+            Kind::Column(_) | Kind::Row(_) | Kind::Panel(_) => return Err(UiError::Gone),
+        };
+        if old != text {
+            text.clone_into(old);
+            self.touch();
+            self.redraw(id.raw);
+        }
+        Ok(())
+    }
+
+    /// Turns a toggle, and the rest of its group for a radio one. Sends no message.
+    ///
+    /// # Errors
+    /// When the widget was removed.
+    pub fn set_on(&mut self, id: Id<Toggle<M>>, on: bool) -> Result<(), UiError> {
+        self.get(id)?;
+        self.turn(id.raw, on);
+        Ok(())
+    }
+
+    /// Enables or disables a widget and all it holds.
+    ///
+    /// # Errors
+    /// When the widget was removed.
+    pub fn set_enabled<W>(&mut self, id: Id<W>, enabled: bool) -> Result<(), UiError> {
+        self.tree.get_mut(id.raw).ok_or(UiError::Gone)?.enabled = enabled;
+        self.redraw(id.raw);
+        self.settle();
+        Ok(())
+    }
+
+    /// Shows or hides a widget and all it holds. Hidden, it takes no room.
+    ///
+    /// # Errors
+    /// When the widget was removed.
+    pub fn set_visible<W>(&mut self, id: Id<W>, visible: bool) -> Result<(), UiError> {
+        self.redraw(id.raw);
+        self.tree.get_mut(id.raw).ok_or(UiError::Gone)?.visible = visible;
+        self.redraw(id.raw);
+        self.touch();
+        self.settle();
+        Ok(())
+    }
+
+    /// Gives a widget the keyboard, if it can have it now.
+    ///
+    /// # Errors
+    /// When the widget was removed.
+    pub fn focus<W>(&mut self, id: Id<W>) -> Result<(), UiError> {
+        let node = self.tree.get(id.raw).ok_or(UiError::Gone)?;
+        if node.kind.takes_focus() && self.tree.usable(id.raw) {
+            self.move_focus(Some(id.raw));
+        }
+        Ok(())
+    }
+
+    /// Where a widget is in the window. Up to date after `layout`.
+    ///
+    /// # Errors
+    /// When the widget was removed.
+    pub fn rect<W>(&self, id: Id<W>) -> Result<Rect, UiError> {
+        self.tree.get(id.raw).map(|node| node.rect).ok_or(UiError::Gone)
+    }
+
+    pub fn set_title(&mut self, title: impl Into<String>) {
+        self.title = Some(title.into());
+    }
+
+    /// The message when the user closes the window. Without one, the program ends.
+    pub fn on_close(&mut self, message: M) {
+        self.on_close = Some(message);
+    }
+
+    /// Sees each key that the widget with the keyboard has no use for: shortcuts, Escape.
+    pub fn on_key(&mut self, message: impl Fn(Key, Modifiers) -> Option<M> + 'static) {
+        self.on_key = Some(Box::new(message));
+    }
+
+    /// Ends the program once the current message is handled.
+    pub const fn quit(&mut self) {
+        self.quit = true;
+    }
+
+    /// Whether `quit` was called.
+    #[must_use]
+    pub const fn quitting(&self) -> bool {
+        self.quit
+    }
+}
+
+/// Driving it: `run` does this for a window, and a test does it without one.
+impl<M: Clone + 'static> Ui<M> {
+    /// The size at which everything fits as it wants to.
+    pub fn natural_size(&mut self) -> Size {
+        if let Some(size) = self.natural {
+            return size;
+        }
+        let inside = measure(&mut self.tree, &mut self.fonts, self.root);
+        let size = inside.grow(theme::PANEL_PADDING);
+        self.natural = Some(size);
+        size
+    }
+
+    /// Lays everything out in a window of this size, if anything changed since the last time.
+    pub fn layout(&mut self, size: Size) {
+        if self.size != size {
+            self.size = size;
+            self.damage = Rect::of(size);
+        } else if !self.stale {
+            return;
+        }
+        self.stale = false;
+        self.natural_size();
+        let inside = Rect::of(size).inset(theme::PANEL_PADDING);
+        let moved = arrange(&mut self.tree, &mut self.fonts, self.root, inside);
+        self.damage = self.damage.union(moved);
+    }
+
+    /// Draws what changed since the last time, and returns the rectangle it lies in.
+    pub fn paint(&mut self, canvas: &mut Canvas) -> Rect {
+        if let Some((raw, Node { kind: Kind::Entry(entry), rect, .. })) =
+            self.focus.and_then(|raw| self.tree.get_mut(raw).map(|node| (raw, node)))
+        {
+            let to = scroll(&mut self.fonts.regular, entry, *rect);
+            if entry.scroll != to {
+                entry.scroll = to;
+                self.redraw(raw);
+            }
+        }
+        // Whatever changed it: the pointer, the button, or the widget moving away under both.
+        let held = self.held();
+        if held != self.drawn_held {
+            for raw in [held, self.drawn_held].into_iter().flatten() {
+                self.redraw(raw);
+            }
+            self.drawn_held = held;
+        }
+        let damage = self.damage.intersect(Rect::of(canvas.size()));
+        self.damage = Rect::default();
+        let state = State { focus: self.focus.filter(|_| self.active), held };
+        let Self { tree, fonts, root, .. } = self;
+        canvas.clipped(damage, |canvas| {
+            canvas.fill(damage, theme::FACE);
+            paint(tree, fonts, canvas, *root, state, true);
+        });
+        damage
+    }
+
+    /// The messages the user has caused since the last call, oldest first.
+    #[must_use]
+    pub fn take_messages(&mut self) -> Vec<M> {
+        std::mem::take(&mut self.messages)
+    }
+
+    pub(crate) const fn take_title(&mut self) -> Option<String> {
+        self.title.take()
+    }
+
+    /// Takes one event from the window.
+    pub fn event(&mut self, event: Event) {
+        match event {
+            Event::Exposed(rect) => self.damage = self.damage.union(rect),
+            Event::PointerMoved(at) => self.pointer_to(at),
+            Event::Pressed(at, MouseButton::Left, held) => self.press(at, held),
+            Event::Released(at, MouseButton::Left) => self.release(at),
+            // The next `layout` is given the new size; nothing scrolls or has a menu yet.
+            Event::Resized(_) | Event::Pressed(..) | Event::Released(..) | Event::Scroll(..) => {}
+            Event::Key(key, held) => self.key(key, held),
+            Event::Active(active) => {
+                self.active = active;
+                self.pressed = None;
+                if let Some(raw) = self.focus {
+                    self.redraw(raw);
+                }
+            }
+            Event::CloseRequested => match &self.on_close {
+                Some(message) => self.messages.push(message.clone()),
+                None => self.quit = true,
+            },
+        }
+    }
+
+    fn pointer_to(&mut self, at: Point) {
+        self.pointer = at;
+        if let Some(raw) = self.pressed {
+            self.point_caret(raw, at, true);
+        }
+    }
+
+    fn press(&mut self, at: Point, held: Modifiers) {
+        self.pointer = at;
+        let under = |raw: &Raw| {
+            self.tree.get(*raw).is_some_and(|n| n.kind.takes_focus() && n.rect.contains(at))
+        };
+        let hit = self.tree.walk(self.root).into_iter().rfind(under);
+        let Some(raw) = hit.filter(|&raw| self.tree.usable(raw)) else {
+            return;
+        };
+        self.move_focus(Some(raw));
+        self.pressed = Some(raw);
+        self.point_caret(raw, at, held.shift);
+        self.redraw(raw);
+    }
+
+    fn release(&mut self, at: Point) {
+        self.pointer_to(at);
+        let held = self.held();
+        self.pressed = None;
+        if let Some(raw) = held {
+            self.activate(raw);
+        }
+    }
+
+    fn key(&mut self, key: Key, held: Modifiers) {
+        if key == Key::Tab && !held.ctrl && !held.alt {
+            self.step_focus(held.shift);
+            return;
+        }
+        if self.focus.is_some_and(|raw| self.key_to(raw, key, held)) {
+            return;
+        }
+        let message = self.on_key.as_ref().and_then(|on_key| on_key(key, held));
+        self.messages.extend(message);
+    }
+
+    /// Offers a key to a widget. False when it has no use for it.
+    fn key_to(&mut self, raw: Raw, key: Key, held: Modifiers) -> bool {
+        let plain = !held.ctrl && !held.alt;
+        let Some(node) = self.tree.get_mut(raw) else {
+            return false;
+        };
+        match &mut node.kind {
+            Kind::Entry(entry) => {
+                match entry.line.key(key, held, entry.max) {
+                    Outcome::Ignored if key == Key::Enter && plain => {
+                        let Some(message) = &entry.on_submit else {
+                            return false;
+                        };
+                        self.messages.push(message.clone());
+                    }
+                    Outcome::Ignored => return false,
+                    Outcome::Moved => {}
+                    Outcome::Changed => {
+                        let message = entry.on_change.as_ref().map(|m| m(entry.line.text()));
+                        self.messages.extend(message);
+                    }
+                }
+                self.redraw(raw);
+                true
+            }
+            Kind::Button(_) if plain && matches!(key, Key::Char(' ') | Key::Enter) => {
+                self.activate(raw);
+                true
+            }
+            Kind::Toggle(_) if plain && key == Key::Char(' ') => {
+                self.activate(raw);
+                true
+            }
+            Kind::Button(_)
+            | Kind::Toggle(_)
+            | Kind::Label(_)
+            | Kind::Column(_)
+            | Kind::Row(_)
+            | Kind::Panel(_) => false,
+        }
+    }
+
+    /// What a click does.
+    fn activate(&mut self, raw: Raw) {
+        let Some(node) = self.tree.get(raw) else {
+            return;
+        };
+        match &node.kind {
+            Kind::Button(Button { message, .. }) => self.messages.push(message.clone()),
+            Kind::Toggle(toggle) => {
+                let on = toggle.style == ToggleStyle::Radio || !toggle.on;
+                if on != toggle.on {
+                    let message = toggle.on_change.as_ref().map(|message| message(on));
+                    self.messages.extend(message);
+                    self.turn(raw, on);
+                }
+            }
+            Kind::Entry(_) | Kind::Label(_) | Kind::Column(_) | Kind::Row(_) | Kind::Panel(_) => {}
+        }
+    }
+
+    fn turn(&mut self, raw: Raw, on: bool) {
+        let Some(Node { kind: Kind::Toggle(toggle), parent, .. }) = self.tree.get_mut(raw) else {
+            return;
+        };
+        toggle.on = on;
+        let group = if on && toggle.style == ToggleStyle::Radio { *parent } else { None };
+        self.redraw(raw);
+        let group = group.and_then(|group| self.tree.get(group));
+        for other in group.map_or_else(Vec::new, |group| group.children.clone()) {
+            if other != raw
+                && let Some(Node { kind: Kind::Toggle(toggle), .. }) = self.tree.get_mut(other)
+                && toggle.style == ToggleStyle::Radio
+                && toggle.on
+            {
+                toggle.on = false;
+                self.redraw(other);
+            }
+        }
+    }
+
+    /// Puts the caret of an entry under the pointer.
+    fn point_caret(&mut self, raw: Raw, at: Point, select: bool) {
+        let Some(Node { kind: Kind::Entry(entry), rect, .. }) = self.tree.get_mut(raw) else {
+            return;
+        };
+        let goal = at.x.saturating_sub(field_inside(*rect).x()).saturating_add(entry.scroll);
+        let text = entry.line.text();
+        let (mut before, mut place) = (0_i32, 0);
+        for stop in entry.line.stops() {
+            let shown = entry.shown(text.get(..stop).unwrap_or_default());
+            let here = self.fonts.regular.width(&shown);
+            // Past the middle of a character is after it.
+            if before.saturating_add(here.saturating_sub(before) / 2) > goal {
+                break;
+            }
+            (before, place) = (here, stop);
+        }
+        entry.line.place(place, select);
+        self.redraw(raw);
+    }
+
+    fn step_focus(&mut self, back: bool) {
+        let mut stops = self.tree.walk(self.root);
+        stops.retain(|&raw| {
+            self.tree.usable(raw) && self.tree.get(raw).is_some_and(|n| n.kind.takes_focus())
+        });
+        if back {
+            stops.reverse();
+        }
+        let after = stops.iter().skip_while(|&&raw| Some(raw) != self.focus).nth(1);
+        let next = after.or_else(|| stops.first()).copied();
+        self.move_focus(next);
+    }
+
+    fn move_focus(&mut self, to: Option<Raw>) {
+        if self.focus != to {
+            for raw in [self.focus, to].into_iter().flatten() {
+                self.redraw(raw);
+            }
+            self.focus = to;
+        }
+    }
+
+    /// Forgets the keyboard's and the pointer's widget once either cannot be used.
+    fn settle(&mut self) {
+        self.focus = self.focus.filter(|&raw| self.tree.usable(raw));
+        self.pressed = self.pressed.filter(|&raw| self.tree.usable(raw));
+    }
+
+    /// The widget held down with the pointer still on it: letting go now would click it.
+    fn held(&self) -> Option<Raw> {
+        let over =
+            |&raw: &Raw| self.tree.get(raw).is_some_and(|node| node.rect.contains(self.pointer));
+        self.pressed.filter(over)
+    }
+
+    /// Sizes may have changed.
+    fn touch(&mut self) {
+        self.stale = true;
+        self.natural = None;
+    }
+
+    fn redraw(&mut self, raw: Raw) {
+        if let Some(node) = self.tree.get(raw) {
+            self.damage = self.damage.union(node.rect);
+        }
+    }
+}
+
+/// The type of an entry's handle, for signatures.
+pub type EntryId<M> = Id<Entry<M>>;
+/// The type of a toggle's handle, for signatures.
+pub type ToggleId<M> = Id<Toggle<M>>;

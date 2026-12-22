@@ -1,0 +1,10 @@
+//! What every other crate shares: geometry that cannot overflow, a canvas that cannot be drawn
+//! outside of, and the input events a window delivers. No dependencies, no I/O.
+
+mod canvas;
+mod geom;
+mod input;
+
+pub use canvas::{Canvas, CanvasError, Color, Edges, MAX_SIDE, Mask};
+pub use geom::{Point, Rect, Size};
+pub use input::{Button, Event, Key, Modifiers};

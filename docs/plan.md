@@ -1,0 +1,59 @@
+# Plan
+
+A GUI toolkit for X11 in Rust, to replace GTK in the owner's applications. In this order: secure,
+fast, accurate.
+
+## Decisions
+
+- **No `unsafe` of ours.** Forbidden in every crate, with no exception. A shared frame is written
+  to a sealed memory file with `pwrite` and mapped only by the X server. On Xvfb a whole 1920x1080
+  frame took 1.8 ms this way and 4.7 ms through the socket (medians of 100, 2026-12-22). That is a
+  virtual server on a shared machine; real hardware is still to be measured.
+- **Messages, not callbacks.** One `Ui` owns every widget, and the application holds typed handles.
+  Input makes a value of the application's own message type, and `update` handles it. No code of the
+  application runs inside the toolkit's, so the re-entrancy and the use after free that GTK's signal
+  handlers allow cannot be written. A handle kept too long finds nothing.
+- **The toolkit knows no window system.** `Ui` takes events and gives messages and pixels. Tests
+  drive it without a display.
+- **One theme, compiled in.** `crates/ui/src/theme.rs`. A theme file would be a parser to defend.
+- **Input that another program made up is ignored.** X11 marks events sent with `SendEvent`. XTEST
+  cannot be told from a real device; a program that can use it owns the session anyway.
+- **The least that works for text.** One glyph per character, whole-pixel advances, hinted. Widths
+  equal FreeType's on the strings tested.
+
+## Where the look comes from
+
+The palette and rules are the owner's "Classic" style, from a written description (2026-12-22). No
+file or picture of the earlier GTK theme, which derives from GPL work, is here.
+
+Chosen here, for the owner to confirm:
+- Check boxes and radio buttons have an indicator of their own, as in the GTK port, and radio
+  indicators are round. The style's HTML original bevels the whole label instead, which is
+  `Toggle::button` here.
+- A focused button has a dotted outline. The description gives buttons no focus look.
+- A titled panel has an etched groove.
+
+## Milestones
+
+- **M1, done:** drawing, text, one window, `Label`, `Button`, `Toggle`, `Entry`, `Row`, `Column`,
+  `Panel`, the gate.
+The first application is Quoin, a file manager moving from C and GTK 3 to Rust (owner, 2026-12-22).
+Its needs set the order, read from its C sources; its own session may correct them.
+
+- **M2, a file view:** a widget the application draws and handles itself; scrolling with a
+  scrollbar; images; timers; the clipboard, with file lists; menus and context menus.
+- **M3, the rest of the window:** tabs, a path bar, dialogs and more than one window, a grid,
+  progress, an information bar, mnemonics, drag and drop in and out (XDND).
+- **M4, Jackstay:** a number field, a list, popup windows with grabs.
+- **M5, Galley:** a file dialog, text that wraps and mixes styles.
+
+## Known gaps
+
+- One window per program. No clipboard, so no paste.
+- No dead keys or input methods. Legacy keysyms outside Latin-1 type nothing.
+- No kerning, no fallback font for a missing character, no right-to-left text.
+- `Xft.dpi` and the desktop's font are not read; the application gives both.
+- No accessibility interface.
+- No fuzz target yet (TS-16). Damaged fonts are covered by a property test only. Fonts are parsed
+  in the application's process.
+- No licence. The owner decides.

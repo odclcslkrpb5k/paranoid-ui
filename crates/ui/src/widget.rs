@@ -1,0 +1,348 @@
+//! The widgets, as an application describes them. Each becomes a node of the tree in `Ui`.
+
+use std::fmt;
+
+use crate::entry::{Line, MAX_BYTES};
+use crate::theme;
+
+type OnToggle<M> = Box<dyn Fn(bool) -> M>;
+type OnEdit<M> = Box<dyn Fn(&str) -> M>;
+
+/// Text to read. It may have several lines.
+#[derive(Clone, Debug, Default)]
+pub struct Label {
+    pub(crate) text: String,
+    pub(crate) bold: bool,
+}
+
+impl Label {
+    #[must_use]
+    pub fn new(text: impl Into<String>) -> Self {
+        Self { text: text.into(), bold: false }
+    }
+
+    #[must_use]
+    pub const fn bold(mut self) -> Self {
+        self.bold = true;
+        self
+    }
+}
+
+/// Sends its message when clicked, or on Space or Enter.
+#[derive(Clone)]
+pub struct Button<M> {
+    pub(crate) text: String,
+    pub(crate) message: M,
+}
+
+impl<M> Button<M> {
+    #[must_use]
+    pub fn new(text: impl Into<String>, message: M) -> Self {
+        Self { text: text.into(), message }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ToggleStyle {
+    Check,
+    Radio,
+    Button,
+}
+
+/// On or off.
+pub struct Toggle<M> {
+    pub(crate) text: String,
+    pub(crate) style: ToggleStyle,
+    pub(crate) on: bool,
+    pub(crate) on_change: Option<OnToggle<M>>,
+}
+
+impl<M> Toggle<M> {
+    fn new(text: impl Into<String>, style: ToggleStyle) -> Self {
+        Self { text: text.into(), style, on: false, on_change: None }
+    }
+
+    /// A square indicator with its label.
+    #[must_use]
+    pub fn check(text: impl Into<String>) -> Self {
+        Self::new(text, ToggleStyle::Check)
+    }
+
+    /// A round indicator with its label. The radio toggles directly inside one container are a
+    /// group: turning one on turns the others off.
+    #[must_use]
+    pub fn radio(text: impl Into<String>) -> Self {
+        Self::new(text, ToggleStyle::Radio)
+    }
+
+    /// A button that stays down.
+    #[must_use]
+    pub fn button(text: impl Into<String>) -> Self {
+        Self::new(text, ToggleStyle::Button)
+    }
+
+    #[must_use]
+    pub const fn on(mut self, on: bool) -> Self {
+        self.on = on;
+        self
+    }
+
+    /// The message when the user turns it. A radio toggle that goes off because another went on
+    /// sends none.
+    #[must_use]
+    pub fn on_change(mut self, message: impl Fn(bool) -> M + 'static) -> Self {
+        self.on_change = Some(Box::new(message));
+        self
+    }
+
+    #[must_use]
+    pub const fn is_on(&self) -> bool {
+        self.on
+    }
+}
+
+/// One line to type in.
+pub struct Entry<M> {
+    pub(crate) line: Line,
+    pub(crate) secret: bool,
+    pub(crate) max: usize,
+    pub(crate) columns: u16,
+    /// How far the text is scrolled to the left, in pixels.
+    pub(crate) scroll: i32,
+    pub(crate) on_change: Option<OnEdit<M>>,
+    pub(crate) on_submit: Option<M>,
+}
+
+impl<M> Default for Entry<M> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<M> Entry<M> {
+    #[must_use]
+    pub fn new() -> Self {
+        Self {
+            line: Line::default(),
+            secret: false,
+            max: MAX_BYTES,
+            columns: 20,
+            scroll: 0,
+            on_change: None,
+            on_submit: None,
+        }
+    }
+
+    /// The text it starts with. Set `max_bytes` first if both are given.
+    #[must_use]
+    pub fn value(mut self, text: &str) -> Self {
+        self.line.set(text, self.max);
+        self
+    }
+
+    /// Shows a bullet for each character, and keeps the text out of `Debug` output.
+    #[must_use]
+    pub const fn secret(mut self) -> Self {
+        self.secret = true;
+        self
+    }
+
+    /// The longest text it takes, in bytes of UTF-8. Without this, 4096.
+    #[must_use]
+    pub const fn max_bytes(mut self, max: usize) -> Self {
+        self.max = max;
+        self
+    }
+
+    /// Its natural width in digits. Without this, 20.
+    #[must_use]
+    pub const fn columns(mut self, columns: u16) -> Self {
+        self.columns = columns;
+        self
+    }
+
+    /// The message when the user changes the text.
+    #[must_use]
+    pub fn on_change(mut self, message: impl Fn(&str) -> M + 'static) -> Self {
+        self.on_change = Some(Box::new(message));
+        self
+    }
+
+    /// The message on Enter.
+    #[must_use]
+    pub fn on_submit(mut self, message: M) -> Self {
+        self.on_submit = Some(message);
+        self
+    }
+
+    #[must_use]
+    pub fn text(&self) -> &str {
+        self.line.text()
+    }
+
+    /// What is drawn: the text, or as many bullets as it has characters.
+    pub(crate) fn shown(&self, text: &str) -> String {
+        if self.secret { "\u{2022}".repeat(text.chars().count()) } else { text.to_owned() }
+    }
+}
+
+/// Stacks its children from the top, each as wide as the column.
+#[derive(Clone, Copy, Debug)]
+pub struct Column {
+    pub(crate) spacing: i32,
+}
+
+/// Puts its children side by side from the left, each as tall as the row.
+#[derive(Clone, Copy, Debug)]
+pub struct Row {
+    pub(crate) spacing: i32,
+}
+
+macro_rules! spaced {
+    ($name:ident) => {
+        impl Default for $name {
+            fn default() -> Self {
+                Self::new()
+            }
+        }
+
+        impl $name {
+            #[must_use]
+            pub const fn new() -> Self {
+                Self { spacing: theme::SPACING }
+            }
+
+            /// Pixels between children.
+            #[must_use]
+            pub fn spacing(mut self, spacing: u16) -> Self {
+                self.spacing = spacing.into();
+                self
+            }
+        }
+    };
+}
+spaced!(Column);
+spaced!(Row);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Look {
+    Groove,
+    Raised,
+    Sunken,
+}
+
+/// A column with an edge around it.
+#[derive(Clone, Debug)]
+pub struct Panel {
+    pub(crate) title: String,
+    pub(crate) look: Look,
+}
+
+impl Panel {
+    /// A groove with a title in its top edge.
+    #[must_use]
+    pub fn titled(title: impl Into<String>) -> Self {
+        Self { title: title.into(), look: Look::Groove }
+    }
+
+    /// Stands out of the window.
+    #[must_use]
+    pub const fn raised() -> Self {
+        Self { title: String::new(), look: Look::Raised }
+    }
+
+    /// Pushed into the window.
+    #[must_use]
+    pub const fn sunken() -> Self {
+        Self { title: String::new(), look: Look::Sunken }
+    }
+}
+
+/// What a node of the tree is.
+#[derive(Debug)]
+pub enum Kind<M> {
+    Label(Label),
+    Button(Button<M>),
+    Toggle(Toggle<M>),
+    Entry(Entry<M>),
+    Column(Column),
+    Row(Row),
+    Panel(Panel),
+}
+
+impl<M> Kind<M> {
+    /// Whether the keyboard can go to it.
+    pub(crate) const fn takes_focus(&self) -> bool {
+        match self {
+            Self::Button(_) | Self::Toggle(_) | Self::Entry(_) => true,
+            Self::Label(_) | Self::Column(_) | Self::Row(_) | Self::Panel(_) => false,
+        }
+    }
+}
+
+/// What `Ui::add` takes. Only this crate's widgets are.
+pub trait Widget<M>: sealed::Sealed + Sized {
+    #[doc(hidden)]
+    fn into_kind(self) -> Kind<M>;
+    #[doc(hidden)]
+    fn of(kind: &Kind<M>) -> Option<&Self>;
+}
+
+/// A widget that holds others: `Column`, `Row` and `Panel`.
+pub trait Container: sealed::Sealed {}
+impl Container for Column {}
+impl Container for Row {}
+impl Container for Panel {}
+
+/// A widget whose text can be replaced: `Label`, `Button`, `Toggle` and `Entry`.
+pub trait Text: sealed::Sealed {}
+impl Text for Label {}
+impl<M> Text for Button<M> {}
+impl<M> Text for Toggle<M> {}
+impl<M> Text for Entry<M> {}
+
+mod sealed {
+    pub trait Sealed {}
+}
+
+macro_rules! widget {
+    ($kind:ident, $type:ty $(, $param:ident)?) => {
+        impl $(<$param>)? sealed::Sealed for $type {}
+        impl<M> Widget<M> for $type {
+            fn into_kind(self) -> Kind<M> {
+                Kind::$kind(self)
+            }
+
+            fn of(kind: &Kind<M>) -> Option<&Self> {
+                if let Kind::$kind(widget) = kind { Some(widget) } else { None }
+            }
+        }
+    };
+}
+widget!(Label, Label);
+widget!(Button, Button<M>, M);
+widget!(Toggle, Toggle<M>, M);
+widget!(Entry, Entry<M>, M);
+widget!(Column, Column);
+widget!(Row, Row);
+widget!(Panel, Panel);
+
+impl<M> fmt::Debug for Button<M> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Button").field("text", &self.text).finish_non_exhaustive()
+    }
+}
+
+impl<M> fmt::Debug for Toggle<M> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut s = f.debug_struct("Toggle");
+        s.field("text", &self.text).field("on", &self.on).finish_non_exhaustive()
+    }
+}
+
+impl<M> fmt::Debug for Entry<M> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let text = if self.secret { "(secret)" } else { self.text() };
+        f.debug_struct("Entry").field("text", &text).finish_non_exhaustive()
+    }
+}

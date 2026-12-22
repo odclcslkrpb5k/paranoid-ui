@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# The one gate (TC-5): every check, each judged by its own exit status, stopping at the first that
+# fails. Runs in the container: docker compose run --build --rm check
+#
+# When the tree is exactly what git would commit, a pass is recorded under .cache/gate, and
+# .githooks/pre-push refuses a commit with no such record.
+{
+set -euo pipefail
+IFS=$'\n\t'
+
+cd "$(dirname "$0")"
+export CARGO_TARGET_DIR="$PWD/.cache/target"
+
+step() {
+  printf '\n== %s\n' "$1"
+  shift
+  "$@"
+}
+
+# `-D warnings` does not reach what cargo says about a manifest, nor clippy about its settings.
+# shellcheck disable=SC2329 # step calls it by name
+clippy() {
+  cargo clippy --workspace --all-targets --locked -- -D warnings 2>&1 | tee .cache/clippy.log
+  if grep '^warning' .cache/clippy.log; then return 1; fi
+}
+
+committable_tree() {
+  git diff --quiet && [[ -z "$(git ls-files --others --exclude-standard)" ]] && git write-tree
+}
+tree=$(committable_tree || true)
+git config core.hooksPath .githooks
+
+step "tool reviews" rust-checks tool-reviews Dockerfile 'PARANOID_TOOLS_REV='
+step "structure" tools/structure
+step "workspace lints" rust-checks workspace-lints
+step "hidden characters" rust-checks hidden-chars --binary 'fixtures/fonts/*.ttf' --binary 'docs/*.png'
+step "constants" rust-checks constants
+step "secrets" tools/secrets
+step "shell scripts" tools/shell-scripts
+step "plants still apply" prove-checks --applies-only
+step "format" cargo fmt --all --check
+step "clippy" clippy
+step "dependencies" tools/deny
+step "release build" cargo build --workspace --release --locked
+step "panic sites" panic-sites --check
+step "tests" cargo nextest run --workspace --locked --no-fail-fast
+step "documentation" cargo test --doc --workspace --locked
+step "test floor" rust-checks test-floor --workspace
+printf '\n== all checks passed\n'
+if [[ -n "$tree" && "$(committable_tree || true)" == "$tree" ]]; then
+  mkdir -p .cache/gate
+  touch ".cache/gate/$tree"
+fi
+exit
+}

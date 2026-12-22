@@ -1,0 +1,33 @@
+# shellcheck shell=bash
+# The planted bugs that tools/plants.txt names. prove-checks runs each one in a copy of the tree.
+# shellcheck disable=SC2329 # prove-checks calls each function by its name
+
+canvas=crates/base/src/canvas.rs
+gallery=crates/gallery/src/main.rs
+ui=crates/ui/src/ui.rs
+window=crates/x11/src/window.rs
+
+plant_unreviewed_tool() { sed -i -E 's/^(ARG PARANOID_TOOLS_REV=).*/\10000000000000000000000000000000000000000/' Dockerfile; }
+plant_inexact_pin() { sed -i 's/^proptest = { version = "=/proptest = { version = "/' Cargo.toml; }
+plant_uninherited_dependency() { sed -i 's/^proptest.workspace = true/proptest = "=1.12.0"/' crates/base/Cargo.toml; }
+plant_forgotten_crate() { sed -i '/^paranoid-ui-base$/d' tools/panic-crates.txt; }
+plant_member_without_lints() { sed -i '/^\[lints\]/,$d' crates/gallery/Cargo.toml; }
+plant_hidden_character() { printf '// \342\200\256\n' >> "$gallery"; }
+plant_unexplained_constant() { sed -i '/^\/\/\/ The width of a bevel/d' crates/ui/src/theme.rs; }
+plant_secret() { printf '// %s%s\n' AKIA ABCDEFGHIJKLMNOP >> "$gallery"; }
+plant_script_not_executable() { chmod -x tools/deny; }
+plant_unformatted() { sed -i 's/^use std::fmt;$/use   std::fmt;/' "$canvas"; }
+plant_unsafe_block() { printf '\npub fn planted() {\n    unsafe { std::hint::unreachable_unchecked() }\n}\n' >> "$canvas"; }
+plant_unwrap() { sed -i 's/^    usize::try_from(value).unwrap_or(0)$/    usize::try_from(value).unwrap()/' "$canvas"; }
+plant_refused_licence() { sed -i 's/^allow = \["MIT", /allow = [/' deny.toml; }
+plant_debug_only() { printf '\n#[cfg(not(debug_assertions))]\ncompile_error!("planted: not in release");\n' >> "$canvas"; }
+plant_new_panic() { sed -i 's/^    usize::try_from(value).unwrap_or(0)$/    assert_ne!(value, 77);\n&/' "$canvas"; }
+plant_bevel_lit_from_below() { sed -i "s/w, h.min(1)), edges.top_left/w, h.min(1)), edges.bottom_right/" "$canvas"; }
+plant_clip_ignored() { sed -i 's/^        let rect = rect.intersect(self.clip);/        let rect = rect.intersect(Rect::of(self.size));/' "$canvas"; }
+plant_click_anywhere() { sed -i 's/node.rect.contains(self.pointer)/!node.rect.is_empty()/' "$ui"; }
+plant_focus_not_redrawn() { sed -i 's/for raw in \[self.focus, to\]/for raw in [to]/' "$ui"; }
+plant_stale_handle_works() { sed -i 's/slot.generation = slot.generation.saturating_add(1);/slot.generation = slot.generation.saturating_add(0);/' crates/ui/src/tree.rs; }
+plant_secret_printed() { sed -i 's/if self.secret { "(secret)" }/if self.text().is_empty() { "(secret)" }/' crates/ui/src/widget.rs; }
+plant_made_up_input_believed() { sed -i 's/let made_up = event.sent_event();/let made_up = false \&\& event.sent_event();/' "$window"; }
+plant_broken_example() { sed -i 's/^use paranoid_ui::{App/use paranoid_ui::{Absent, App/' crates/ui/README.md; }
+plant_lost_test() { sed -i 'N;/^#\[test\]\nfn a_picture_has_its_header/s/^#\[test\]\n//;P;D' crates/base/tests/canvas.rs; sed -i 's/^fn a_picture_has_its_header/#[expect(dead_code, reason = "planted")]\n&/' crates/base/tests/canvas.rs; }

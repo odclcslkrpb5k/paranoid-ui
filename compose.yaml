@@ -1,0 +1,46 @@
+# Every way to run this project's tools. Only Docker is needed (TC-9).
+#
+#   docker compose run --build --rm check          the gate, on the tree as it is now
+#   docker compose run --build --rm prove-checks   plants each bug in tools/plants.txt (TS-5)
+#   docker compose run --build --rm supply-chain   advisories and yanked versions (TC-10)
+#   docker compose run --build --rm shell          any other command, with the network
+#
+# Where the workstation's user is not 1000:
+#   HOST_UID=$(id -u) HOST_GID=$(id -g) docker compose run --build --rm check
+name: paranoid-ui
+
+x-tools: &tools
+  build: .
+  image: paranoid-ui-tools:local
+  init: true
+  user: "${HOST_UID:-1000}:${HOST_GID:-1000}"
+  volumes:
+    - .:/work
+
+services:
+  # Downloads what Cargo.lock names, so that the gate needs no network.
+  fetch:
+    <<: *tools
+    command: ["cargo", "fetch", "--locked"]
+
+  check: &offline
+    <<: *tools
+    depends_on:
+      fetch:
+        condition: service_completed_successfully
+    # No test can reach a live system (TS-1).
+    network_mode: none
+    environment:
+      CARGO_NET_OFFLINE: "true"
+
+  prove-checks:
+    <<: *offline
+    command: ["prove-checks"]
+
+  supply-chain:
+    <<: *tools
+    command: ["cargo", "deny", "--locked", "check", "advisories"]
+
+  shell:
+    <<: *tools
+    command: ["bash"]

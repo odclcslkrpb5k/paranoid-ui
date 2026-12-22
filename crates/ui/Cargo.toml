@@ -1,0 +1,20 @@
+[package]
+name = "paranoid-ui"
+description = "A small X11 toolkit with hard bevels and no unsafe code"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+paranoid-ui-base.workspace = true
+paranoid-ui-text.workspace = true
+paranoid-ui-x11.workspace = true
+rustix.workspace = true
+unicode-segmentation.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+
+[lints]
+workspace = true
