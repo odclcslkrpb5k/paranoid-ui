@@ -425,6 +425,8 @@ impl<M: Clone + 'static> Ui<M> {
 
     /// Something is dragged over the window. Returns what would become of it if it were dropped.
     pub fn drag_over(&mut self, over: DragOver) -> Option<Action> {
+        // Whatever is dragged stands there now.
+        self.tip_left();
         let raw = self.host_at(over.at);
         if self.guest.as_ref().is_some_and(|guest| guest.raw != raw) {
             self.drag_left();

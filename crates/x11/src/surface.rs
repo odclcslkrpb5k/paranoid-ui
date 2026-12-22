@@ -11,11 +11,21 @@ use x11rb::rust_connection::RustConnection;
 use crate::Error;
 use crate::frame::SharedFrame;
 
+/// What a window is for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Role {
+    Window,
+    /// Holds the mouse and keyboard while it is open.
+    Popup,
+    /// Takes no input.
+    Tip,
+}
+
 #[derive(Debug)]
 pub(crate) struct Surface {
     pub(crate) window: u32,
     pub(crate) size: Size,
-    pub(crate) is_popup: bool,
+    pub(crate) role: Role,
     gc: Gcontext,
     depth: u8,
     shared: Option<SharedFrame>,
@@ -34,20 +44,10 @@ impl Surface {
     pub(crate) const fn new(
         window: u32,
         size: Size,
-        is_popup: bool,
+        role: Role,
         (gc, depth, can_share): (Gcontext, u8, bool),
     ) -> Self {
-        Self {
-            window,
-            size,
-            is_popup,
-            gc,
-            depth,
-            shared: None,
-            can_share,
-            busy: false,
-            rests: None,
-        }
+        Self { window, size, role, gc, depth, shared: None, can_share, busy: false, rests: None }
     }
 
     pub(crate) const fn ready(&self) -> bool {

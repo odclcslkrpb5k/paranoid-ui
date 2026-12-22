@@ -64,6 +64,8 @@ pub enum Event {
     /// The server lost these pixels.
     Exposed(Rect),
     PointerMoved(Point),
+    /// The pointer is over another window now.
+    PointerLeft,
     /// The time is in milliseconds from no particular start, and wraps: only a difference between
     /// two means anything.
     Pressed(Point, Button, Modifiers, u32),

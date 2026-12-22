@@ -293,6 +293,7 @@ fn build(ui: &mut Ui<Message>) -> Result<Handles, UiError> {
     let bar = TabBar::new().on_close(Message::CloseTab).on_move(|_, _| Message::Said("Moved."));
     let tabs = ui.add(root, bar)?;
     let first = ui.add_tab(tabs, "A list")?;
+    ui.set_tab_tip(tabs, first, "/home/someone/a-list")?;
     let page = ui.add_expanding(root, Column::new())?;
     ui.set_tab_page(tabs, first, page)?;
     let list = ui.add_view(page, List::new(names.collect()), Size::new(0, LIST_HEIGHT))?;
@@ -308,11 +309,12 @@ fn build(ui: &mut Ui<Message>) -> Result<Handles, UiError> {
     ui.add(row, Button::new("Reload", Message::Said("Reloaded.")))?;
     ui.add_tab(tabs, "A tab with a title too long to show")?;
     let row = ui.add(root, Row::new())?;
-    let status = ui.add_expanding(row, Label::new("Ready."))?;
+    let status = ui.add_expanding(row, Label::new("Ready.").shortened(150))?;
     let off = ui.add(row, Button::new("Disabled", Message::Quit))?;
     ui.set_enabled(off, false)?;
     let greet = ui.add(row, Button::new("Greet", Message::Greet))?;
     let accept = Accept::first_of(&[TEXT]).actions(&[Action::Ask, Action::Copy]);
+    ui.set_tip(greet, "Says hello to whoever is named above (Enter)")?;
     ui.accept_drops(greet, accept, |got| Message::Dropped(String::from("Greet"), got))?;
     ui.add(row, Button::new("Quit", Message::Quit))?;
     Ok(Handles { name, greet, status, details, list, tabs })

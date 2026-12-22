@@ -59,6 +59,9 @@ plant_guard_ignored() { sed -i 's/self.held.count.load(Ordering::Acquire) > 0/se
 plant_late_window_takes_keyboard() { sed -i 's/None => Asked::Nobody,/None => Asked::Start,/' crates/ui/src/app.rs; }
 plant_handle_of_another_window() { sed -i 's/slot.node.as_mut().filter(|_| slot.generation == raw.generation)/slot.node.as_mut().filter(|_| slot.generation >= raw.generation)/' crates/ui/src/tree.rs; }
 plant_wheel_loses_its_rest() { sed -i 's/axis.rest = parts - whole;/axis.rest = 0.0 * (parts - whole);/' crates/x11/src/wheel.rs; }
+plant_tip_takes_the_pointer() { sed -i 's/version.is_some_and(|version| version.major_version >= 2)/version.is_some_and(|version| version.major_version >= 20)/' "$window"; }
+plant_tip_stays_in_the_way() { sed -i 's/if matches!(event, Event::Pressed(..) | Event::Key(..) | Event::Wheel(..)) {/if matches!(event, Event::Pressed(..) | Event::Key(..)) {/' "$ui"; }
+plant_cut_label_says_nothing() { sed -i 's/any(|line| font.width(line) > room)/any(|line| font.width(line) > room.saturating_mul(2))/' crates/ui/src/widget.rs; }
 plant_appears_again_and_again() { sed -i 's/if let Some(id) = self.started_with.take() {/if let Some(id) = self.started_with.clone() {/' "$window"; }
 plant_unused_token_kept() { sed -i 's/if !\*self.is_used.get_mut() {/if *self.is_used.get_mut() {/' crates/ui/src/launch.rs; }
 plant_quote_ends_a_name() { sed -i "s/if c == '\"' || c == /if c == '|' || c == /" crates/x11/src/startup.rs; }

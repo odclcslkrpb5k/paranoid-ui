@@ -192,6 +192,12 @@ impl<M> Menu<M> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct PopupId(u64);
 
+impl PopupId {
+    pub(crate) const fn new(number: u64) -> Self {
+        Self(number)
+    }
+}
+
 /// A popup there should be.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PopupPlan {
@@ -202,6 +208,8 @@ pub struct PopupPlan {
     pub anchor: Rect,
     /// It opens beside the anchor, and not below.
     pub beside: bool,
+    /// It takes no input, and the mouse and keyboard stay where they are.
+    pub is_tip: bool,
     pub size: Size,
 }
 
@@ -335,7 +343,7 @@ impl<M: Clone + 'static> Ui<M> {
             return;
         };
         let parent = open.levels.last().map(|level| level.plan.id);
-        let plan = PopupPlan { id, parent, anchor, beside, size: Size::default() };
+        let plan = PopupPlan { id, parent, anchor, beside, is_tip: false, size: Size::default() };
         open.levels.push(Level {
             plan,
             from,
@@ -370,7 +378,8 @@ impl<M: Clone + 'static> Ui<M> {
     /// The popups there should be, each after the one it belongs to.
     #[must_use]
     pub fn popups(&self) -> Vec<PopupPlan> {
-        self.menu.iter().flat_map(|open| &open.levels).map(|level| level.plan).collect()
+        let menus = self.menu.iter().flat_map(|open| &open.levels).map(|level| level.plan);
+        menus.chain(self.tip_plan()).collect()
     }
 
     /// Tells how large a popup came out.
@@ -388,6 +397,11 @@ impl<M: Clone + 'static> Ui<M> {
 
     /// Takes one event from a popup. While it holds the mouse, points may lie outside it.
     pub fn popup_event(&mut self, id: PopupId, event: Event) {
+        if let Event::Exposed(part) = event
+            && self.tip_exposed(id, part)
+        {
+            return;
+        }
         let Some(open) = &mut self.menu else {
             return;
         };
@@ -396,7 +410,9 @@ impl<M: Clone + 'static> Ui<M> {
         };
         match event {
             Event::PointerMoved(to) => self.menu_pointer(at, to),
-            Event::Pressed(_, Button::Back | Button::Forward, ..) | Event::Active(_) => {}
+            Event::Pressed(_, Button::Back | Button::Forward, ..)
+            | Event::Active(_)
+            | Event::PointerLeft => {}
             Event::Pressed(to, ..) => {
                 let is_inside =
                     open.levels.get(at).is_some_and(|level| Rect::of(level.size).contains(to));
@@ -630,6 +646,9 @@ impl<M: Clone + 'static> Ui<M> {
 
     /// Draws what changed in a popup since the last time, and returns the rectangle it lies in.
     pub fn paint_popup(&mut self, id: PopupId, canvas: &mut Canvas) -> Rect {
+        if let Some(damage) = self.paint_tip(id, canvas) {
+            return damage;
+        }
         let Some(open) = &mut self.menu else {
             return Rect::default();
         };

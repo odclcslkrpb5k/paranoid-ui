@@ -637,6 +637,7 @@ impl<M: Clone + 'static> Program<M> {
             Event::Pressed(..)
             | Event::Released(..)
             | Event::PointerMoved(_)
+            | Event::PointerLeft
             | Event::Wheel(..)
             | Event::Key(..) => {
                 if let Some(front) = self.blocked_by(id) {

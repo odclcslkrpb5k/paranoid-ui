@@ -28,6 +28,9 @@ struct Tab {
     title: String,
     page: Option<Raw>,
     width: i32,
+    /// Its title does not fit.
+    is_cut: bool,
+    tip: String,
 }
 
 /// What of the bar is under the pointer.
@@ -138,7 +141,8 @@ impl<M> TabBar<M> {
         }
         let widest = i32::from(theme.tab_width);
         for tab in &mut self.tabs {
-            tab.width = fonts.regular.width(&tab.title).saturating_add(around).min(widest);
+            let whole = fonts.regular.width(&tab.title).saturating_add(around);
+            (tab.width, tab.is_cut) = (whole.min(widest), whole > widest);
         }
         let height = fonts.regular.line_height().saturating_add(inside.saturating_mul(2));
         // Room for one tab and the arrows is all it needs: it scrolls.
@@ -218,6 +222,17 @@ impl<M> TabBar<M> {
         } else {
             Part::Tab(id)
         })
+    }
+
+    /// What there is to say about the tab under a point, and where it is.
+    pub(crate) fn tip(&self, at: Point, rect: Rect, theme: &Theme) -> Option<(TabId, Rect, &str)> {
+        let (Part::Tab(id) | Part::Close(id)) = self.part(at, rect, theme)? else {
+            return None;
+        };
+        let index = self.index(id)?;
+        let tab = self.tabs.get(index)?;
+        let text = if tab.tip.is_empty() && tab.is_cut { &tab.title } else { &tab.tip };
+        (!text.is_empty()).then(|| (id, self.place(index, rect), &**text))
     }
 
     /// Moves the dragged tab past each neighbour whose middle the pointer has passed.
@@ -386,7 +401,14 @@ impl<M: Clone + 'static> Ui<M> {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let (tabs, _) = self.bar(bar.raw).ok_or(UiError::Gone)?;
         let id = TabId(NEXT.fetch_add(1, Ordering::Relaxed));
-        tabs.tabs.push(Tab { id, title: title.into(), page: None, width: 0 });
+        tabs.tabs.push(Tab {
+            id,
+            title: title.into(),
+            page: None,
+            width: 0,
+            is_cut: false,
+            tip: String::new(),
+        });
         tabs.selected = tabs.selected.or(Some(id));
         self.tabs_changed(bar.raw);
         Ok(id)
@@ -427,6 +449,24 @@ impl<M: Clone + 'static> Ui<M> {
             tab.title = title.into();
         }
         self.tabs_changed(bar.raw);
+        Ok(())
+    }
+
+    /// Shows a line of text when the pointer rests on a tab, as `set_tip` does for a widget.
+    ///
+    /// # Errors
+    /// When the bar or the tab was removed.
+    pub fn set_tab_tip(
+        &mut self,
+        bar: Id<TabBar<M>>,
+        tab: TabId,
+        text: impl Into<String>,
+    ) -> Result<(), UiError> {
+        let (tabs, _) = self.bar(bar.raw).ok_or(UiError::Gone)?;
+        let at = tabs.index(tab).ok_or(UiError::Gone)?;
+        if let Some(tab) = tabs.tabs.get_mut(at) {
+            tab.tip = text.into();
+        }
         Ok(())
     }
 

@@ -19,6 +19,7 @@ use crate::layout::{arrange, measure};
 use crate::menu::{Open, menu_of};
 use crate::paint::{State, field_inside, paint, scroll};
 use crate::theme::{CLASSIC, Theme};
+use crate::tip::Tip;
 use crate::tree::{Id, Node, Raw, Tree, UiError};
 use crate::view::{Buttons, ViewEvent};
 use crate::widget::{
@@ -115,6 +116,7 @@ pub struct Ui<M> {
     default: Option<Raw>,
     escape_closes: bool,
     pub(crate) habits: Habits,
+    pub(crate) tip: Tip,
     /// What may be dropped on which widget.
     pub(crate) rules: BTreeMap<Raw, Rule<M>>,
     /// What is dragged over the window.
@@ -189,6 +191,7 @@ impl<M: Clone + 'static> Ui<M> {
             default: None,
             escape_closes: false,
             habits: Habits::default(),
+            tip: Tip::default(),
             rules: BTreeMap::new(),
             guest: None,
             drag: None,
@@ -497,6 +500,7 @@ impl<M: Clone + 'static> Ui<M> {
             bar.reveal(*rect, &self.theme);
         }
         self.lay_out_views();
+        self.check_tip();
     }
 
     /// Draws what changed since the last time, and returns the rectangle it lies in.
@@ -565,12 +569,16 @@ impl<M: Clone + 'static> Ui<M> {
     /// Takes one event from the window.
     pub fn event(&mut self, event: Event) {
         self.menu_at = None;
+        if matches!(event, Event::Pressed(..) | Event::Key(..) | Event::Wheel(..)) {
+            self.hide_tip();
+        }
         if self.menu.is_some() && self.event_beside_menu(event) {
             return;
         }
         match event {
             Event::Exposed(rect) => self.damage = self.damage.union(rect),
             Event::PointerMoved(at) => self.pointer_to(at),
+            Event::PointerLeft => self.tip_left(),
             Event::Pressed(_, button @ (MouseButton::Back | MouseButton::Forward), ..) => {
                 let message = self.on_button.as_ref().and_then(|on_button| on_button(button));
                 self.messages.extend(message);
@@ -607,7 +615,7 @@ impl<M: Clone + 'static> Ui<M> {
             Event::Pressed(..) => self.dismiss_menu(),
             Event::Key(key, _) => self.menu_key(key),
             Event::PointerMoved(at) => self.pointer = at,
-            Event::Released(..) | Event::Wheel(..) => {}
+            Event::Released(..) | Event::Wheel(..) | Event::PointerLeft => {}
             Event::Active(false) | Event::CloseRequested => {
                 self.dismiss_menu();
                 return false;
@@ -619,6 +627,7 @@ impl<M: Clone + 'static> Ui<M> {
 
     /// Ends whatever is held down in the window.
     pub(crate) fn end_presses(&mut self) {
+        self.hide_tip();
         if let Some(raw) = self.pressed.take() {
             self.cancel_tabs(raw);
         }
@@ -632,6 +641,9 @@ impl<M: Clone + 'static> Ui<M> {
             self.move_in_tabs(raw, at);
         }
         self.move_in_view(at);
+        if self.pressed.is_none() && self.capture.is_none() && self.hold.is_none() {
+            self.tip_pointer();
+        }
     }
 
     /// The usable widget under a point that takes the keyboard.

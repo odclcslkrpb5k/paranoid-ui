@@ -48,6 +48,9 @@ guard_ignored|tests|FAIL .*a_guard_keeps_the_program
 late_window_takes_keyboard|tests|FAIL .*a_program_without_a_window_opens_one
 handle_of_another_window|tests|FAIL .*a_handle_of_one_window_finds_nothing
 wheel_loses_its_rest|tests|FAIL .*fractions_of_a_step_add_up
+tip_takes_the_pointer|tests|FAIL .*a_tip_shows_and_lets_the_pointer_through
+tip_stays_in_the_way|tests|FAIL .*whatever_the_user_does_takes_a_tip_away
+cut_label_says_nothing|tests|FAIL .*a_shortened_label_uses_the_room
 appears_again_and_again|tests|FAIL .*we_say_once_that_we_appeared
 unused_token_kept|tests|FAIL .*a_token_unused_or_failed_is_taken_back
 quote_ends_a_name|tests|FAIL .*(a_name_cannot_end_its_quotes|a_gtk_program_started_with_our_token)

@@ -22,9 +22,12 @@ pub(crate) fn measure<M>(tree: &mut Tree<M>, fonts: &mut Fonts, theme: &Theme, r
         Kind::Label(label) => {
             let font = if label.bold { &mut fonts.bold } else { &mut fonts.regular };
             let line = font.line_height();
-            label.lines(font).iter().fold(Size::default(), |size, text| {
-                Size::new(size.w().max(font.width(text)), size.h().saturating_add(line))
-            })
+            label.lines(font, label.most.map_or(i32::MAX, i32::from)).iter().fold(
+                Size::default(),
+                |size, text| {
+                    Size::new(size.w().max(font.width(text)), size.h().saturating_add(line))
+                },
+            )
         }
         Kind::Picture(picture) => picture.image.size(),
         Kind::View(host) => host.min,

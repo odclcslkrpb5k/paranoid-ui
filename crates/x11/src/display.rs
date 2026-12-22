@@ -14,7 +14,9 @@ use rustix::io::Errno;
 use x11rb::connection::Connection;
 use x11rb::protocol::Event as X;
 use x11rb::protocol::randr::ConnectionExt as _;
+use x11rb::protocol::shape::SK as ShapeKind;
 use x11rb::protocol::shm::ConnectionExt as _;
+use x11rb::protocol::xfixes::ConnectionExt as _;
 use x11rb::protocol::xinput::{
     ConnectionExt as _, Device, EventMask as XiMask, GrabOwner, ModifierInfo, PointerEventFlags,
     XIEventMask,
@@ -37,7 +39,7 @@ use crate::place::{Side, place};
 use crate::selection::Selections;
 use crate::settings::Settings;
 use crate::startup::{Starting, Startups, checked, time_of};
-use crate::surface::{Surface, offset, side};
+use crate::surface::{Role, Surface, offset, side};
 use crate::wheel::Wheels;
 
 x11rb::atom_manager! {
@@ -57,6 +59,7 @@ x11rb::atom_manager! {
         _NET_STARTUP_ID,
         _NET_ACTIVE_WINDOW,
         _NET_WM_WINDOW_TYPE_POPUP_MENU,
+        _NET_WM_WINDOW_TYPE_TOOLTIP,
         UTF8_STRING,
     }
 }
@@ -100,6 +103,8 @@ pub struct Popup {
     /// What it opens by, in that window.
     pub anchor: Rect,
     pub side: Side,
+    /// It takes no input instead, and lets every press through to what is below.
+    pub is_tip: bool,
     pub size: Size,
 }
 
@@ -216,7 +221,7 @@ impl Display {
     /// When the server refuses it or is lost.
     pub fn open(&mut self, options: &Options) -> Result<WindowId, Error> {
         let size = options.size.max(options.min_size).max(Size::new(1, 1));
-        let id = self.create(Rect::of(size), false)?;
+        let id = self.create(Rect::of(size), Role::Window)?;
         self.describe(id, options)?;
         self.drags.welcome(&self.connection, id.0)?;
         if let Some(token) = &self.started_with {
@@ -272,14 +277,14 @@ impl Display {
         self.startups.cancel(&self.connection, self.selections.owner, id)
     }
 
-    fn create(&mut self, rect: Rect, is_popup: bool) -> Result<WindowId, Error> {
+    fn create(&mut self, rect: Rect, role: Role) -> Result<WindowId, Error> {
         let window = self.connection.generate_id()?;
         // No background, and the old pixels stay in the top left corner: the server never paints
         // anything of its own, so resizing does not flicker.
         let look = CreateWindowAux::new()
             .event_mask(input_events() | EventMask::EXPOSURE | EventMask::STRUCTURE_NOTIFY)
             .bit_gravity(Gravity::NORTH_WEST)
-            .override_redirect(u32::from(is_popup));
+            .override_redirect(u32::from(role != Role::Window));
         let (x, y, w, h) = (offset(rect.x()), offset(rect.y()), side(rect.w()), side(rect.h()));
         let class = WindowClass::INPUT_OUTPUT;
         self.connection
@@ -292,7 +297,7 @@ impl Display {
             self.connection.xinput_xi_select_events(window, &masks)?;
         }
         let drawing = (self.gc, self.depth, self.can_share);
-        self.windows.insert(window, Surface::new(window, rect.size(), is_popup, drawing));
+        self.windows.insert(window, Surface::new(window, rect.size(), role, drawing));
         Ok(WindowId(window))
     }
 
@@ -356,25 +361,45 @@ impl Display {
     /// # Errors
     /// When the server is lost.
     pub fn open_popup(&mut self, popup: &Popup) -> Result<Option<WindowId>, Error> {
-        let Popup { parent, anchor, side, size } = *popup;
+        let Popup { parent, anchor, side, is_tip, size } = *popup;
         let origin = self.connection.translate_coordinates(parent.0, self.root, 0, 0)?.reply()?;
         let anchor = anchor.moved(origin.dst_x.into(), origin.dst_y.into());
         let rect = place(anchor, size.max(Size::new(1, 1)), side, self.monitor(anchor)?);
-        let id = self.create(rect, true)?;
+        let id = self.create(rect, if is_tip { Role::Tip } else { Role::Popup })?;
+        if is_tip {
+            self.let_through(id)?;
+        }
         let (replace, atom) = (PropMode::REPLACE, AtomEnum::ATOM);
-        let (name, kind) =
-            (self.atoms._NET_WM_WINDOW_TYPE, self.atoms._NET_WM_WINDOW_TYPE_POPUP_MENU);
+        let menu = self.atoms._NET_WM_WINDOW_TYPE_POPUP_MENU;
+        let kind = if is_tip { self.atoms._NET_WM_WINDOW_TYPE_TOOLTIP } else { menu };
+        let name = self.atoms._NET_WM_WINDOW_TYPE;
         self.connection.change_property32(replace, id.0, name, atom, &[kind])?;
         let (name, window) = (AtomEnum::WM_TRANSIENT_FOR, AtomEnum::WINDOW);
         self.connection.change_property32(replace, id.0, name, window, &[parent.0])?;
         self.connection.map_window(id.0)?;
-        let is_first = self.windows.values().filter(|surface| surface.is_popup).count() == 1;
-        if is_first && !self.grab(id, true)? {
+        let is_first =
+            self.windows.values().filter(|surface| surface.role == Role::Popup).count() == 1;
+        if !is_tip && is_first && !self.grab(id, true)? {
             self.close(id)?;
             return Ok(None);
         }
         self.connection.flush()?;
         Ok(Some(id))
+    }
+
+    /// Has the pointer see through a window.
+    fn let_through(&self, id: WindowId) -> Result<(), Error> {
+        // Regions and shapes of windows came with version 2. Without it a tip may take a press.
+        let version = self.connection.xfixes_query_version(2, 0);
+        let version = version.ok().and_then(|cookie| cookie.reply().ok());
+        if version.is_some_and(|version| version.major_version >= 2) {
+            let nothing = self.connection.generate_id()?;
+            self.connection.xfixes_create_region(nothing, &[])?;
+            let input = ShapeKind::INPUT;
+            self.connection.xfixes_set_window_shape_region(id.0, input, 0, 0, nothing)?;
+            self.connection.xfixes_destroy_region(nothing)?;
+        }
+        Ok(())
     }
 
     /// Takes the mouse and keyboard for a popup. With `shared`, events in windows of ours still name
@@ -454,7 +479,9 @@ impl Display {
             return Ok(());
         };
         surface.release(&self.connection)?;
-        if surface.is_popup && !self.windows.values().any(|surface| surface.is_popup) {
+        if surface.role == Role::Popup
+            && !self.windows.values().any(|surface| surface.role == Role::Popup)
+        {
             self.ungrab()?;
         }
         self.connection.destroy_window(id.0)?;
@@ -612,7 +639,7 @@ impl Display {
         }
         let now = self.connection.query_pointer(self.root)?.reply()?;
         let (at, held) = (at(now.root_x, now.root_y), modifiers(now.mask));
-        let panel = self.create(beside(at, picture.max(Size::new(1, 1))), true)?;
+        let panel = self.create(beside(at, picture.max(Size::new(1, 1))), Role::Popup)?;
         self.connection.map_window(panel.0)?;
         if !self.grab(panel, false)? {
             self.close(panel)?;
@@ -870,7 +897,8 @@ impl Display {
             X::ClientMessage(e) => {
                 let (connection, owner) = (&self.connection, self.selections.owner);
                 let windows = &self.windows;
-                let is_ours = |id: u32| windows.get(&id).is_some_and(|window| !window.is_popup);
+                let is_ours =
+                    |id: u32| windows.get(&id).is_some_and(|window| window.role == Role::Window);
                 if self.drags.heard(connection, self.root, owner, is_ours, &e)? {
                     self.speak()?;
                     return Ok(None);
@@ -920,6 +948,7 @@ impl Display {
                 let key = self.keymap.key(e.detail, e.state.into());
                 (e.event, key.map(|(key, held)| Event::Key(key, held)))
             }
+            X::LeaveNotify(e) => (e.event, Some(Event::PointerLeft)),
             other => return self.translate_pointer(other),
         };
         Ok(self.of_open_window(window, event))
@@ -1013,7 +1042,7 @@ impl Display {
     /// only from one used no later than what the new one answers.
     fn used(&mut self, window: u32, time: Timestamp) -> Result<(), Error> {
         self.input = time;
-        if self.windows.get(&window).is_some_and(|surface| !surface.is_popup) {
+        if self.windows.get(&window).is_some_and(|surface| surface.role == Role::Window) {
             let (name, kind) = (self.atoms._NET_WM_USER_TIME, AtomEnum::CARDINAL);
             let replace = PropMode::REPLACE;
             self.connection.change_property32(replace, window, name, kind, &[time])?;
@@ -1058,6 +1087,7 @@ fn input_events() -> EventMask {
         | EventMask::BUTTON_PRESS
         | EventMask::BUTTON_RELEASE
         | EventMask::POINTER_MOTION
+        | EventMask::LEAVE_WINDOW
 }
 
 /// Little-endian 32-bit words holding blue, green and red from the lowest byte up.

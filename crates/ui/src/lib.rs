@@ -15,6 +15,7 @@ mod program;
 mod scrollbar;
 mod tabs;
 pub mod theme;
+mod tip;
 mod tree;
 mod ui;
 mod view;

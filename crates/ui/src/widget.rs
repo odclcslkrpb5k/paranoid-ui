@@ -7,6 +7,7 @@ use paranoid_ui_base::Image;
 use paranoid_ui_text::Font;
 
 use crate::entry::{Line, MAX_BYTES};
+use crate::fonts::Fonts;
 use crate::host::Host;
 use crate::tabs::TabBar;
 
@@ -19,12 +20,13 @@ pub struct Label {
     pub(crate) text: String,
     pub(crate) bold: bool,
     pub(crate) wrap: Option<u16>,
+    pub(crate) most: Option<u16>,
 }
 
 impl Label {
     #[must_use]
     pub fn new(text: impl Into<String>) -> Self {
-        Self { text: text.into(), bold: false, wrap: None }
+        Self { text: text.into(), bold: false, wrap: None, most: None }
     }
 
     /// Breaks lines that are longer than this many pixels.
@@ -34,12 +36,31 @@ impl Label {
         self
     }
 
-    /// The lines as they are drawn.
-    pub(crate) fn lines(&self, font: &mut Font) -> Vec<String> {
-        match self.wrap {
-            Some(width) => font.wrap(&self.text, width.into(), usize::MAX),
-            None => self.text.split('\n').map(str::to_owned).collect(),
+    /// Shortens lines in the middle that do not fit. It asks for no more than this many pixels, and
+    /// uses more where its container gives it more. The whole text shows as a tip.
+    #[must_use]
+    pub const fn shortened(mut self, width: u16) -> Self {
+        self.most = Some(width);
+        self
+    }
+
+    /// The lines as they are drawn in this much room.
+    pub(crate) fn lines(&self, font: &mut Font, room: i32) -> Vec<String> {
+        match (self.wrap, self.most) {
+            (Some(width), _) => font.wrap(&self.text, width.into(), usize::MAX),
+            (None, None) => self.text.split('\n').map(str::to_owned).collect(),
+            (None, Some(_)) => {
+                let lines = self.text.split('\n');
+                lines.map(|line| font.shorten(line, room).into_owned()).collect()
+            }
         }
+    }
+
+    /// Whether it is drawn shortened in this much room.
+    pub(crate) fn is_cut(&self, fonts: &mut Fonts, room: i32) -> bool {
+        let font = if self.bold { &mut fonts.bold } else { &mut fonts.regular };
+        let is_shortened = self.wrap.is_none() && self.most.is_some();
+        is_shortened && self.text.split('\n').any(|line| font.width(line) > room)
     }
 
     #[must_use]

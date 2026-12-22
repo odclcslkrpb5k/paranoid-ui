@@ -17,7 +17,7 @@ use paranoid_ui_base::{Color, Edges};
 /// };
 /// ```
 ///
-/// Measures are pixels in a `u8`: none can be negative, or large enough to matter to anything but
+/// Measures are pixels in a `u8`, or a `u16` for the largest: none can be negative, or large enough to matter to anything but
 /// the look.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
@@ -62,6 +62,9 @@ pub struct Theme {
     pub drop_target: Color,
     /// The text of that item.
     pub text_on_drop_target: Color,
+    /// Behind a tip.
+    pub tip: Color,
+    pub text_on_tip: Color,
     /// The part of a scrollbar that its shuttle moves in.
     pub trough: Color,
     /// The width of a bevel. 0 is a flat design, which was a mistake.
@@ -78,6 +81,8 @@ pub struct Theme {
     pub menu_padding: u8,
     /// The widest a tab gets.
     pub tab_width: u8,
+    /// The widest a tip's text gets.
+    pub tip_width: u16,
     /// How wide a scrollbar is, and how high a progress bar.
     pub scrollbar: u8,
     /// On each side of a panel's title, between it and the edge it interrupts.
@@ -133,6 +138,9 @@ pub const CLASSIC: Theme = Theme {
     // Amber, as whatever is about to act is.
     drop_target: Color::rgb(0xfe, 0xcb, 0x00),
     text_on_drop_target: Color::rgb(0x00, 0x00, 0x00),
+    // The face, as menus have: the style's description knows no colour for tips.
+    tip: Color::rgb(0xc6, 0xb2, 0xa8),
+    text_on_tip: Color::rgb(0x00, 0x00, 0x00),
     trough: Color::rgb(0xa8, 0x97, 0x8f),
     bevel: 1,
     padding: 5,
@@ -141,6 +149,7 @@ pub const CLASSIC: Theme = Theme {
     indicator: 13,
     menu_padding: 4,
     tab_width: 180,
+    tip_width: 600,
     scrollbar: 15,
     title_gap: 4,
     title_indent: 8,

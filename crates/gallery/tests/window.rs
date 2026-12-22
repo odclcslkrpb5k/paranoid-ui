@@ -430,3 +430,22 @@ fn the_first_window_names_what_the_program_was_started_with() {
     let id = screen.x.get_property(false, screen.window, name, AtomEnum::ANY, 0, 99).unwrap();
     assert_eq!(id.reply().unwrap().value, b"test_TIME1");
 }
+
+/// Rests on "Greet", which stands before "Quit" in the corner.
+#[test]
+fn a_tip_shows_and_lets_the_pointer_through() {
+    let screen = Screen::start(&[]);
+    let size = screen.x.get_geometry(screen.window).unwrap().reply().unwrap();
+    let (right, bottom) = (i16::try_from(size.width).unwrap(), i16::try_from(size.height).unwrap());
+    screen.fake(MOTION_NOTIFY_EVENT, 0, right - 75, bottom - 25);
+    let (tip, x, y, w, h) = wait_for("a tip", || popups(&screen).first().copied());
+    assert_eq!(y, bottom - 10, "right below the button");
+    let (x, y) = (x + w / 2, y + h / 2);
+    let there = screen.x.translate_coordinates(screen.root, screen.root, x, y).unwrap();
+    assert_ne!(there.reply().unwrap().child, tip, "it would take the pointer");
+    // The mouse is still ours to click with, and takes the tip away.
+    screen.fake(4, 1, 0, 0);
+    wait_for("no tip", || popups(&screen).is_empty().then_some(()));
+    let amber = |s: &Screen| s.pixels().chunks(4).any(|p| p[..3] == AMBER);
+    wait_for("an amber button", || amber(&screen).then_some(()));
+}

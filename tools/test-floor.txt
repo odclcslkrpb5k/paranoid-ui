@@ -6,7 +6,7 @@ paranoid-ui-base::canvas 13
 paranoid-ui-gallery::bin/bench 0
 paranoid-ui-gallery::bin/latecomer 0
 paranoid-ui-gallery::bin/paranoid-ui-gallery 0
-paranoid-ui-gallery::window 14
+paranoid-ui-gallery::window 15
 paranoid-ui-image 0
 paranoid-ui-image::png 3
 paranoid-ui-text 6
@@ -21,5 +21,6 @@ paranoid-ui::launch 3
 paranoid-ui::menu 16
 paranoid-ui::program 15
 paranoid-ui::tabs 11
+paranoid-ui::tips 6
 paranoid-ui::ui 23
 paranoid-ui::view 18

@@ -328,7 +328,13 @@ impl Frame {
             let find = |id| self.popups.iter().find(|popup| popup.0 == id).map(|popup| popup.1);
             let parent = plan.parent.map_or(Some(self.shown), find).unwrap_or(self.shown);
             let opens = if plan.beside { Side::Beside } else { Side::Below };
-            let popup = Popup { parent, anchor: plan.anchor, side: opens, size: plan.size };
+            let popup = Popup {
+                parent,
+                anchor: plan.anchor,
+                side: opens,
+                is_tip: plan.is_tip,
+                size: plan.size,
+            };
             let Some(window) = display.open_popup(&popup)? else {
                 // Another program holds the mouse or keyboard: there can be no menu now.
                 ui.dismiss_menu();

@@ -93,6 +93,8 @@ pub(crate) struct Node<M> {
     pub(crate) expand: bool,
     pub(crate) natural: Size,
     pub(crate) rect: Rect,
+    /// What to show when the pointer rests on it.
+    pub(crate) tip: String,
 }
 
 #[derive(Debug)]
@@ -146,6 +148,7 @@ impl<M> Tree<M> {
             expand,
             natural: Size::default(),
             rect: Rect::default(),
+            tip: String::new(),
         };
         let generation = NEXT.fetch_add(1, Ordering::Relaxed);
         let index = self.free.pop().unwrap_or(self.slots.len());

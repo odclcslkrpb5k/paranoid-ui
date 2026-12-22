@@ -72,7 +72,7 @@ pub(crate) fn paint<M: 'static>(
                     (true, false) => &mut fonts.regular,
                 };
                 let color = if enabled { theme.text } else { theme.text_disabled };
-                let lines = label.lines(font);
+                let lines = label.lines(font, node.rect.w());
                 paragraph(canvas, font, node.rect, &lines, color);
             }
             Kind::Picture(Picture { image }) => {
