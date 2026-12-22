@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 use std::fmt;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 
 use paranoid_ui_base::{Canvas, Color};
@@ -108,8 +109,16 @@ impl Data {
     }
 }
 
+/// Calls the font parser, which is not ours and reads what strangers made. If it panics, that costs
+/// this one piece of work and not the program (ER-5). Nothing it was changing may be used afterwards.
+fn contained<T>(work: impl FnOnce() -> T) -> Option<T> {
+    catch_unwind(AssertUnwindSafe(work)).ok()
+}
+
 /// One font file at one size.
 struct Face {
+    /// The parser gave up in the middle of reading more of it: it has no characters any more.
+    is_broken: bool,
     data: Data,
     index: u32,
     size: Size,
@@ -140,16 +149,33 @@ impl Face {
         let limit = text.real() * 2.0;
         let ascent = signed(metrics.ascent.clamp(0.0, limit).ceil());
         let descent = signed((-metrics.descent).clamp(0.0, limit).ceil());
-        Ok((Self { data, index, size, hinting }, ascent, descent))
+        Ok((Self { is_broken: false, data, index, size, hinting }, ascent, descent))
     }
 
     fn id(&self, c: char) -> Option<GlyphId> {
-        let font = FontRef::from_index(self.data.bytes(), self.index).ok()?;
-        font.charmap().map(c).filter(|&id| id != GlyphId::NOTDEF)
+        if self.is_broken {
+            return None;
+        }
+        let find = || {
+            let font = FontRef::from_index(self.data.bytes(), self.index).ok()?;
+            font.charmap().map(c).filter(|&id| id != GlyphId::NOTDEF)
+        };
+        contained(find).flatten()
     }
 
-    /// The glyph's advance and outline.
+    /// The glyph's advance and outline: a blank of no width if the font is damaged there.
     fn outline(&mut self, id: GlyphId) -> (i32, Outline) {
+        if self.is_broken {
+            return (0, Outline::default());
+        }
+        contained(|| self.read_outline(id)).unwrap_or_else(|| {
+            // The whole file was only read. Of parts, one may be half copied.
+            self.is_broken = matches!(self.data, Data::Parts(_));
+            (0, Outline::default())
+        })
+    }
+
+    fn read_outline(&mut self, id: GlyphId) -> (i32, Outline) {
         let mut outline = Outline::default();
         if let Data::Parts(font) = &mut self.data
             && font.load_glyph(self.index, id).is_err()
@@ -214,7 +240,10 @@ impl Font {
         if !(TextSize::pixels(1)..=TextSize::pixels(MAX_PIXELS)).contains(&size) {
             return Err(FontError::Size(size));
         }
-        let (face, ascent, descent) = Face::new(Data::Whole(data.into()), face, size)?;
+        let (face, ascent, descent) = {
+            let data = Data::Whole(data.into());
+            contained(|| Face::new(data, face, size)).ok_or(FontError::Unreadable)??
+        };
         Ok(Self {
             size,
             ascent,
@@ -303,6 +332,12 @@ impl Font {
         self.glyphs.get(&c)
     }
 
+    /// A font for characters that this one lacks.
+    fn open(source: Box<dyn Source>, index: u32, size: TextSize) -> Option<Face> {
+        let font = Sparse::new(source, index, MAX_FONT_BYTES).ok()?;
+        Face::new(Data::Parts(font), index, size).ok().map(|(face, ..)| face)
+    }
+
     /// The face that has `c` and its glyph there: this font, a fallback already open, or a new one.
     /// If none has it, this font's sign for a character it lacks.
     fn find(&mut self, c: char) -> (usize, GlyphId) {
@@ -312,8 +347,7 @@ impl Font {
         }
         if self.faces.len() < MAX_FACES
             && let Some((source, index)) = self.fallback.find(c)
-            && let Ok(font) = Sparse::new(source, index, MAX_FONT_BYTES)
-            && let Ok((face, ..)) = Face::new(Data::Parts(font), index, self.size)
+            && let Some(face) = contained(|| Self::open(source, index, self.size)).flatten()
             && let Some(id) = face.id(c)
         {
             self.faces.push(face);

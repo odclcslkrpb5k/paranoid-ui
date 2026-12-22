@@ -105,5 +105,5 @@ Its session's requirements, in [quoin.md](quoin.md), set the order.
   usual, a few letters are a pixel wider there.
 - No accessibility interface.
 - A picture is drawn at its own size only: nothing scales one yet.
-- No fuzz target yet (TS-16). Damaged fonts are covered by a property test only. Fonts are parsed
-  in the application's process.
+- No fuzz target in the gate (TS-16): damaged fonts are attacked by an ignored test, run by hand
+  ([panics.md](panics.md)). Fonts are parsed in the application's process, where a panic is contained.

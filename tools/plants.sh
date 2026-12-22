@@ -59,6 +59,7 @@ plant_guard_ignored() { sed -i 's/self.held.count.load(Ordering::Acquire) > 0/se
 plant_late_window_takes_keyboard() { sed -i 's/None => Asked::Nobody,/None => Asked::Start,/' crates/ui/src/app.rs; }
 plant_handle_of_another_window() { sed -i 's/slot.node.as_mut().filter(|_| slot.generation == raw.generation)/slot.node.as_mut().filter(|_| slot.generation >= raw.generation)/' crates/ui/src/tree.rs; }
 plant_wheel_loses_its_rest() { sed -i 's/axis.rest = parts - whole;/axis.rest = 0.0 * (parts - whole);/' crates/x11/src/wheel.rs; }
+plant_font_panic_gets_out() { sed -i 's/contained(|| self.read_outline(id)).unwrap_or_else/std::iter::once(self.read_outline(id)).next().unwrap_or_else/' crates/text/src/font.rs; }
 plant_theme_name_leads_away() { sed -i "s/!name.contains('\/')/!name.contains('|')/" crates/x11/src/settings.rs; }
 plant_nearer_menu_passed_over() { sed -i 's/            if menu_of(node, raw).is_some() {/            if menu_of(node, raw).is_some() \&\& node.parent.is_none() {/' "$ui"; }
 plant_ellipsis_cuts_the_copy() { sed -i 's/|| \*stop >= out.end);/|| *stop > out.len());/' "$ui"; }

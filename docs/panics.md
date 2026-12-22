@@ -1,0 +1,63 @@
+# How a release build can still panic
+
+`docs/panic-sites.txt` lists every way, and the gate refuses a new one until it is reviewed and
+recorded (AD-2). This is the review of 2026-12-22.
+
+## How it was read
+
+The list names functions, and one line of source can be in it fifty times: a request to the X server
+is inlined wherever one is sent, and the gallery holds the whole toolkit once more. So each entry
+was traced, by the line numbers in the compiler's output, to where the panic is. There were 2,088
+entries, and 163 pairs of a line of ours and a panic. Those were all read, with some 70 lines of
+`x11rb` and `unicode-segmentation` that ours reach.
+
+## What was found
+
+No line of ours was found that outside data can make panic. By kind:
+
+- **Overflow** in `x..` and `enumerate`: counters over a row of pixels or a list in memory. Places
+  are within ±2^29, and a list cannot be longer than memory.
+- **A slice, an index or `remove` out of range:** each index was found in the same list just before,
+  with nothing changed in between. Splitting into chunks: the size is at least 1.
+- **`clamp`** with its ends the wrong way round, or not a number: the lower end is 0, the upper a
+  size or a distance already found to be larger. Outlines with a point that is not finite are refused
+  first, and larger ones than 1,024 pixels not drawn.
+- **`RefCell` borrowed twice:** only the fonts are in one. A view is called while they are borrowed,
+  and cannot borrow them again: it is given no `Ui`, and the compiler lets it keep none.
+- **Inside the standard library's maps and channels:** its own checks of itself.
+- **`x11rb`:** a lock left by a thread that panicked, of which there is none, since one thread has the
+  connection; a request that contradicts itself, which `x11rb` writes; and sizes the X server sends.
+  We trust the server: it draws our windows and sees every key.
+- **`unicode-segmentation`:** its cursor asks for text it was not given. It is given all of it.
+- **The gallery** prints why it ends, which panics if its standard error is gone. It is an example.
+
+## What the list leaves out
+
+- **Out of memory** (`tools/panic-crates.txt` says so). It ends the process, whatever we do. What
+  strangers send is bounded: 64 MiB for a paste, a drop or a font, 1 MiB for settings, 2,048 pixels a
+  side for an image. A window's canvas is asked for in a way that can be refused.
+- **`llvm.trap`**, the standard library's stop when it finds itself half changed by another panic.
+
+## What the list cannot see
+
+**A panic inside a dependency's ordinary function.** The font parser, `skrifa` with `read-fonts`, has
+about a thousand places for one, and `x11rb-protocol` over five hundred. Instead of reading those:
+
+- **The font parser is contained** (ER-5). A letter that makes it panic is blank, and a font read in
+  parts is given up. The message still goes to standard error: it is a bug to report.
+- **Damaged fonts at full speed:** 218,000 whole ones and 17,000 read whole and in parts, damaged where
+  their tables are, from 98 fonts and our fixtures. No panic. Repeat it with the ignored test
+  `damaged_fonts_never_panic`.
+- **48 million made-up X events**, as another program may send us: no panic. The parser refused only
+  kinds that the server lets nobody send, which matters because a refusal ends the program.
+- **2.1 million strings** of joined, combining and unassigned characters, shortened and wrapped: no
+  panic.
+
+That is evidence and no proof. If something panics all the same, `docs/windows.md` says what becomes
+of the program, and how work can outlive it.
+
+## Reviewing a new entry
+
+Find the line it comes from: build with `-Cdebuginfo=line-tables-only` and follow the call's
+location in the LLVM IR. Remove the panic if it can be removed. Otherwise it belongs to a kind above,
+or this page needs another.

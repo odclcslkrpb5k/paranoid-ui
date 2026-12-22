@@ -5,3 +5,10 @@ paranoid-ui-text
 paranoid-ui-x11
 paranoid-ui
 paranoid-ui-gallery bin=paranoid-ui-gallery
+
+# Out of memory ends the process, whatever is done here. docs/panics.md has the bounds on what
+# strangers send. Nearly every function that makes a list or a text has one.
+not-listed: alloc::raw_vec::handle_error
+not-listed: alloc::alloc::handle_alloc_error
+# The standard library stops where another panic left its map half changed.
+not-listed: llvm.trap

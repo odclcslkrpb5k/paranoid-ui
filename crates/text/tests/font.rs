@@ -1,6 +1,8 @@
 //! Real font files, whole and damaged.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
 
 use paranoid_ui_base::{Canvas, Color, Rect, Size};
 use paranoid_ui_text::{Fallback, Font, FontError, MAX_FONT_BYTES, Source, TextSize};
@@ -93,11 +95,11 @@ fn ever_new_characters_do_not_break_the_cache() {
 }
 
 /// Offers one font for everything and counts how often it is asked.
-struct Offer(Vec<u8>, Arc<std::sync::atomic::AtomicUsize>);
+struct Offer(Vec<u8>, Arc<AtomicUsize>);
 
 impl Fallback for Offer {
     fn find(&mut self, _c: char) -> Option<(Box<dyn Source>, u32)> {
-        self.1.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        self.1.fetch_add(1, Ordering::Relaxed);
         Some((Box::new(self.0.clone()), 0))
     }
 }
@@ -128,7 +130,7 @@ fn a_missing_character_comes_from_another_font() {
     for _ in 0..3 {
         assert_eq!(font.width("\u{4e2d}"), alone.width("\u{4e2d}"));
     }
-    assert_eq!(asked.load(std::sync::atomic::Ordering::Relaxed), 2);
+    assert_eq!(asked.load(Ordering::Relaxed), 2);
 }
 
 #[test]
@@ -160,4 +162,108 @@ proptest! {
             inked(&mut font, "The quick brown fox, 0123456789 @&%");
         }
     }
+}
+
+/// A font file whose reading panics after so many reads, as a parser with a bug would.
+struct Panics(Vec<u8>, AtomicUsize);
+
+#[expect(clippy::expect_used, reason = "to panic is what it is for")]
+impl Source for Panics {
+    fn length(&self) -> u64 {
+        self.0.length()
+    }
+
+    fn read(&self, at: u64, into: &mut [u8]) -> std::io::Result<()> {
+        let left = self.1.load(Ordering::Relaxed).checked_sub(1);
+        self.1.store(left.expect("a bug in the parser"), Ordering::Relaxed);
+        self.0.read(at, into)
+    }
+}
+
+/// Offers it once.
+struct Once(Option<Panics>);
+
+impl Fallback for Once {
+    fn find(&mut self, _c: char) -> Option<(Box<dyn Source>, u32)> {
+        Some((Box::new(self.0.take()?), 0))
+    }
+}
+
+#[test]
+fn a_panic_in_a_font_costs_its_letters_and_not_the_program() {
+    // Other tests want to see theirs.
+    let mut blank = 0;
+    for reads in 0..40 {
+        let once = Once(Some(Panics(REGULAR.to_vec(), AtomicUsize::new(reads))));
+        let mut font = Font::new(without_a(), 0, TextSize::pixels(13), once).unwrap();
+        let width = font.width("B");
+        for _ in 0..2 {
+            // Only the other font has it.
+            if font.width("A") == 0 || inked(&mut font, "A").is_empty() {
+                blank += 1;
+            }
+        }
+        assert_eq!(font.width("B"), width, "the rest of the text is as it was");
+        assert!(!inked(&mut font, "B").is_empty());
+    }
+    assert!(blank > 0, "no panic came while a letter was read");
+}
+
+/// Damages fonts where their tables are, for as long as asked: `FOR_SECONDS=60 FONTS=list cargo nextest
+/// run -p paranoid-ui-text --run-ignored all damaged_fonts --no-capture`.
+#[test]
+#[ignore = "for a person: it runs for as long as they like, on every font of FONTS, a path to a line"]
+fn damaged_fonts_never_panic() {
+    let number =
+        |bytes: &[u8]| bytes.iter().fold(0_usize, |sum, &byte| sum << 8 | usize::from(byte));
+    let list = std::fs::read_to_string(std::env::var("FONTS").unwrap()).unwrap();
+    let fonts: Vec<Vec<u8>> = list.lines().map(|path| std::fs::read(path).unwrap()).collect();
+    let seconds = std::env::var("FOR_SECONDS").unwrap().parse().unwrap();
+    // Contained or not, a panic is a bug.
+    let panics = Arc::new(AtomicUsize::new(0));
+    let count = Arc::clone(&panics);
+    std::panic::set_hook(Box::new(move |info| {
+        count.fetch_add(1, Ordering::Relaxed);
+        #[expect(clippy::print_stderr, reason = "a person reads it")]
+        {
+            eprintln!("{info}");
+        }
+    }));
+    let mut state = 0x9e37_79b9_7f4a_7c15_u64;
+    let mut below = |limit: usize| {
+        // Xorshift: which damage is done need not be secret.
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        usize::try_from(state >> 33).unwrap() % limit.max(1)
+    };
+    let (start, mut runs) = (Instant::now(), 0_u64);
+    while start.elapsed() < Duration::from_secs(seconds) {
+        let mut data = fonts[below(fonts.len())].clone();
+        for _ in 0..=below(12) {
+            // The directory starts at 12, with 16 bytes for each table: its place and length last.
+            let entry = 12 + 16 * below(number(&data[4..6]));
+            let (at, length) = match data.get(entry + 8..entry + 16) {
+                Some(place) if below(4) > 0 => (number(&place[..4]), number(&place[4..])),
+                _ => (0, 400),
+            };
+            let near = if below(2) == 0 { 64 } else { usize::MAX };
+            let value = [0xff, 0, 0x80, u8::try_from(below(256)).unwrap()][below(4)];
+            if let Some(byte) = data.get_mut(at + below(length.min(near))) {
+                *byte = value;
+            }
+        }
+        let size = TextSize::parts(u16::try_from(64 + below(64 * 60)).unwrap());
+        let whole = Font::new(data.clone(), 0, size, ());
+        let parts = Font::new(without_a(), 0, size, Offer(data, Arc::default()));
+        for mut font in [whole, parts].into_iter().flatten() {
+            inked(&mut font, "Hamburgefonstiv \u{c5}\u{c9} \u{436} & 0123");
+        }
+        runs += 1;
+    }
+    #[expect(clippy::print_stderr, reason = "a person reads it")]
+    {
+        eprintln!("{runs} damaged fonts");
+    }
+    assert_eq!(panics.load(Ordering::Relaxed), 0);
 }
