@@ -50,7 +50,9 @@ fn texts(size: TextSize, ink: Color, paper: Color) -> [RichText; 4] {
     let title = "Text of mixed styles";
     let body = "It wraps where Unicode says it may, and mixes bold, italic, struck out and code() \
                 with a link. H2O and E=mc2 stand off the line, and \u{fffc} is room for a picture. \
-                \u{4e2d}\u{6587}\u{4e5f}\u{53ef}\u{4ee5}\u{6362}\u{884c}\u{3002}";
+                \u{4e2d}\u{6587}\u{4e5f}\u{53ef}\u{4ee5}\u{6362}\u{884c}\u{3002} \
+                Emoji: \u{1f600} \u{1f44d}\u{1f3fd} \u{1f1e9}\u{1f1ea} \
+                \u{1f468}\u{200d}\u{1f4bb} 1\u{fe0f}\u{20e3} \u{2764}\u{fe0f}";
     let digit = body.find("mc2").map_or(0, |at| at.saturating_add(2));
     let sub = body.find("H2O").map_or(0, |at| at.saturating_add(1));
     let code = "fn main() {\n\tprintln!(\"a tab, and letters of one width\");\n}";

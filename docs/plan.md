@@ -101,8 +101,9 @@ Its session's requirements, in [quoin.md](quoin.md), set the order.
 - **M5, Galley, in part:** text of mixed styles that wraps and can be selected
   ([view.md](view.md)), and a file dialog ([windows.md](windows.md)). Its session reviewed the plan of
   these (2026-12-22). Before Galley can move it needs, by its own count of 23 READMEs: SVG (most of
-  their pictures are badges), emoji in colour (in some 9 of them), dead keys for its search field, and
-  JPEG soon after.
+  their pictures are badges), dead keys for its search field, and JPEG soon after. Emoji in colour are
+  done. Only fonts with PNG pictures are read: one that paints them from outlines (`COLR`, which some
+  systems ship) or holds them as Apple does (`sbix`) shows as if it were not there.
 
 ## Known gaps
 

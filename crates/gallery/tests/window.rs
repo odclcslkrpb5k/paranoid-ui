@@ -591,3 +591,23 @@ fn text_dragged_over_is_offered_and_the_mouse_shows_that_it_can_be() {
     });
     assert_eq!(String::from_utf8(got).unwrap(), "Text of mixed styles");
 }
+
+/// Found by fontconfig, among the fonts of the repository: the document's end has a face.
+#[test]
+fn emoji_are_shown_in_colour() {
+    let screen = Screen::start(&[]);
+    // The yellow of Noto's faces, which is nowhere else in the window.
+    let yellow = || {
+        let pixels = screen.pixels();
+        let is_yellow = |p: &&[u8]| p[2] > 240 && p[1] > 180 && p[0] < 90;
+        pixels.chunks(4).filter(is_yellow).count()
+    };
+    assert_eq!(yellow(), 0);
+    screen.fake(MOTION_NOTIFY_EVENT, 0, 230, 382);
+    screen.fake(BUTTON_PRESS_EVENT, 1, 0, 0);
+    screen.fake(BUTTON_RELEASE_EVENT, 1, 0, 0);
+    screen.fake(MOTION_NOTIFY_EVENT, 0, 200, 500);
+    screen.fake(BUTTON_PRESS_EVENT, 5, 0, 0);
+    screen.fake(BUTTON_RELEASE_EVENT, 5, 0, 0);
+    wait_for("a yellow face", || (yellow() > 20).then_some(()));
+}

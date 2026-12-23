@@ -1,10 +1,12 @@
 //! Reads a font file and draws lines of text with it. The file is outside data: a damaged or
 //! hostile one is refused, or draws empty glyphs, and never costs more than its limits.
 //!
-//! There is no shaping yet: one character is one glyph, left to right, without kerning. A character
+//! There is no shaping yet: one character is one glyph, left to right, without kerning. Only emoji of
+//! several characters are one picture. A character
 //! the font lacks comes from another font, which the caller finds. That is
 //! right for the Latin, Greek and Cyrillic of a user interface, and wrong for Arabic or Hindi.
 
+mod emoji;
 mod fit;
 mod font;
 mod raster;

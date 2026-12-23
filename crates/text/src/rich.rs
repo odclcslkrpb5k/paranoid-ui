@@ -428,16 +428,20 @@ impl<F: FindFont> Setter<'_, F> {
     /// The width of a text, and that without the spaces at its end. Notes that of each character.
     fn measure(&mut self, look: usize, text: &str) -> (i32, i32) {
         let face = self.looks.get(look).map(|look| look.face);
-        let mut font = face.and_then(|face| self.fonts.font(face));
         let (mut all, mut shown) = (0_i32, 0);
-        for c in text.chars() {
-            let advance = font.as_mut().map_or(0, |font| font.advance(c));
+        let advances = &mut self.advances;
+        let mut each = |c: char, advance: i32| {
             let advance = u16::try_from(advance).unwrap_or(0);
-            self.advances.push(advance);
+            advances.push(advance);
             all = all.saturating_add(advance.into());
             if c != ' ' {
                 shown = all;
             }
+        };
+        if let Some(font) = face.and_then(|face| self.fonts.font(face)) {
+            font.advances(text, each);
+        } else {
+            text.chars().for_each(|c| each(c, 0));
         }
         (all, shown)
     }

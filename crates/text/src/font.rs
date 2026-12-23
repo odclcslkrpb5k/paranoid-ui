@@ -3,12 +3,14 @@ use std::fmt;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 
-use paranoid_ui_base::{Canvas, Color};
+use paranoid_ui_base::{Canvas, Color, Point};
 use skrifa::instance::{LocationRef, Size};
 use skrifa::metrics::Decoration;
 use skrifa::outline::{DrawSettings, Engine, HintingInstance, HintingOptions};
 use skrifa::{FontRef, GlyphId, MetadataProvider};
+use unicode_segmentation::UnicodeSegmentation;
 
+use crate::emoji::{AS_EMOJI, AS_TEXT, Emoji, Shown, is_presented};
 use crate::raster::{Drawn, Outline, signed};
 use crate::sparse::{Source, Sparse};
 
@@ -49,7 +51,7 @@ impl TextSize {
         Self(parts).clamp(Self::pixels(1), Self::pixels(MAX_PIXELS))
     }
 
-    fn real(self) -> f32 {
+    pub(crate) fn real(self) -> f32 {
         f32::from(self.0) / 64.0
     }
 }
@@ -83,6 +85,11 @@ pub trait Fallback {
     /// The file and face number of a font that has `c`. Asked at most once for each character the
     /// cache does not hold. Only the parts of the file that are needed are read, as they are.
     fn find(&mut self, c: char) -> Option<(Box<dyn Source>, u32)>;
+
+    /// The file and face number of a font with emoji in colour. Asked at most once.
+    fn emoji(&mut self) -> Option<(Box<dyn Source>, u32)> {
+        None
+    }
 }
 
 /// No other fonts: a missing character shows as the font's own sign for one.
@@ -120,7 +127,7 @@ impl Data {
 
 /// Calls the font parser, which is not ours and reads what strangers made. If it panics, that costs
 /// this one piece of work and not the program (ER-5). Nothing it was changing may be used afterwards.
-fn contained<T>(work: impl FnOnce() -> T) -> Option<T> {
+pub(crate) fn contained<T>(work: impl FnOnce() -> T) -> Option<T> {
     catch_unwind(AssertUnwindSafe(work)).ok()
 }
 
@@ -243,6 +250,40 @@ impl Face {
     }
 }
 
+/// Whether every character is a letter of its own, or at least no emoji: true for nearly all text, and
+/// quickly found.
+fn is_plain(text: &str) -> bool {
+    let is_plain = |c: char| match c {
+        '\u{a9}' | '\u{ae}' => false,
+        // Beside letters, what printed text has: quotes, dashes, an ellipsis. Then Japanese, Chinese and
+        // Korean.
+        '\0'..'\u{200d}'
+        | '\u{2010}'..='\u{2027}'
+        | '\u{3040}'..='\u{30ff}'
+        | '\u{3400}'..='\u{9fff}'
+        | '\u{ac00}'..='\u{d7a3}' => true,
+        _ => false,
+    };
+    text.is_ascii() || text.chars().all(is_plain)
+}
+
+/// Characters that only say how others are to be shown: what joins them, turns their direction or
+/// chooses their form (the usual ones of Unicode's `Default_Ignorable_Code_Point`).
+const fn is_silent(c: char) -> bool {
+    matches!(
+        c,
+        '\u{ad}'
+            | '\u{34f}'
+            | '\u{61c}'
+            | '\u{200b}'..='\u{200f}'
+            | '\u{202a}'..='\u{202e}'
+            | '\u{2060}'..='\u{206f}'
+            | '\u{fe00}'..='\u{fe0f}'
+            | '\u{feff}'
+            | '\u{e0000}'..='\u{e0fff}'
+    )
+}
+
 /// One style of text at one size, with other fonts for the characters its own lacks.
 pub struct Font {
     size: TextSize,
@@ -253,6 +294,9 @@ pub struct Font {
     /// The advance of each ASCII character once known: nearly all text is made of these.
     ascii: [Option<i32>; 128],
     glyphs: BTreeMap<char, Glyph>,
+    /// The font with emoji in colour, once it was asked for: with the first emoji.
+    emoji: Option<Emoji>,
+    asked_for_emoji: bool,
 }
 
 impl fmt::Debug for Font {
@@ -286,6 +330,8 @@ impl Font {
             fallback: Box::new(fallback),
             ascii: [None; 128],
             glyphs: BTreeMap::new(),
+            emoji: None,
+            asked_for_emoji: false,
         })
     }
 
@@ -307,7 +353,57 @@ impl Font {
 
     /// The width of a line. It draws nothing, and is cheap enough for every name in a large folder.
     pub fn width(&mut self, text: &str) -> i32 {
-        text.chars().fold(0, |x, c| x.saturating_add(self.advance(c)))
+        if is_plain(text) {
+            return text.chars().fold(0, |x, c| x.saturating_add(self.advance(c)));
+        }
+        let mut width = 0_i32;
+        self.advances(text, |_, advance| width = width.saturating_add(advance));
+        width
+    }
+
+    /// The width of each character. Of an emoji of several, the first has all of it.
+    pub(crate) fn advances(&mut self, text: &str, mut each: impl FnMut(char, i32)) {
+        if is_plain(text) {
+            for c in text.chars() {
+                each(c, self.advance(c));
+            }
+            return;
+        }
+        for letter in text.graphemes(true) {
+            if let Some(mut advance) = self.emoji(letter).map(|shown| shown.advance) {
+                for c in letter.chars() {
+                    each(c, std::mem::take(&mut advance));
+                }
+            } else {
+                for c in letter.chars() {
+                    each(c, self.advance(c));
+                }
+            }
+        }
+    }
+
+    /// The picture for a letter that is an emoji, or that no other font has.
+    fn emoji(&mut self, letter: &str) -> Option<&Shown> {
+        let first = letter.chars().next()?;
+        // A digit is one only on a key.
+        let is_key = || !first.is_ascii() || letter.contains('\u{20e3}');
+        let is_asked = letter.contains(AS_EMOJI) && is_key();
+        if letter.contains(AS_TEXT) || !is_asked && !is_presented(first) && !self.is_missing(first)
+        {
+            return None;
+        }
+        if !std::mem::replace(&mut self.asked_for_emoji, true) {
+            let found = self.fallback.emoji();
+            let size = self.size;
+            self.emoji = found.and_then(|(source, index)| {
+                contained(|| Emoji::new(source, index, size, MAX_FONT_BYTES)).flatten()
+            });
+        }
+        self.emoji.as_mut()?.get(letter)
+    }
+
+    fn is_missing(&mut self, c: char) -> bool {
+        self.glyph(c).is_some_and(|glyph| glyph.id == GlyphId::NOTDEF)
     }
 
     pub(crate) fn advance(&mut self, c: char) -> i32 {
@@ -325,22 +421,44 @@ impl Font {
     /// Draws one line with its top left corner at `x`, `y`.
     pub fn draw(&mut self, canvas: &mut Canvas, x: i32, y: i32, text: &str, color: Color) {
         let baseline = y.saturating_add(self.vertical.ascent);
-        let mut pen = x;
-        for c in text.chars() {
-            if pen >= canvas.clip().right() {
+        let mut pen = Point::new(x, baseline);
+        if is_plain(text) {
+            self.draw_letters(canvas, &mut pen, text, color);
+            return;
+        }
+        for letter in text.graphemes(true) {
+            if pen.x >= canvas.clip().right() {
                 break;
             }
-            let next = pen.saturating_add(self.advance(c));
+            if let Some(shown) = self.emoji(letter) {
+                for (left, top, image) in &shown.pictures {
+                    let at = (pen.x.saturating_add(*left), baseline.saturating_sub(*top));
+                    canvas.image(at.0, at.1, image, u8::MAX);
+                }
+                pen.x = pen.x.saturating_add(shown.advance);
+            } else {
+                self.draw_letters(canvas, &mut pen, letter, color);
+            }
+        }
+    }
+
+    /// Draws characters from the pen on, and moves it.
+    fn draw_letters(&mut self, canvas: &mut Canvas, pen: &mut Point, text: &str, color: Color) {
+        for c in text.chars() {
+            if pen.x >= canvas.clip().right() {
+                break;
+            }
+            let next = pen.x.saturating_add(self.advance(c));
             // An em is room enough for what a glyph shows outside its own advance.
             let reach = next.saturating_add(self.size.0.div_ceil(64).into());
             if reach > canvas.clip().x()
                 && let Some(drawn) = self.drawn(c)
             {
                 let (left, top) =
-                    (pen.saturating_add(drawn.left), baseline.saturating_add(drawn.top));
+                    (pen.x.saturating_add(drawn.left), pen.y.saturating_add(drawn.top));
                 canvas.mask(left, top, &drawn.mask, color);
             }
-            pen = next;
+            pen.x = next;
         }
     }
 
@@ -354,9 +472,10 @@ impl Font {
         self.glyphs.get(&c)?.drawn.as_ref()
     }
 
-    /// The glyph of `c`; none for a control character, which has no shape and takes no room.
+    /// The glyph of `c`; none for a character that says something about others, and has no shape and
+    /// takes no room.
     fn glyph(&mut self, c: char) -> Option<&Glyph> {
-        if c.is_control() {
+        if c.is_control() || is_silent(c) {
             return None;
         }
         if !self.glyphs.contains_key(&c) {

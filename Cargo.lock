@@ -200,6 +200,7 @@ name = "paranoid-ui-text"
 version = "0.1.0"
 dependencies = [
  "paranoid-ui-base",
+ "paranoid-ui-image",
  "proptest",
  "skrifa",
  "unicode-linebreak",

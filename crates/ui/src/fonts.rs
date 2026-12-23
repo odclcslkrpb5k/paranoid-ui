@@ -223,6 +223,8 @@ struct Files {
     size: TextSize,
     /// By `slot`. One that could not be had holds why.
     known: [OnceLock<Result<Typeface, FontsError>>; 12],
+    /// The font with emoji in colour, if there is one.
+    emoji: OnceLock<Option<Choice>>,
 }
 
 /// A font file, and what else fontconfig would use for characters it lacks.
@@ -265,13 +267,19 @@ impl Typefaces {
                 }
             }
         }
-        Self(Arc::new(Files { family: String::new(), size, known }))
+        let emoji = OnceLock::from(None);
+        Self(Arc::new(Files { family: String::new(), size, known, emoji }))
     }
 
     fn system(family: &str, size: TextSize) -> Self {
         // These four mean something else in a fontconfig pattern.
         let family = family.chars().filter(|c| !r"\:-,".contains(*c)).collect();
-        let faces = Self(Arc::new(Files { family, size, known: Default::default() }));
+        let faces = Self(Arc::new(Files {
+            family,
+            size,
+            known: Default::default(),
+            emoji: OnceLock::new(),
+        }));
         faces.load(Family::Interface);
         faces
     }
@@ -305,13 +313,18 @@ impl Typefaces {
             Family::Mono => "monospace",
         };
         let (weight, slant) = (if bold { 200 } else { 80 }, if italic { 100 } else { 0 });
-        Command::new("fc-match")
-            .args(["-s", "-f", "%{index}\t%{file}\t%{charset}\n", "--"])
-            .arg(format!("{name}:weight={weight}:slant={slant}"))
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
+        fc_match(&format!("{name}:weight={weight}:slant={slant}"))
+    }
+
+    /// The font with emoji that fontconfig would take. Asked with the first emoji shown: most programs
+    /// never show one.
+    fn emoji(&self) -> Option<&Choice> {
+        let find = || {
+            let output = fc_match("emoji").and_then(Child::wait_with_output).ok()?;
+            let choices = choices(&String::from_utf8_lossy(&output.stdout));
+            choices.into_iter().find(|choice| choice.in_color)
+        };
+        self.0.emoji.get_or_init(find).as_ref()
     }
 
     fn open(&self, face: TextFace) -> Result<Font, FontsError> {
@@ -323,15 +336,31 @@ impl Typefaces {
             return Err(FontsError::NotFound(String::from("there is no such style")));
         };
         let Typeface { data, index, others } = known.as_ref().map_err(FontsError::again)?;
-        let others = Others { choices: Arc::clone(others), given: BTreeSet::new() };
+        let others = Others {
+            choices: Arc::clone(others),
+            given: BTreeSet::new(),
+            faces: Some(self.clone()),
+        };
         Ok(Font::new(Arc::clone(data), *index, face.size, others)?)
     }
+}
+
+/// Asks for the fonts that fontconfig would use for a pattern, best first.
+fn fc_match(pattern: &str) -> std::io::Result<Child> {
+    Command::new("fc-match")
+        .args(["-s", "-f", "%{index}\t%{file}\t%{color}\t%{charset}\n", "--", pattern])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
 }
 
 fn read_answer(child: std::io::Result<Child>) -> Result<Typeface, FontsError> {
     let output = child.and_then(Child::wait_with_output);
     let output = output.map_err(|why| FontsError::NotFound(why.to_string()))?;
-    let mut choices = choices(&String::from_utf8_lossy(&output.stdout)).into_iter();
+    let choices = choices(&String::from_utf8_lossy(&output.stdout)).into_iter();
+    // What is in colour are pictures, and no letters.
+    let mut choices = choices.filter(|choice| !choice.in_color);
     let first = choices.next().ok_or_else(|| {
         FontsError::NotFound(String::from("fc-match printed nothing that names a file"))
     })?;
@@ -425,6 +454,7 @@ fn next_generation() -> u64 {
 struct Choice {
     index: u32,
     path: PathBuf,
+    in_color: bool,
     characters: Vec<(u32, u32)>,
 }
 
@@ -435,12 +465,13 @@ fn choices(answer: &str) -> Vec<Choice> {
         Some((u32::from_str_radix(first, 16).ok()?, u32::from_str_radix(last, 16).ok()?))
     };
     let choice = |line: &str| {
-        let mut fields = line.splitn(3, '\t');
+        let mut fields = line.splitn(4, '\t');
         // The upper half names an instance of a variable font; its default instance is used.
         let index = fields.next()?.parse::<u32>().ok()? & 0xffff;
         let path = PathBuf::from(fields.next().filter(|path| !path.is_empty())?);
+        let in_color = fields.next()? == "True";
         let characters = fields.next()?.split(' ').filter_map(range).collect();
-        Some(Choice { index, path, characters })
+        Some(Choice { index, path, in_color, characters })
     };
     answer.lines().filter_map(choice).collect()
 }
@@ -474,6 +505,14 @@ struct Others {
     choices: Arc<[Choice]>,
     /// Numbers of those that were given out, or could not be read.
     given: BTreeSet<usize>,
+    /// Knows the font for emoji.
+    faces: Option<Typefaces>,
+}
+
+fn open(choice: &Choice) -> Option<(Box<dyn Source>, u32)> {
+    let file = File::open(&choice.path).ok()?;
+    let length = file.metadata().ok()?.len();
+    Some((Box::new(Open { file, length }), choice.index))
 }
 
 impl Fallback for Others {
@@ -486,9 +525,11 @@ impl Fallback for Others {
         let (at, choice) = self.choices.iter().enumerate().find(has)?;
         // Given once: the font keeps it, and a file that cannot be read is not tried again.
         self.given.insert(at);
-        let file = File::open(&choice.path).ok()?;
-        let length = file.metadata().ok()?.len();
-        Some((Box::new(Open { file, length }), choice.index))
+        open(choice)
+    }
+
+    fn emoji(&mut self) -> Option<(Box<dyn Source>, u32)> {
+        open(self.faces.as_ref()?.emoji()?)
     }
 }
 
@@ -498,14 +539,16 @@ mod tests {
 
     #[test]
     fn an_answer_is_read_line_by_line_and_nonsense_is_passed_over() {
-        let answer = "65536\t/a b.ttf\t20-7e a0 zz\nx\t/no\t20\n1\t\t20\n2\t/c.ttc\t4e00-9fff\n3";
-        let choice = |index, path: &str, characters: &[(u32, u32)]| Choice {
+        let answer = "65536\t/a b.ttf\tFalse\t20-7e a0 zz\nx\t/no\tFalse\t20\n1\t\t\t20\n\
+                      2\t/c.ttc\tTrue\t4e00-9fff\n3";
+        let choice = |index, path: &str, in_color, characters: &[(u32, u32)]| Choice {
             index,
             path: path.into(),
+            in_color,
             characters: characters.to_vec(),
         };
-        let first = choice(0, "/a b.ttf", &[(0x20, 0x7e), (0xa0, 0xa0)]);
-        assert_eq!(choices(answer), [first, choice(2, "/c.ttc", &[(0x4e00, 0x9fff)])]);
+        let first = choice(0, "/a b.ttf", false, &[(0x20, 0x7e), (0xa0, 0xa0)]);
+        assert_eq!(choices(answer), [first, choice(2, "/c.ttc", true, &[(0x4e00, 0x9fff)])]);
         assert_eq!(choices(""), []);
     }
 
@@ -538,9 +581,9 @@ mod tests {
     #[test]
     fn a_file_is_opened_only_for_a_character_it_has_and_once() {
         let fixture = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/fonts/LICENSE");
-        let answer = format!("0\t/does/not/exist\t41\n7\t{fixture}\t42-43\n");
+        let answer = format!("0\t/does/not/exist\tFalse\t41\n7\t{fixture}\tFalse\t42-43\n");
         let choices = choices(&answer).into();
-        let mut others = Others { choices, given: BTreeSet::new() };
+        let mut others = Others { choices, given: BTreeSet::new(), faces: None };
         assert!(others.find('Z').is_none());
         assert_eq!(others.given.len(), 0, "nobody has it, so nothing was tried");
         assert!(others.find('A').is_none(), "it cannot be read");

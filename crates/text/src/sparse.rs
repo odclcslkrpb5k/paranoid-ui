@@ -46,6 +46,14 @@ const UNUSED: [&[u8; 4]; 16] = [
     b"CBLC", b"EBDT", b"EBLC", b"sbix", b"gvar", b"VORG",
 ];
 
+/// The tables that pictures need: which character is which glyph, which glyphs are joined to one, and
+/// where the pictures are.
+const FOR_PICTURES: [&[u8; 4]; 4] = [b"cmap", b"GSUB", b"CBLC", b"maxp"];
+
+/// The largest picture read, and the sizes of one looked at.
+const MAX_PICTURE: usize = 1 << 20;
+const MAX_STRIKES: usize = 8;
+
 /// Glyphs made of glyphs, this deep and this many: as far as the font library follows them.
 const MAX_DEPTH: u8 = 8;
 const MAX_PARTS: usize = 256;
@@ -81,13 +89,40 @@ impl Index {
 impl Sparse {
     /// Reads what every glyph needs of face number `face`.
     pub(crate) fn new(source: Box<dyn Source>, face: u32, limit: usize) -> io::Result<Self> {
+        Self::with(source, face, limit, |name| {
+            name != b"glyf" && UNUSED.iter().all(|unused| name != unused.as_slice())
+        })
+    }
+
+    /// Reads what every picture needs of a font of emoji.
+    pub(crate) fn of_pictures(
+        source: Box<dyn Source>,
+        face: u32,
+        limit: usize,
+    ) -> io::Result<Self> {
+        let mut font = Self::with(source, face, limit, |name| {
+            FOR_PICTURES.iter().any(|wanted| name == wanted.as_slice())
+        })?;
+        if let Some(pictures) = font.table(face, *b"CBDT") {
+            // Its version. The rest is pictures.
+            font.load(pictures, 4)?;
+        }
+        Ok(font)
+    }
+
+    fn with(
+        source: Box<dyn Source>,
+        face: u32,
+        limit: usize,
+        wants: impl Fn(&[u8]) -> bool,
+    ) -> io::Result<Self> {
         let length = usize::try_from(source.length()).unwrap_or(usize::MAX);
         if length > limit {
             return Err(io::ErrorKind::FileTooLarge.into());
         }
         // Not `resize`, which would write the zeros and so take the memory.
         let mut font = Self { source, data: vec![0; length], outlines: None };
-        font.read_tables(face)?;
+        font.read_tables(face, wants)?;
         Ok(font)
     }
 
@@ -110,7 +145,7 @@ impl Sparse {
         bytes.iter().fold(0, |sum, &byte| (sum << 8) | usize::from(byte))
     }
 
-    fn read_tables(&mut self, face: u32) -> io::Result<()> {
+    fn read_tables(&mut self, face: u32, wants: impl Fn(&[u8]) -> bool) -> io::Result<()> {
         self.load(0, 12)?;
         let mut start = 0;
         if self.data.starts_with(b"ttcf") {
@@ -128,8 +163,8 @@ impl Sparse {
         for table in 0..tables {
             let record = first.saturating_add(table.saturating_mul(16));
             let name = self.data.get(record..record.saturating_add(4)).unwrap_or_default();
-            let (is_cff, is_glyf) = (name == b"CFF ", name == b"glyf");
-            if is_glyf || UNUSED.iter().any(|unused| name == unused.as_slice()) {
+            let is_cff = name == b"CFF ";
+            if !wants(name) {
                 continue;
             }
             let at = self.number(record.saturating_add(8), 4);
@@ -256,6 +291,34 @@ impl Sparse {
         Ok(())
     }
 
+    /// Reads the picture of a glyph, in each size there is.
+    pub(crate) fn load_picture(&mut self, face: u32, id: GlyphId) -> io::Result<()> {
+        let Some(pictures) = self.table(face, *b"CBDT") else {
+            return Ok(());
+        };
+        for (at, length) in self.picture_places(face, id).unwrap_or_default() {
+            if length <= MAX_PICTURE {
+                self.load(pictures.saturating_add(at), length)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn picture_places(&self, face: u32, id: GlyphId) -> Option<Vec<(usize, usize)>> {
+        let places = FontRef::from_index(&self.data, face).ok()?.cblc().ok()?;
+        let sizes = places.bitmap_sizes().iter().take(MAX_STRIKES);
+        let place = sizes.filter_map(|size| size.location(places.offset_data(), id).ok());
+        Some(place.map(|place| (place.data_offset, place.data_size)).collect())
+    }
+
+    /// Where a table starts in the file.
+    fn table(&self, face: u32, name: [u8; 4]) -> Option<usize> {
+        let font = FontRef::from_index(&self.data, face).ok()?;
+        let mut tables = font.table_directory().table_records().iter();
+        let table = tables.find(|record| record.tag() == Tag::new(&name))?;
+        usize::try_from(table.offset()).ok()
+    }
+
     fn glyf_place(&self, face: u32, id: GlyphId) -> Option<(usize, usize)> {
         let font = FontRef::from_index(&self.data, face).ok()?;
         let is_long = font.head().ok()?.index_to_loc_format() == 1;
@@ -263,9 +326,7 @@ impl Sparse {
         let id = usize::try_from(id.to_u32()).ok()?;
         let start = usize::try_from(loca.get_raw(id)?).ok()?;
         let end = usize::try_from(loca.get_raw(id.checked_add(1)?)?).ok()?;
-        let mut tables = font.table_directory().table_records().iter();
-        let glyf = tables.find(|record| record.tag() == Tag::new(b"glyf"))?;
-        let table = usize::try_from(glyf.offset()).ok()?;
+        let table = self.table(face, *b"glyf")?;
         Some((table.checked_add(start)?, end.checked_sub(start)?))
     }
 

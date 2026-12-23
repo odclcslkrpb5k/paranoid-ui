@@ -70,7 +70,12 @@ let byte = layout.index_at(point);                  // in `event`, and it needs 
   is large. `View::pointer` says what the mouse looks like.
 - `crates/gallery/src/text.rs` does all of this.
 - **The limits are those of all text here:** one glyph for each character, so no kerning, ligatures,
-  Arabic or Hindi, and no emoji that a font has only in colour.
+  Arabic or Hindi.
+- **Emoji are in colour,** in all text here: from the font that fontconfig names for `emoji`, if that
+  holds PNG pictures (`CBDT`), as Ubuntu's Noto Color Emoji does. Flags, skins and professions of several
+  characters are one picture, and one step for the caret. A sign that is text by itself, like a heart,
+  is a picture if U+FE0F follows it, or if no other font has it. The first emoji of a program takes some
+  10 ms.
 
 Measured with `bench` (2026-12-22): 1 MB in 4,000 paragraphs of mixed styles takes 25 ms. Pango took 750
 for the same text and came to the same height; it also shapes the text, which we do not.

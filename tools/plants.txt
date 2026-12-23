@@ -65,6 +65,9 @@ name_hides_its_end|tests|FAIL .*a_name_cannot_hide_what_it_is
 letters_start_over|tests|FAIL .*what_is_one_character_without_end
 selection_ends_a_letter_early|tests|FAIL .*a_selection_can_start_anywhere
 mouse_never_shows_text|tests|FAIL .*text_dragged_over_is_offered
+emoji_fall_apart|tests|FAIL .*what_is_one_emoji_is_one_picture
+emoji_sign_takes_room|tests|FAIL .*signs_of_text_stay_text
+emoji_font_not_found|tests|FAIL .*emoji_are_shown_in_colour
 popup_keys_go_astray|tests|FAIL .*a_popup_window_is_typed_in
 window_stays_too_small|tests|FAIL .*a_window_grows_when_its_widgets_need
 number_past_its_range|tests|FAIL .*(arrows_and_keys_step_a_number|no_typing_leads_out)

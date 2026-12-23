@@ -76,6 +76,9 @@ plant_name_hides_its_end() { sed -i 's/202e}/202d}/' crates/ui/src/files.rs; }
 plant_letters_start_over() { sed -i 's/^        while self.last.1 <= at {/        self.last = (0, 0);\n&/' crates/text/src/rich.rs; }
 plant_selection_ends_a_letter_early() { sed -i 's/if x < end.saturating_add(width \/ 2) {/if x < end.saturating_add(width) {/' crates/text/src/rich.rs; }
 plant_mouse_never_shows_text() { sed -i 's/if std::mem::replace(&mut surface.pointer, pointer) == pointer {/if id.0 != 0 || std::mem::replace(\&mut surface.pointer, pointer) == pointer {/' "$window"; }
+plant_emoji_fall_apart() { sed -i 's/let has_all = after.len() >= parts.len()/let has_all = after.len() > parts.len()/' crates/text/src/emoji.rs; }
+plant_emoji_sign_takes_room() { sed -i "s/'..='\\\\u{fe0f}'/'..='\\\\u{fe0e}'/" crates/text/src/font.rs; }
+plant_emoji_font_not_found() { sed -i 's/choices.into_iter().find(|choice| choice.in_color)/choices.into_iter().find(|choice| !choice.in_color)/' crates/ui/src/fonts.rs; }
 plant_popup_keys_go_astray() { sed -i 's/let is_held = self.grab(id, Shared { mouse: true, keys: false })?;/let is_held = self.grab(id, Shared { mouse: true, keys: true })?;/' "$window"; }
 plant_window_stays_too_small() { sed -i 's/fixed.unwrap_or_else(|| now.max(min))/fixed.unwrap_or_else(|| now.max(now))/' "$window"; }
 plant_number_past_its_range() { sed -i 's/number.value = to.clamp(number.least, number.most);/number.value = to.clamp(number.least, number.most.max(9999));/' crates/ui/src/number.rs; }
