@@ -30,15 +30,13 @@ fast, accurate.
   program takes the right fonts at once and remembers them. Nothing tries to notice that fonts were
   installed or settings changed: whatever the reason, a wrong font is there for a second, once. From
   the start of a program to its first line of text, on Xvfb (2026-12-23): 27 ms before and 7.5 now, and
-  46 and 9 on one core. Remembered too: which font has a character that the usual one lacks, by the
-  characters that had a program look for one, and the font for emoji. A character that no font has is asked
-  for at each start. A line with a Chinese character and an emoji: 33 ms before, 9 now.
-- **The file dialogs use the desktop's own files** (owner, 2026-12-23): `gtk-3.0/bookmarks`, which GTK 4
-  uses too, `recently-used.xbel`, `user-dirs.dirs`. Only the line or the entry concerned is changed, and a
-  file that cannot be read to its end is never written. `gtk-recent-files-enabled` in GTK's
-  `settings.ini` is followed. Each program's last folder and order are in `~/.local/state/paranoid-ui`.
-  Dates come from `date`, which knows the time zone. A folder of 100,000 files is listed in 0.55 s on a
-  thread, and sorted anew in 60 ms.
+  46 and 9 on one core. Remembered too: all the other fonts that
+  fontconfig would use, for a character that the usual one lacks, and the font for emoji. A line with a Chinese
+  character and an emoji: 33 ms before, 9 now.
+- **What is shown is never written down.** For a day (809304c to b879f57) the file named each character that had needed
+  another font, and so told what a program had shown: a flaw that Jackstay's session found. Now it depends on
+  the fonts there are and the styles in use alone, and a test compares the files of two programs. The old file is
+  replaced at the first start.
 - **The least that works for text.** One glyph per character, whole-pixel advances, hinted. Widths
   equal FreeType's on the strings tested.
 

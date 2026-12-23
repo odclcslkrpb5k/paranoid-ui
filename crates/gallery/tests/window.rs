@@ -48,6 +48,10 @@ impl Cache {
     fn file(&self) -> PathBuf {
         self.0.join("paranoid-ui/fonts")
     }
+
+    fn lists(&self) -> PathBuf {
+        self.0.join("paranoid-ui/fallbacks")
+    }
 }
 
 impl Drop for Cache {
@@ -78,7 +82,7 @@ fn server(extra: &[&str]) -> (Child, String) {
 
 struct Screen {
     /// Its own, so that no test leaves anything with whoever runs it.
-    _cache: Cache,
+    cache: Cache,
     server: Child,
     gallery: Child,
     x: RustConnection,
@@ -140,7 +144,7 @@ impl Screen {
             let children = x.query_tree(root).unwrap().reply().unwrap().children;
             children.into_iter().find(|&w| !title(&x, w).is_empty())
         });
-        let screen = Self { _cache: cache, server, gallery, x, root, window };
+        let screen = Self { cache, server, gallery, x, root, window };
         wait_for("the first frame", || (screen.pixel(3, 3) == FACE).then_some(()));
         // No window manager runs here to do it.
         screen.x.set_input_focus(InputFocus::PARENT, window, 0_u32).unwrap();
@@ -373,8 +377,12 @@ fn a_dialog_says_whose_it_is_and_closes_with_the_keyboard() {
 }
 
 /// Starts the program that has no window at first.
-#[expect(clippy::unwrap_used, reason = "a test helper: a panic is the failure")]
 fn latecomer(screen: &Screen) -> Child {
+    latecomer_with(screen, &[("XDG_CACHE_HOME", screen.cache.0.as_os_str())])
+}
+
+#[expect(clippy::unwrap_used, reason = "a test helper: a panic is the failure")]
+fn latecomer_with(screen: &Screen, variables: &[(&str, &OsStr)]) -> Child {
     let mut command = Command::new(env!("CARGO_BIN_EXE_latecomer"));
     let display = std::fs::read(format!("/proc/{}/environ", screen.gallery.id())).unwrap();
     let display = String::from_utf8_lossy(&display).into_owned();
@@ -382,6 +390,7 @@ fn latecomer(screen: &Screen) -> Child {
     command
         .env("DISPLAY", display)
         .env("FONTCONFIG_FILE", FONTS)
+        .envs(variables.iter().copied())
         .stdout(Stdio::piped())
         .spawn()
         .unwrap()
@@ -704,7 +713,7 @@ fn a_program_starts_with_the_fonts_it_had_last_time() {
     wait_for("what is remembered", || cache.file().exists().then_some(()));
     drop(screen);
     let known = std::fs::read_to_string(cache.file()).unwrap();
-    assert_eq!(known.lines().count(), 6, "one for each style, and a Chinese character: {known}");
+    assert_eq!(known.lines().count(), 6, "one for each style, and for emoji: {known}");
     // Without fontconfig nothing would start.
     let nowhere = [("XDG_CACHE_HOME", cache.0.as_os_str()), ("PATH", "/nowhere".as_ref())];
     let screen = Screen::start_with(&[], &nowhere);
@@ -713,44 +722,58 @@ fn a_program_starts_with_the_fonts_it_had_last_time() {
 
 /// Starts with an answer that is wrong in one place, and expects the right one soon.
 #[expect(clippy::unwrap_used, reason = "a test helper: a panic is the failure")]
-fn puts_right(spoil: impl Fn(&str) -> String) {
+fn puts_right(file: fn(&Cache) -> PathBuf, spoil: impl Fn(&str) -> String) {
     let cache = Cache::new("stale");
     let env = [("XDG_CACHE_HOME", cache.0.as_os_str())];
     let screen = Screen::start_with(&[], &env);
     let right = screen.pixels();
     wait_for("what is remembered", || cache.file().exists().then_some(()));
     drop(screen);
-    let known = std::fs::read_to_string(cache.file()).unwrap();
+    let known = std::fs::read_to_string(file(&cache)).unwrap();
     let stale = spoil(&known);
     assert_ne!(stale, known);
-    std::fs::write(cache.file(), stale).unwrap();
+    std::fs::write(file(&cache), stale).unwrap();
     let screen = Screen::start_with(&[], &env);
     wait_for("the right font", || (screen.pixels() == right).then_some(()));
-    // There may be more: with a wrong font, more characters had to be asked for.
-    let is_back = |now: String| known.lines().all(|line| now.lines().any(|other| other == line));
-    let now = || std::fs::read_to_string(cache.file()).unwrap();
-    wait_for("the right answer", || is_back(now()).then_some(()));
+    let now = || std::fs::read_to_string(file(&cache)).unwrap();
+    wait_for("the right answer", || (now() == known).then_some(()));
 }
 
 #[test]
 fn a_font_that_is_another_now_is_put_right() {
     // As wide as the right one: a window that has grown stays as it is.
-    puts_right(|known| known.replace("LiberationSans-Regular", "LiberationSans-Italic"));
+    puts_right(Cache::file, |known| {
+        known.replace("LiberationSans-Regular", "LiberationSans-Italic")
+    });
 }
 
 #[test]
 fn a_font_for_a_missing_character_is_put_right() {
-    puts_right(|known| {
-        let spoil = |line: &str| {
-            let is_character = line.contains(":charset=");
-            if is_character {
-                line.replace("cjk-subset.otf", "LiberationSans-Bold.ttf")
-            } else {
-                line.to_owned()
-            }
-        };
-        known.lines().map(|line| spoil(line) + "\n").collect()
-    });
+    puts_right(Cache::lists, |known| known.replace("cjk-subset.otf", "LiberationSans-Bold.ttf"));
+}
+
+/// What was shown may be private, or cleared since. The gallery shows Chinese, Russian and Greek, and the other
+/// program two English words: nobody can tell from what is remembered.
+#[test]
+fn what_is_remembered_does_not_tell_what_was_shown() {
+    let (one, other) = (Cache::new("much"), Cache::new("little"));
+    let is_there = |cache: &Cache| {
+        let known = std::fs::read_to_string(cache.file()).unwrap_or_default();
+        known.starts_with("paranoid-ui fonts 2\n").then_some(())
+    };
+    // What an earlier version wrote is gone after the first start.
+    std::fs::create_dir(one.0.join("paranoid-ui")).unwrap();
+    std::fs::write(one.file(), "paranoid-ui fonts 1\nSans:charset=5bc6;\t0\t/secret\n").unwrap();
+    let screen = Screen::start_with(&[], &[("XDG_CACHE_HOME", one.0.as_os_str())]);
+    wait_for("the first", || is_there(&one));
+    let mut plain = latecomer_with(&screen, &[("XDG_CACHE_HOME", other.0.as_os_str())]);
+    wait_for("the second", || is_there(&other));
+    plain.kill().unwrap();
+    plain.wait().unwrap();
+    for file in [Cache::file, Cache::lists] {
+        let read = |cache| std::fs::read_to_string(file(cache)).unwrap();
+        assert_eq!(read(&one), read(&other));
+    }
 }
 
 /// What `frames` prints. It ends by itself, if the loop does not sleep over what is still to be drawn.

@@ -61,6 +61,19 @@ Message::Hotkey(key) => {
 - What another program has grabbed never arrives, as with GTK: to record the hotkey that Xfce acts on already, it would
   have to be taken from Xfce first.
 
+## What the toolkit writes to disk
+
+You found that it wrote which characters had needed another font (2026-12-24). That was a flaw and is gone, with no switch to
+set: a test holds that what is remembered does not depend on what is shown. The old file is replaced at the first
+start of a program with this version. What there is:
+
+- `~/.cache/paranoid-ui/fonts` and `fallbacks`: the fonts of this computer, for the styles in use.
+- **Only with a `FileDialog`:** `~/.local/state/paranoid-ui/files-PROGRAM`, its last folder and order, and the desktop's lists of
+  recent files and bookmarks. `FileRequest::private` leaves the first two alone.
+
+Nothing else. A clipboard's contents are in memory only, and a program that has offered something has it until another
+offer replaces it.
+
 ## The tray in Xfce 4.20
 
 Works. Jackstay's session tried the gallery's icon at 551caf7 on the owner's desktop (2026-12-23, with permission): Xubuntu
