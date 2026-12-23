@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# Every test that tools/plants.txt expects to catch a bug must exist: one that was renamed would only be
+# missed by the run of all plants, which takes hours.
+{
+set -euo pipefail
+IFS=$'\n\t'
+
+cd "$(dirname "$0")/.."
+
+tests=$(cargo nextest list --workspace --locked --message-format oneline | sed 's/^/FAIL [ 0.1s] (1\/1) /')
+status=0
+count=0
+while IFS='|' read -r plant step expected; do
+  if [[ "$step" != tests || "$expected" != FAIL* ]]; then continue; fi
+  count=$((count + 1))
+  if ! grep -qE -- "$expected" <<<"$tests"; then
+    printf 'FAIL  %s: there is no test like /%s/\n' "$plant" "$expected"
+    status=1
+  fi
+done <tools/plants.txt
+printf 'plants-named finished: %s plants name a test\n' "$count"
+if [[ "$count" == 0 ]]; then status=1; fi
+exit "$status"
+}

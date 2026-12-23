@@ -96,6 +96,7 @@ plant_damaged_list_written() { sed -i 's/            Err(_) => return (all, None
 plant_unreadable_file_replaced() { sed -i 's/        Err(why) if why.kind() == ErrorKind::NotFound => Ok(None),/        Err(why) if why.kind() != ErrorKind::PermissionDenied => Ok(None),/' crates/ui/src/files/records.rs; }
 plant_hover_after_a_scroll_is_old() { sed -i 's/^            self.hover_stale = true;$/            self.hover_stale = false;/' crates/ui/src/host.rs; }
 plant_link_tip_is_nowhere() { sed -i 's/let part = part.moved(self.inside.x(), self.inside.y()).intersect/let part = part.intersect/' crates/ui/src/host.rs; }
+plant_test_renamed() { sed -i 's/fn a_theme_is_a_folder_and_leads/fn themes_are_folders_and_lead/' crates/x11/src/settings.rs; }
 plant_popup_keys_go_astray() { sed -i 's/let is_held = self.grab(id, Shared { mouse: true, keys: false })?;/let is_held = self.grab(id, Shared { mouse: true, keys: true })?;/' "$window"; }
 plant_window_stays_too_small() { sed -i 's/fixed.unwrap_or_else(|| now.max(min))/fixed.unwrap_or_else(|| now.max(now))/' "$window"; }
 plant_number_past_its_range() { sed -i 's/number.value = to.clamp(number.least, number.most);/number.value = to.clamp(number.least, number.most.max(9999));/' crates/ui/src/number.rs; }

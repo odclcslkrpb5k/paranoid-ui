@@ -43,6 +43,7 @@ step "clippy" clippy
 step "dependencies" tools/deny
 step "release build" cargo build --workspace --release --locked
 step "panic sites" panic-sites --check
+step "planted tests" tools/plants-named
 step "tests" cargo nextest run --workspace --locked --no-fail-fast
 step "documentation" cargo test --doc --workspace --locked
 step "test floor" rust-checks test-floor --workspace
