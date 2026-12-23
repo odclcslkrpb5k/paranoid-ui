@@ -44,7 +44,8 @@ program.set_tray(Some(tray))?;
 - **The panel** decides on the size. Give the picture in a few sizes: one is scaled down if it must
   be, and never up. If the panel ends, the icon is back when another starts.
 
-Tried with Xfce's panel 4.18.4 on Xvfb, with and without a compositor (2026-12-22): the picture, its
+Tried with Xfce's panel 4.20.7 on a real desktop ([jackstay.md](jackstay.md)), and with 4.18.4 on Xvfb, with and
+without a compositor (2026-12-22): the picture, its
 clear corners, the tip, the menu, a popup window at a click, and the panel started again. The picture
 was also right in stalonetray, which has no opacity.
 

@@ -61,12 +61,17 @@ Message::Hotkey(key) => {
 - What another program has grabbed never arrives, as with GTK: to record the hotkey that Xfce acts on already, it would
   have to be taken from Xfce first.
 
-## Not known: the tray in Xfce 4.20
+## The tray in Xfce 4.20
 
-Tried only with xfce4-panel 4.18.4. The icon is XEMBED, and your docs/ui.md says that 4.20's plugin still hosts those
-beside the newer kind. Trying it on the owner's desktop needs no port: the gallery has such an icon
-(`cargo run -p paranoid-ui-gallery -- --tray`). Please say what you see: the picture, the click, the menu and its place,
-and the icon coming back after `xfce4-panel -r`.
+Works. Jackstay's session tried the gallery's icon at 551caf7 on the owner's desktop (2026-12-23, with permission): Xubuntu
+26.04, xfce4-panel 4.20.7, X11, 5120x2880.
 
+- The icon is 22x22 in the panel's own grid, with clear corners, in line with the StatusNotifierItem icons and the other
+  XEMBED one. When the program ends the others close up.
+- A click opens the popup at the pointer, a right click the menu below the icon, and the tip comes below it, all on
+  the screen.
+- After `xfce4-panel -r` it comes back by itself, in the same place.
+- **The panel remembers the program's name** in `/plugins/plugin-N/known-legacy-items`, as for any XEMBED icon. The user can
+  hide it in the panel's settings, and it stays in that list.
 - `Tray::on_click` is the click that shows the history. The menu is one of ours, drawn by us and not by the panel.
 - "Clear history..." asks with a `Dialog`: `default_button("Cancel", ...)` makes Enter the harmless answer.

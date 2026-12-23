@@ -120,6 +120,24 @@ Answers to what Jackstay, a clipboard history, asked for its own move are in [ja
   PNG pictures are read: one that paints them from outlines (`COLR`, which some systems ship) or holds
   them as Apple does (`sbix`) shows as if it were not there.
 
+## WebAssembly, a stretch goal
+
+A program made with this toolkit, in a browser. To be explored once the projects now moving to the toolkit have moved
+(owner, 2026-12-23), and nothing is built for it before. What a trial in a copy showed that day, at 551caf7:
+
+- **`base`, `image` and `text` compile for `wasm32-unknown-unknown` as they are.** `ui` cannot while it needs `x11` and
+  `rustix`. Without those two and `app.rs` it has 15 errors, in `files`, `fonts`, `launch`, `program` and `store`: file
+  systems, sockets, other programs. Compiling is all that was tried: threads and clocks compile, and fail when used.
+- **New:** a crate in the place of `x11` that hands events in and puts the pixels on a canvas, and a loop that the browser
+  calls. `Program` can be driven from outside already, as the tests do.
+- **Differently there:** fonts come with the page (`Fonts::from_files`), windows and popups are parts of it, nothing works on
+  a thread, and the file dialogs, the tray, drops of other programs and hotkeys have no meaning or are the browser's.
+- **Missing first:** the output's scale, which Wayland needs as well.
+- **Costs:** the glue to JavaScript is generated `unsafe` code, to be kept in that one crate. A panic in the font parser is
+  contained here, and most likely ends the program there. To a browser the page is a picture: no screen reader, no
+  search, no keyboard of a telephone.
+- **First step:** the gallery in a browser, to see how it feels and measure a frame.
+
 ## Known gaps
 
 - What a program copied is gone when it ends, unless a clipboard manager keeps it.
