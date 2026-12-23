@@ -55,7 +55,7 @@ canvas_kept_by_the_c_library|tests|FAIL .*a_large_canvas_gives_its_memory_back
 canvas_never_given_back|tests|FAIL .*an_idle_window_gives_its_canvas_back
 more_shown_than_drawn|tests|FAIL .*an_idle_window_gives_its_canvas_back
 tab_always_at_the_end|tests|FAIL .*a_tab_goes_where_it_is_put
-line_breaks_before_an_accent|tests|FAIL .*any_text_is_laid_out_within_its_room
+line_breaks_before_an_accent|tests|FAIL .*a_letter_with_its_accents_stays_whole
 spaces_need_room|tests|FAIL .*lines_break_where_unicode_says
 clicks_fall_one_letter_late|tests|FAIL .*a_point_finds_the_letter_under_it
 pipes_are_offered|tests|FAIL .*only_what_can_be_read_like_a_file

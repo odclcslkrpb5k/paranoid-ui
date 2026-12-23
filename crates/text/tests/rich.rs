@@ -77,6 +77,10 @@ fn a_letter_with_its_accents_stays_whole() {
     let text = "we\u{301}e\u{301}e\u{301}";
     let layout = lay_out(&rich(text), Some(1), &mut Shelf::default());
     assert_eq!(layout.line_count(), 4);
+    // An accent on a space: a line may end after a space, but not between those two.
+    let layout = lay_out(&rich(" \u{301}b"), Some(1), &mut Shelf::default());
+    assert_eq!(layout.line_count(), 2);
+    assert_eq!(layout.nearest(Point::new(999, 0)), 3, "the first line has both");
     // A mark that ends between the two covers both, and one within a letter's bytes all of it.
     let shows = |bytes| {
         let layout = lay_out(&rich(text).mark(bytes, Mark::Rise(9)), None, &mut Shelf::default());
