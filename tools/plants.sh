@@ -50,7 +50,7 @@ plant_secret_copied() { sed -i 's|(!entry.secret).then_some(&entry.line)?|(!entr
 plant_transfer_loses_a_byte() { sed -i 's/send.sent = send.sent.saturating_add(part.len());/send.sent = send.sent.saturating_add(part.len()).saturating_add(1);/' "$selection"; }
 plant_stopped_owner_waited_for() { sed -i 's/|read| read.deadline <= now)/|read| read.deadline > now)/' "$selection"; }
 plant_menu_takes_focus() { sed -i 's/^    mode != NotifyMode::GRAB$/    mode != NotifyMode::WHILE_GRABBED/' "$window"; }
-plant_frame_never_given_back() { sed -i 's/self.rests = Instant::now().checked_add(REST);/self.rests = Instant::now().checked_add(REST.saturating_mul(99));/' crates/x11/src/surface.rs; }
+plant_frame_never_given_back() { sed -i 's/checked_add(REST);/checked_add(REST.saturating_mul(99));/' crates/x11/src/surface.rs; }
 plant_outlines_not_read() { sed -i 's/if depth < MAX_DEPTH {/if depth > MAX_DEPTH {/' crates/text/src/sparse.rs; }
 plant_modal_lets_input_through() { sed -i 's/let is_over = |entry: &&Entry<M>| entry.modal && /let is_over = |entry: \&\&Entry<M>| !entry.modal \&\& /' "$program"; }
 plant_follower_left_open() { sed -i 's/for follower in followers.into_iter().rev() {/for follower in followers.into_iter().rev().skip(1) {/' "$program"; }
