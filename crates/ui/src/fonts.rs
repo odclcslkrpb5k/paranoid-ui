@@ -20,7 +20,7 @@ use paranoid_ui_text::{
 };
 
 use crate::drawings::DrawingFonts;
-use crate::remembered::{self, Named, Remembered};
+use crate::remembered::{self, CHARACTER, Named, Remembered};
 
 /// Regular for most text, bold for buttons, italic for what is disabled, and bold italic for an
 /// application's own drawing.
@@ -236,14 +236,31 @@ struct Files {
     /// By `slot`. One that could not be had holds why.
     known: [OnceLock<Result<Typeface, FontsError>>; 12],
     /// The font with emoji in colour, if there is one.
-    emoji: OnceLock<Option<Choice>>,
+    emoji: OnceLock<Option<Named>>,
     /// The answers of the last time, if they are used.
     remembered: Option<Remembered>,
-    /// Styles that were used and not yet compared with what fontconfig says now.
-    unchecked: Mutex<Vec<(Family, (bool, bool))>>,
+    /// What was used and not yet compared with what fontconfig says now.
+    unchecked: Mutex<Vec<Used>>,
     /// Called when a font in use is not the right one any more. Once this is there, checks are made.
     on_change: OnceLock<OnChange>,
 }
+
+/// Bold, and italic.
+type Style = (bool, bool);
+
+/// An answer of fontconfig that was used.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Used {
+    /// The font of a style.
+    Face(Family, Style),
+    /// The font for a character that the one of a style lacks, if it was remembered.
+    Character(Family, Style, char, Option<Named>),
+    /// The font for emoji, if it was remembered.
+    Emoji(Option<Named>),
+}
+
+/// The question for the font with emoji.
+const EMOJI: &str = "emoji";
 
 struct OnChange(Box<dyn Fn() + Send + Sync>);
 
@@ -287,6 +304,11 @@ pub(crate) struct Further {
 impl Further {
     pub(crate) fn get(&self) -> &[Choice] {
         &self.answer.get_or_init(|| answer(fc_match(&self.pattern)).unwrap_or_default()).others
+    }
+
+    /// The question for a character, as it is remembered.
+    fn pattern_of(&self, c: char) -> String {
+        format!("{}{CHARACTER}{:x}", self.pattern, u32::from(c))
     }
 }
 
@@ -370,7 +392,7 @@ impl Typefaces {
             }
             if let Some(face) = self.recall(family, style) {
                 place.get_or_init(|| Ok(face));
-                self.used(family, style);
+                self.used(Used::Face(family, style));
             } else {
                 // Started together, for fontconfig takes the longest.
                 let pattern = self.pattern(family, style);
@@ -380,7 +402,7 @@ impl Typefaces {
         for (style, place, child, pattern) in asked {
             // If another thread was faster, that one's counts.
             place.get_or_init(|| read_answer(child, pattern));
-            self.used(family, style);
+            self.used(Used::Face(family, style));
         }
     }
 
@@ -397,9 +419,8 @@ impl Typefaces {
     /// The font of the last time, if there was one and it can be read.
     fn recall(&self, family: Family, style: (bool, bool)) -> Option<Typeface> {
         let pattern = self.pattern(family, style);
-        let Named { index, path } = self.0.remembered.as_ref()?.get(&pattern)?.clone();
-        // Opening a pipe would wait for its other end.
-        if !std::fs::metadata(&path).ok()?.is_file() {
+        let Named { index, path } = self.remembered(&pattern)?.clone();
+        if !is_file(&path) {
             return None;
         }
         let data = read(&path).ok()?.into();
@@ -407,15 +428,22 @@ impl Typefaces {
         Some(Typeface { data, index, path, others })
     }
 
-    /// Notes a style that is to be checked, or remembered for the next time.
-    fn used(&self, family: Family, style: (bool, bool)) {
+    fn remembered(&self, pattern: &str) -> Option<&Named> {
+        self.0.remembered.as_ref()?.get(pattern)
+    }
+
+    /// Notes an answer that is to be checked, or remembered for the next time.
+    fn used(&self, used: Used) {
         if self.0.remembered.is_none() {
             return;
         }
         let mut unchecked = self.0.unchecked.lock().unwrap_or_else(PoisonError::into_inner);
+        if unchecked.contains(&used) {
+            return;
+        }
         // A thread that has not taken the list yet will find this in it.
         let is_first = unchecked.is_empty();
-        unchecked.push((family, style));
+        unchecked.push(used);
         drop(unchecked);
         if is_first && self.0.on_change.get().is_some() {
             self.check_soon();
@@ -455,28 +483,54 @@ impl Typefaces {
             let mut unchecked = self.0.unchecked.lock().unwrap_or_else(PoisonError::into_inner);
             std::mem::take(&mut *unchecked)
         };
-        let faces = unchecked.into_iter().filter_map(|(family, style)| {
-            let face = self.0.known.get(slot(family, style))?.get()?.as_ref().ok()?;
-            // It may have been asked for already, for a character that the first font lacks.
-            let further = &face.others;
-            let child = further.answer.get().is_none().then(|| fc_match(&further.pattern));
-            Some((face, child))
-        });
+        let mut faces: Vec<_> = unchecked.iter().filter_map(|used| self.further(used)).collect();
+        faces.sort_by_key(|face| Arc::as_ptr(&face.others));
+        faces.dedup_by_key(|face| Arc::as_ptr(&face.others));
+        // One may have been asked for already, for a character that the first font lacks.
+        let faces = faces.into_iter().filter(|face| face.others.answer.get().is_none());
         // All of them started before the first is waited for.
-        let faces: Vec<_> = faces.collect();
-        let before = Remembered::read(place);
-        let (mut now, mut is_other) = (before.clone(), false);
-        for (face, child) in faces {
-            let further = &face.others;
-            if let Some(answer) = child.and_then(|child| answer(child).ok()) {
+        let faces: Vec<_> =
+            faces.map(|face| (&face.others, fc_match(&face.others.pattern))).collect();
+        let is_recalled = |used: &Used| matches!(used, Used::Emoji(Some(_)));
+        let emoji = unchecked.iter().any(is_recalled).then(|| fc_match(EMOJI));
+        for (further, child) in faces {
+            if let Ok(answer) = answer(child) {
                 further.answer.get_or_init(|| answer);
             }
-            let Some(named) = further.answer.get().and_then(|answer| answer.first.clone()) else {
-                continue;
+        }
+        let emoji = match emoji {
+            Some(child) => emoji_answer(child),
+            None => self.0.emoji.get().cloned(),
+        };
+        let before = Remembered::read(place);
+        let (mut now, mut is_other) = (before.clone(), false);
+        for used in &unchecked {
+            // What was used from memory, if it was, and what is right.
+            let (pattern, recalled, named) = if let Used::Emoji(recalled) = used {
+                let Some(named) = &emoji else {
+                    continue;
+                };
+                (String::from(EMOJI), recalled.clone(), named.clone())
+            } else {
+                let Some(face) = self.further(used) else {
+                    continue;
+                };
+                let further = &face.others;
+                // Without an answer nothing is known to be wrong.
+                let Some(Answer { first: Some(first), others }) = further.answer.get() else {
+                    continue;
+                };
+                if let Used::Character(_, _, c, recalled) = used {
+                    let named = others.iter().find(|choice| choice.has(*c)).map(Choice::named);
+                    (further.pattern_of(*c), recalled.clone(), named)
+                } else {
+                    let used = Named { index: face.index, path: face.path.clone() };
+                    let recalled = further.is_remembered.then_some(used);
+                    (further.pattern.clone(), recalled, Some(first.clone()))
+                }
             };
-            let used = Named { index: face.index, path: face.path.clone() };
-            is_other |= further.is_remembered && named != used;
-            now.set(&face.others.pattern, named);
+            is_other |= recalled.is_some() && recalled != named;
+            now.set(&pattern, named);
         }
         if now != before {
             // If it cannot be written, the next program asks as this one did.
@@ -485,15 +539,29 @@ impl Typefaces {
         is_other
     }
 
+    /// The style that a use belongs to, if its font is there.
+    fn further(&self, used: &Used) -> Option<&Typeface> {
+        match used {
+            Used::Face(family, style) | Used::Character(family, style, ..) => {
+                self.0.known.get(slot(*family, *style))?.get()?.as_ref().ok()
+            }
+            Used::Emoji(_) => None,
+        }
+    }
+
     /// The font with emoji that fontconfig would take. Asked with the first emoji shown: most programs
     /// never show one.
-    pub(crate) fn emoji(&self) -> Option<&Choice> {
-        let find = || {
-            let output = fc_match("emoji").and_then(Child::wait_with_output).ok()?;
-            let choices = choices(&String::from_utf8_lossy(&output.stdout));
-            choices.into_iter().find(|choice| choice.in_color)
-        };
-        self.0.emoji.get_or_init(find).as_ref()
+    pub(crate) fn emoji(&self) -> Option<&Named> {
+        let mut used = None;
+        let found = self.0.emoji.get_or_init(|| {
+            let recalled = self.remembered(EMOJI).filter(|named| is_file(&named.path)).cloned();
+            used = Some(Used::Emoji(recalled.clone()));
+            recalled.or_else(|| emoji_answer(fc_match(EMOJI)).flatten())
+        });
+        if let Some(used) = used {
+            self.used(used);
+        }
+        found.as_ref()
     }
 
     /// The files again, for the text of SVG drawings.
@@ -518,7 +586,7 @@ impl Typefaces {
             recalled.unwrap_or_else(|| read_answer(fc_match(&pattern), pattern))
         });
         if is_new {
-            self.used(family, style);
+            self.used(Used::Face(family, style));
         }
         Some(known)
     }
@@ -530,6 +598,7 @@ impl Typefaces {
         let Typeface { data, index, others, .. } = known.as_ref().map_err(FontsError::again)?;
         let others = Others {
             further: Arc::clone(others),
+            style: (face.family, (face.bold, face.italic)),
             given: BTreeSet::new(),
             faces: Some(self.clone()),
         };
@@ -552,6 +621,20 @@ fn fc_match(pattern: &str) -> std::io::Result<Child> {
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
+}
+
+/// The font with emoji in colour, if there is one. `None` if fontconfig could not be asked.
+#[expect(clippy::option_option, reason = "no answer, and the answer that there is none")]
+fn emoji_answer(child: std::io::Result<Child>) -> Option<Option<Named>> {
+    let output = child.and_then(Child::wait_with_output).ok()?;
+    let choices = choices(&String::from_utf8_lossy(&output.stdout));
+    let found = choices.iter().find(|choice| choice.in_color).map(Choice::named);
+    (!choices.is_empty()).then_some(found)
+}
+
+/// Opening a pipe would wait for its other end.
+fn is_file(path: &Path) -> bool {
+    std::fs::metadata(path).is_ok_and(|meta| meta.is_file())
 }
 
 fn answer(child: std::io::Result<Child>) -> Result<Answer, FontsError> {
@@ -672,6 +755,10 @@ pub(crate) struct Choice {
 }
 
 impl Choice {
+    fn named(&self) -> Named {
+        Named { index: self.index, path: self.path.clone() }
+    }
+
     pub(crate) fn has(&self, c: char) -> bool {
         let c = u32::from(c);
         self.characters.iter().any(|&(first, last)| (first..=last).contains(&c))
@@ -723,25 +810,46 @@ impl Source for Open {
 /// Fontconfig's further choices for a style. A file is opened only for a character that needs it.
 struct Others {
     further: Arc<Further>,
-    /// Numbers of those that were given out, or could not be read.
-    given: BTreeSet<usize>,
+    /// The style whose font lacks the characters.
+    style: (Family, Style),
+    /// Those that were given out, or could not be read.
+    given: BTreeSet<Named>,
     /// Knows the font for emoji.
     faces: Option<Typefaces>,
 }
 
-fn open(choice: &Choice) -> Option<(Box<dyn Source>, u32)> {
-    let file = File::open(&choice.path).ok()?;
+fn open(named: &Named) -> Option<(Box<dyn Source>, u32)> {
+    let file = File::open(&named.path).ok()?;
     let length = file.metadata().ok()?.len();
-    Some((Box::new(Open { file, length }), choice.index))
+    Some((Box::new(Open { file, length }), named.index))
+}
+
+impl Others {
+    /// The font of the last time for a character, as long as nothing newer is known.
+    fn recall(&self, c: char) -> Option<Named> {
+        if self.further.answer.get().is_some() {
+            return None;
+        }
+        let named = self.faces.as_ref()?.remembered(&self.further.pattern_of(c))?;
+        (!self.given.contains(named) && is_file(&named.path)).then(|| named.clone())
+    }
 }
 
 impl Fallback for Others {
     fn find(&mut self, c: char) -> Option<(Box<dyn Source>, u32)> {
-        let has = |(at, choice): &(usize, &Choice)| choice.has(c) && !self.given.contains(at);
-        let (at, choice) = self.further.get().iter().enumerate().find(has)?;
+        let recalled = self.recall(c);
+        let named = recalled.clone().or_else(|| {
+            let choices = self.further.get().iter().filter(|choice| choice.has(c));
+            choices.map(Choice::named).find(|named| !self.given.contains(named))
+        })?;
+        if let Some(faces) = &self.faces {
+            let (family, style) = self.style;
+            faces.used(Used::Character(family, style, c, recalled));
+        }
         // Given once: the font keeps it, and a file that cannot be read is not tried again.
-        self.given.insert(at);
-        open(choice)
+        let source = open(&named);
+        self.given.insert(named);
+        source
     }
 
     fn emoji(&mut self) -> Option<(Box<dyn Source>, u32)> {
@@ -806,7 +914,8 @@ mod tests {
         let answer = format!("0\t/does/not/exist\tFalse\t41\n7\t{fixture}\tFalse\t42-43\n");
         let answer = OnceLock::from(Answer { first: None, others: choices(&answer) });
         let further = Arc::new(Further { answer, ..Further::default() });
-        let mut others = Others { further, given: BTreeSet::new(), faces: None };
+        let style = (Family::Interface, (false, false));
+        let mut others = Others { further, style, given: BTreeSet::new(), faces: None };
         assert!(others.find('Z').is_none());
         assert_eq!(others.given.len(), 0, "nobody has it, so nothing was tried");
         assert!(others.find('A').is_none(), "it cannot be read");

@@ -4,9 +4,10 @@ paranoid-ui 30
 paranoid-ui-base 3
 paranoid-ui-base::canvas 14
 paranoid-ui-gallery::bin/bench 0
+paranoid-ui-gallery::bin/frames 0
 paranoid-ui-gallery::bin/latecomer 0
 paranoid-ui-gallery::bin/paranoid-ui-gallery 0
-paranoid-ui-gallery::window 24
+paranoid-ui-gallery::window 26
 paranoid-ui-image 2
 paranoid-ui-image::files 8
 paranoid-ui-image::png 3

@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use paranoid_ui_base::{
     Button as MouseButton, Canvas, Event, Image, Key, Modifiers, Point, Pointer, Rect, Size,
@@ -29,6 +29,7 @@ use crate::widget::{
 };
 
 type OnKey<M> = Box<dyn Fn(Key, Modifiers) -> Option<M>>;
+type OnFrame<M> = Box<dyn Fn(FrameNews) -> Option<M>>;
 type OnButton<M> = Box<dyn Fn(MouseButton) -> Option<M>>;
 
 /// What moves by itself does so this often.
@@ -58,6 +59,17 @@ pub(crate) enum Edit {
     Copy,
     Paste,
     All,
+}
+
+/// What became of a frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FrameNews {
+    /// It was handed to the X server. `spent` is the time for its layout, painting and sending; what
+    /// `App::update` did before is not in it.
+    Sent { at: Instant, spent: Duration },
+    /// The server has read it, and the next may follow. When it is on the glass, only the server and
+    /// the compositor know. Does not come from a server without shared memory, on another computer.
+    Read { at: Instant },
 }
 
 /// The last press, for counting clicks.
@@ -112,6 +124,7 @@ pub struct Ui<M> {
     on_close: Option<M>,
     on_key: Option<OnKey<M>>,
     on_button: Option<OnButton<M>>,
+    on_frame: Option<OnFrame<M>>,
     title: Option<String>,
     closing: bool,
     /// What Enter presses when nothing else wants it.
@@ -194,6 +207,7 @@ impl<M: Clone + 'static> Ui<M> {
             on_close: None,
             on_key: None,
             on_button: None,
+            on_frame: None,
             title: None,
             closing: false,
             default: None,
@@ -524,6 +538,16 @@ impl<M: Clone + 'static> Ui<M> {
     /// Sees the buttons at the mouse's side, back and forward, wherever the pointer is.
     pub fn on_button(&mut self, message: impl Fn(MouseButton) -> Option<M> + 'static) {
         self.on_button = Some(Box::new(message));
+    }
+
+    /// Hears of each frame of the window that is drawn: to measure, or to start what can wait until
+    /// there is something to see. A message that changes what is seen causes the next frame.
+    pub fn on_frame(&mut self, message: impl Fn(FrameNews) -> Option<M> + 'static) {
+        self.on_frame = Some(Box::new(message));
+    }
+
+    pub(crate) fn framed(&mut self, news: FrameNews) {
+        self.messages.extend(self.on_frame.as_ref().and_then(|on_frame| on_frame(news)));
     }
 
     /// Closes this window once the messages of its widgets are handled.

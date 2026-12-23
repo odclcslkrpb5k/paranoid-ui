@@ -92,6 +92,9 @@ fn main() -> Result<(), RunError> {
 - **Radio toggles** directly inside one container are one group.
 - **`on_close`** asks before closing; without it the window closes. `Window::on_closed` tells that it has. **`on_key`** sees the keys no
   widget used.
+- **`on_frame`** hears of each frame: `FrameNews::Sent` with the time spent on it, then `Read` once the
+  server has read it. For measurements, and to start later what need not be there at first. Return
+  `None` for what you do not need: a message for each frame that changes something never ends.
 - **The window** is never smaller than what its widgets need.
 - **Numbers:** `Entry::number(&(1..=99))` has arrows and keys to step. `ui.number(id)` is always in the
   range, whatever is typed there.

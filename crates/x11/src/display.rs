@@ -747,6 +747,13 @@ impl Display {
         self.windows.get(&id.0).is_some_and(Surface::ready)
     }
 
+    /// When the server had read the last frame, as soon as that is known. Never without shared memory:
+    /// a server elsewhere does not say.
+    #[must_use]
+    pub fn read_at(&self, id: WindowId) -> Option<Instant> {
+        self.windows.get(&id.0).and_then(|surface| surface.read_at)
+    }
+
     /// Changes what the mouse looks like over a window.
     ///
     /// # Errors

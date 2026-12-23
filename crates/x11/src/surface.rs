@@ -33,6 +33,8 @@ pub(crate) struct Surface {
     can_share: bool,
     /// The server is still reading the shared frame.
     busy: bool,
+    /// When we heard that the server has read the last frame.
+    pub(crate) read_at: Option<Instant>,
     /// When the window has not changed for a while: the shared frame is then given back.
     pub(crate) rests: Option<Instant>,
 }
@@ -58,6 +60,7 @@ impl Surface {
             shared: None,
             can_share,
             busy: false,
+            read_at: None,
             rests: None,
         }
     }
@@ -68,8 +71,10 @@ impl Surface {
 
     /// The server has read the shared frame.
     pub(crate) fn read(&mut self) {
+        let now = Instant::now();
         self.busy = false;
-        self.rests = Instant::now().checked_add(REST);
+        self.read_at = Some(now);
+        self.rests = now.checked_add(REST);
     }
 
     /// Gives the shared frame back once it has rested long enough.
@@ -90,6 +95,7 @@ impl Surface {
         if damage.is_empty() {
             return Ok(());
         }
+        self.read_at = None;
         let bytes = canvas.rows(damage);
         let room = canvas.rows(Rect::of(canvas.size())).len();
         if self.share(connection, room, bytes)? {

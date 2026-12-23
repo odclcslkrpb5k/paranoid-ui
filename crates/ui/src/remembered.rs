@@ -10,7 +10,11 @@ use std::path::{Path, PathBuf};
 /// The first line. Another version of this format gets another.
 const HEAD: &str = "paranoid-ui fonts 1";
 
-/// Bounds on the file. Each family has four entries of some 100 bytes.
+/// Comes in a question before a character, and in no other.
+pub(crate) const CHARACTER: &str = ":charset=";
+
+/// Bounds on the file. Each family has four entries of some 100 bytes, and one for each character that
+/// had a program look for another font.
 const MAX_BYTES: u64 = 64 << 10;
 const MAX_ENTRIES: usize = 200;
 
@@ -27,7 +31,7 @@ const VARIABLES: [&str; 8] = [
 ];
 
 /// A font by its file, and its number there.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Named {
     pub(crate) index: u32,
     pub(crate) path: PathBuf,
@@ -56,13 +60,19 @@ impl Remembered {
         self.0.get(&key(pattern))
     }
 
-    pub(crate) fn set(&mut self, pattern: &str, named: Named) {
+    /// Remembers an answer, or with `None` that there is none.
+    pub(crate) fn set(&mut self, pattern: &str, named: Option<Named>) {
         // A file name with these in it cannot be written down, and is asked for each time.
-        let is_plain = named.path.to_str().is_some_and(|path| !path.contains(char::is_control));
+        let is_plain =
+            |path: &Path| path.to_str().is_some_and(|path| !path.contains(char::is_control));
         let key = key(pattern);
-        if !is_plain {
+        let Some(named) = named.filter(|named| is_plain(&named.path)) else {
             self.0.remove(&key);
             return;
+        };
+        if self.0.len() >= MAX_ENTRIES && !self.0.contains_key(&key) {
+            // Every start needs the others.
+            self.0.retain(|key, _| !key.contains(CHARACTER));
         }
         if self.0.len() >= MAX_ENTRIES && !self.0.contains_key(&key) {
             self.0.clear();
@@ -120,13 +130,13 @@ mod tests {
         let file = folder.join("deep/fonts");
         assert_eq!(Remembered::read(&file), Remembered::default());
         let mut fonts = Remembered::default();
-        let named = |path: &str| Named { index: 3, path: path.into() };
+        let named = |path: &str| Some(Named { index: 3, path: path.into() });
         fonts.set("Sans:weight=80", named("/a b/ü.ttf"));
         fonts.set("Sans:weight=200", named("/a\nb"));
         fonts.write(&file).unwrap();
         let read = Remembered::read(&file);
         assert_eq!(read, fonts);
-        assert_eq!(read.get("Sans:weight=80"), Some(&named("/a b/ü.ttf")));
+        assert_eq!(read.get("Sans:weight=80"), named("/a b/ü.ttf").as_ref());
         assert_eq!(read.get("Sans:weight=200"), None, "it cannot be a line");
         assert_eq!(fs::read_dir(folder.join("deep")).unwrap().count(), 1, "nothing else is left");
         for text in
@@ -135,6 +145,13 @@ mod tests {
             fs::write(&file, text).unwrap();
             assert_eq!(Remembered::read(&file), Remembered::default(), "{text:?}");
         }
+        for number in 0..=MAX_ENTRIES {
+            fonts.set(&format!("Sans{CHARACTER}{number}"), named("/a"));
+        }
+        assert!(fonts.0.len() <= MAX_ENTRIES);
+        assert!(fonts.get("Sans:weight=80").is_some(), "characters go first");
+        fonts.set("Sans:weight=80", None);
+        assert_eq!(fonts.get("Sans:weight=80"), None);
         for number in 0..=MAX_ENTRIES {
             fonts.set(&number.to_string(), named("/a"));
         }

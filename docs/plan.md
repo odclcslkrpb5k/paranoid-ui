@@ -30,8 +30,9 @@ fast, accurate.
   program takes the right fonts at once and remembers them. Nothing tries to notice that fonts were
   installed or settings changed: whatever the reason, a wrong font is there for a second, once. From
   the start of a program to its first line of text, on Xvfb (2026-12-23): 27 ms before and 7.5 now, and
-  46 and 9 on one core. A first screen with a character that the usual font lacks still waits for
-  fontconfig once.
+  46 and 9 on one core. Remembered too: which font has a character that the usual one lacks, by the
+  characters that had a program look for one, and the font for emoji. A character that no font has is asked
+  for at each start. A line with a Chinese character and an emoji: 33 ms before, 9 now.
 - **The least that works for text.** One glyph per character, whole-pixel advances, hinted. Widths
   equal FreeType's on the strings tested.
 

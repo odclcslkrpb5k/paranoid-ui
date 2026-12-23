@@ -52,7 +52,7 @@ pub use tabs::{TabBar, TabId};
 pub use theme::Theme;
 pub use tray::{Tray, TrayPlan};
 pub use tree::{Id, UiError};
-pub use ui::{EntryId, ToggleId, Ui};
+pub use ui::{EntryId, FrameNews, ToggleId, Ui};
 pub use view::{
     Axis, Buttons, Context, Measure, Painter, Response, Scroll, TextStyle, View, ViewEvent,
 };

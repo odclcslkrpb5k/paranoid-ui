@@ -21,7 +21,7 @@ use crate::program::{App, Moment, Opening, Order, Program, WindowId};
 use crate::theme::{CLASSIC, Theme};
 use crate::tray::TrayPlan;
 use crate::tree::UiError;
-use crate::ui::Ui;
+use crate::ui::{FrameNews, Ui};
 
 /// Events taken between two frames, so that a flood of them cannot keep the windows from drawing.
 const EVENTS_PER_FRAME: usize = 256;
@@ -96,6 +96,8 @@ struct Frame {
     /// The size asked for, for a window the user cannot resize.
     fixed: Option<Size>,
     smallest: Size,
+    /// The window has not been told that the server has read its last frame.
+    is_unread: bool,
     popups: Popups,
 }
 
@@ -306,8 +308,14 @@ impl Screen {
             },
         })?;
         let fixed = (!resizable).then_some(size);
-        let frame =
-            Frame { shown, canvas: None, fixed, smallest: min_size, popups: Popups::default() };
+        let frame = Frame {
+            shown,
+            canvas: None,
+            fixed,
+            smallest: min_size,
+            is_unread: false,
+            popups: Popups::default(),
+        };
         self.frames.insert(id, frame);
         Ok(())
     }
@@ -329,8 +337,15 @@ impl Screen {
             display.set_sizes(frame.shown, natural, frame.fixed.map(|fixed| fixed.max(natural)))?;
         }
         display.set_pointer(frame.shown, ui.pointer_shape())?;
+        if frame.is_unread
+            && let Some(at) = display.read_at(frame.shown)
+        {
+            frame.is_unread = false;
+            ui.framed(FrameNews::Read { at });
+        }
         // Until the server has read the last frame, changes gather for the next one.
         if display.ready(frame.shown) {
+            let begun = Instant::now();
             let size = display.size(frame.shown);
             ui.layout(size);
             if let Some(verdict) = ui.drag_again() {
@@ -342,11 +357,22 @@ impl Screen {
                 let damage = ui.paint(&mut canvas);
                 display.present(frame.shown, &canvas, damage)?;
                 frame.canvas = Some(canvas);
+                frame.is_unread = true;
+                let at = Instant::now();
+                let spent = at.saturating_duration_since(begun);
+                ui.framed(FrameNews::Sent { at, spent });
             } else if !display.in_use(frame.shown) {
                 frame.canvas = None;
             }
         }
         frame.popups.show(frame.shown, display, ui)
+    }
+
+    /// Whether the server has read a frame since `draw`, so that the next can be drawn.
+    fn was_read(&self) -> bool {
+        let is_news =
+            |frame: &Frame| frame.is_unread && self.display.read_at(frame.shown).is_some();
+        self.frames.values().any(is_news)
     }
 
     /// Follows the icon in the tray, which comes and goes with the panel, and shows its menu.
@@ -505,13 +531,14 @@ pub fn run<A: App>(
         }
         screen.draw_tray(program.tray())?;
         screen.draw_dragged()?;
-        // A layout may have sent messages.
+        // A layout may have sent messages, and a frame. What they change is still to be drawn.
+        let was_told = program.has_messages();
         program.settle(&mut app, None)?;
         // Asking the server something may have brought events, which would not end `wait`. What they
         // changed is still to be drawn, so there is no sleeping after any.
         let came = take_events(&mut screen, &mut app, &mut program)?;
-        let is_idle = came == 0 && !messages_left && !program.has_orders() && program.is_held();
-        if is_idle && !program.quitting() {
+        let is_done = !was_told && !screen.was_read() && !messages_left && !program.has_orders();
+        if came == 0 && is_done && program.is_held() && !program.quitting() {
             screen.display.wait(program.woken(), program.next_due())?;
         }
     }

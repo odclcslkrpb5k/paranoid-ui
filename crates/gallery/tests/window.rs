@@ -56,6 +56,26 @@ impl Drop for Cache {
     }
 }
 
+/// A screen without a window manager, and its name.
+#[expect(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    reason = "a test helper: a panic is the failure"
+)]
+fn server(extra: &[&str]) -> (Child, String) {
+    let mut server = Command::new("Xvfb")
+        .args(["-displayfd", "1", "-screen", "0", "700x800x24", "-nolisten", "tcp"])
+        .args(extra)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("Xvfb is installed");
+    let mut number = String::new();
+    BufReader::new(server.stdout.take().unwrap()).read_line(&mut number).unwrap();
+    let display = format!(":{}", number.trim());
+    (server, display)
+}
+
 struct Screen {
     /// Its own, so that no test leaves anything with whoever runs it.
     _cache: Cache,
@@ -89,7 +109,6 @@ fn wait_for<T>(what: &str, mut ready: impl FnMut() -> Option<T>) -> T {
 
 #[expect(
     clippy::unwrap_used,
-    clippy::expect_used,
     clippy::indexing_slicing,
     clippy::arithmetic_side_effects,
     reason = "test helpers: a panic is the failure"
@@ -101,16 +120,7 @@ impl Screen {
 
     fn start_with(extra: &[&str], variables: &[(&str, &OsStr)]) -> Self {
         let cache = Cache::new("own");
-        let mut server = Command::new("Xvfb")
-            .args(["-displayfd", "1", "-screen", "0", "700x800x24", "-nolisten", "tcp"])
-            .args(extra)
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .expect("Xvfb is installed");
-        let mut number = String::new();
-        BufReader::new(server.stdout.take().unwrap()).read_line(&mut number).unwrap();
-        let display = format!(":{}", number.trim());
+        let (server, display) = server(extra);
         let (x, screen) = wait_for("the server", || RustConnection::connect(Some(&display)).ok());
         let root = x.setup().roots[screen].root;
         let gallery = Command::new(env!("CARGO_BIN_EXE_paranoid-ui-gallery"))
@@ -686,17 +696,20 @@ fn a_program_starts_with_the_fonts_it_had_last_time() {
     drop(Screen::start_with(&[], &[("XDG_CACHE_HOME", cache.0.as_os_str())]));
     assert!(!cache.file().exists(), "it is written after the first second");
     let screen = Screen::start_with(&[], &[("XDG_CACHE_HOME", cache.0.as_os_str())]);
+    let right = screen.pixels();
     wait_for("what is remembered", || cache.file().exists().then_some(()));
     drop(screen);
     let known = std::fs::read_to_string(cache.file()).unwrap();
-    assert_eq!(known.lines().count(), 5, "a line for each style: {known}");
+    assert_eq!(known.lines().count(), 6, "one for each style, and a Chinese character: {known}");
     // Without fontconfig nothing would start.
     let nowhere = [("XDG_CACHE_HOME", cache.0.as_os_str()), ("PATH", "/nowhere".as_ref())];
-    drop(Screen::start_with(&[], &nowhere));
+    let screen = Screen::start_with(&[], &nowhere);
+    assert!(screen.pixels() == right, "the Chinese is there too");
 }
 
-#[test]
-fn a_font_that_is_another_now_is_put_right() {
+/// Starts with an answer that is wrong in one place, and expects the right one soon.
+#[expect(clippy::unwrap_used, reason = "a test helper: a panic is the failure")]
+fn puts_right(spoil: impl Fn(&str) -> String) {
     let cache = Cache::new("stale");
     let env = [("XDG_CACHE_HOME", cache.0.as_os_str())];
     let screen = Screen::start_with(&[], &env);
@@ -704,12 +717,76 @@ fn a_font_that_is_another_now_is_put_right() {
     wait_for("what is remembered", || cache.file().exists().then_some(()));
     drop(screen);
     let known = std::fs::read_to_string(cache.file()).unwrap();
-    // As wide as the right one: a window that has grown stays as it is.
-    let stale = known.replace("LiberationSans-Regular", "LiberationSans-Italic");
+    let stale = spoil(&known);
     assert_ne!(stale, known);
     std::fs::write(cache.file(), stale).unwrap();
     let screen = Screen::start_with(&[], &env);
     wait_for("the right font", || (screen.pixels() == right).then_some(()));
+    // There may be more: with a wrong font, more characters had to be asked for.
+    let is_back = |now: String| known.lines().all(|line| now.lines().any(|other| other == line));
     let now = || std::fs::read_to_string(cache.file()).unwrap();
-    wait_for("the right answer", || (now() == known).then_some(()));
+    wait_for("the right answer", || is_back(now()).then_some(()));
+}
+
+#[test]
+fn a_font_that_is_another_now_is_put_right() {
+    // As wide as the right one: a window that has grown stays as it is.
+    puts_right(|known| known.replace("LiberationSans-Regular", "LiberationSans-Italic"));
+}
+
+#[test]
+fn a_font_for_a_missing_character_is_put_right() {
+    puts_right(|known| {
+        let spoil = |line: &str| {
+            let is_character = line.contains(":charset=");
+            if is_character {
+                line.replace("cjk-subset.otf", "LiberationSans-Bold.ttf")
+            } else {
+                line.to_owned()
+            }
+        };
+        known.lines().map(|line| spoil(line) + "\n").collect()
+    });
+}
+
+/// What `frames` prints. It ends by itself, if the loop does not sleep over what is still to be drawn.
+#[expect(clippy::unwrap_used, reason = "a test helper: a panic is the failure")]
+fn frames(extra: &[&str], arguments: &[&str]) -> Vec<String> {
+    let (mut server, display) = server(extra);
+    let cache = Cache::new("frames");
+    let mut frames = Command::new(env!("CARGO_BIN_EXE_frames"))
+        .args(arguments)
+        .env("DISPLAY", &display)
+        .env("FONTCONFIG_FILE", FONTS)
+        .env("XDG_CACHE_HOME", &cache.0)
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let begun = Instant::now();
+    let ended = loop {
+        if let Some(status) = frames.try_wait().unwrap() {
+            break status.success();
+        }
+        if begun.elapsed() > Duration::from_secs(8) {
+            frames.kill().unwrap();
+            break false;
+        }
+        sleep(Duration::from_millis(10));
+    };
+    server.kill().unwrap();
+    server.wait().unwrap();
+    let output = frames.wait_with_output().unwrap();
+    let said = String::from_utf8(output.stdout).unwrap();
+    assert!(ended, "it slept: {said}");
+    said.lines().map(|line| line.split(' ').next().unwrap().to_owned()).collect()
+}
+
+#[test]
+fn a_program_hears_of_each_frame_and_draws_what_it_answers() {
+    let heard = frames(&[], &["--read"]);
+    assert_eq!(heard, ["sent", "read"].repeat(20), "in turn");
+    let heard = frames(&[], &[]);
+    assert_eq!(heard.iter().filter(|news| *news == "sent").count(), 20);
+    let heard = frames(&["-extension", "MIT-SHM"], &[]);
+    assert_eq!(heard, ["sent"].repeat(20), "a server elsewhere does not say what it has read");
 }

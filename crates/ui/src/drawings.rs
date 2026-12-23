@@ -77,9 +77,9 @@ impl Fonts for DrawingFonts {
             may.ok().and_then(|_| read(path).ok())
         };
         let emoji = || {
-            let choice = self.faces.as_ref()?.emoji()?;
-            let data = self.emoji.get_or_init(|| load(&choice.path)).as_ref()?;
-            Some(Font { data, index: choice.index })
+            let named = self.faces.as_ref()?.emoji()?;
+            let data = self.emoji.get_or_init(|| load(&named.path)).as_ref()?;
+            Some(Font { data, index: named.index })
         };
         if is_emoji(c) {
             return emoji();

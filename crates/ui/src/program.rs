@@ -1082,6 +1082,11 @@ impl<M: Clone + 'static> Program<M> {
         Ok(())
     }
 
+    /// Whether a window has messages for `settle`.
+    pub(crate) fn has_messages(&self) -> bool {
+        self.windows.iter().any(|entry| entry.ui.has_messages())
+    }
+
     /// Takes what the windows want of the clipboard, and notes what the user did that it answers.
     fn collect_asks(&mut self) {
         for entry in &mut self.windows {

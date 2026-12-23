@@ -76,6 +76,8 @@ inks_are_inverted|tests|FAIL .*inks_are_shown_as_colours
 gif_stands_elsewhere|tests|FAIL .*an_image_on_a_part_of_the_screen
 badges_without_words|tests|FAIL .*the_words_of_a_badge_are_there
 wrong_font_stays|tests|FAIL .*a_font_that_is_another_now_is_put_right
+character_always_asked|tests|FAIL .*a_program_starts_with_the_fonts
+answered_frame_waits|tests|FAIL .*a_program_hears_of_each_frame
 fonts_not_remembered|tests|FAIL .*(a_program_starts_with_the_fonts|a_font_that_is_another)
 popup_keys_go_astray|tests|FAIL .*a_popup_window_is_typed_in
 window_stays_too_small|tests|FAIL .*a_window_grows_when_its_widgets_need
