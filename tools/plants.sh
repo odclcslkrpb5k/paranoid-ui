@@ -86,7 +86,7 @@ plant_photos_lie_on_their_side() { sed -i 's/6 => (y, bottom.saturating_sub(x)),
 plant_inks_are_inverted() { sed -i 's/info.adobe_transform.is_some();/info.adobe_transform.is_none();/' crates/image/src/file.rs; }
 plant_gif_stands_elsewhere() { sed -i 's/row.iter_mut().skip(left).zip(from)/row.iter_mut().skip(left.max(9)).zip(from)/' crates/image/src/file.rs; }
 plant_badges_without_words() { sed -i 's/        let Typeface { data, index, .. } = self.face(query)?;/        let Typeface { data, index, .. } = self.face(query).filter(|_| query.width == 0)?;/' crates/ui/src/drawings.rs; }
-plant_wrong_font_stays() { sed -i 's/is_other |= recalled.is_some() && recalled != named;/is_other |= recalled.is_some() \&\& named.is_none();/' crates/ui/src/fonts.rs; }
+plant_wrong_font_stays() { sed -i 's/changed.store(true, Ordering::Release);/changed.store(false, Ordering::Release);/' crates/ui/src/app.rs; }
 plant_character_always_asked() { sed -i 's/(!self.given.contains(named) && is_file/(self.given.contains(named) \&\& is_file/' crates/ui/src/fonts.rs; }
 plant_answered_frame_waits() { sed -i 's/let was_told = program.has_messages();/let was_told = program.has_messages() \&\& program.has_orders();/' crates/ui/src/app.rs; }
 plant_fonts_not_remembered() { sed -i 's/        if now != before {/        if now == before {/' crates/ui/src/fonts.rs; }
