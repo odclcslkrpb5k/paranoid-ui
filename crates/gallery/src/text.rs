@@ -3,8 +3,8 @@
 use std::time::Duration;
 
 use paranoid_ui::{
-    Align, Color, Context, Family, Layout, Mark, Measure, MouseButton, Painter, Point, Pointer,
-    Rect, Response, RichText, Scroll, Size, TextFace, TextSize, View, ViewEvent,
+    Align, Color, Context, Family, Image, ImageFile, Layout, Mark, Measure, MouseButton, Painter,
+    Point, Pointer, Rect, Response, RichText, Scroll, Size, TextFace, TextSize, View, ViewEvent,
 };
 
 use crate::Message;
@@ -24,6 +24,8 @@ pub(crate) struct Document {
     size: Size,
     height: i32,
     position: i64,
+    /// The picture in the text.
+    badge: Option<Image>,
     /// Where the selection was begun, and where it ends now: the part, and the byte in it.
     selection: Option<(Place, Place)>,
     /// The left button is down, and where it went down.
@@ -31,6 +33,9 @@ pub(crate) struct Document {
 }
 
 type Place = (usize, usize);
+
+/// The room for the picture, which is half as large again as it is by itself.
+const BADGE: Size = Size::new(135, 30);
 
 /// How often the document moves on while the pointer is held outside it, and by how much.
 const EVERY: Duration = Duration::from_millis(30);
@@ -67,7 +72,7 @@ fn texts(size: TextSize, ink: Color, paper: Color) -> [RichText; 4] {
         .mark(of(body, "code()"), Mark::Family(Family::Mono))
         .mark(of(body, "code()"), Mark::Behind(faint))
         .mark(of(body, LINK), Mark::Underline)
-        .mark(of(body, "\u{fffc}"), Mark::Room(Size::new(30, 24)));
+        .mark(of(body, "\u{fffc}"), Mark::Room(BADGE));
     [
         new(title).mark(0..title.len(), Mark::Bold).mark(0..title.len(), Mark::Scale(200)),
         small(small(body_text, sub, -3), digit, 5),
@@ -143,6 +148,10 @@ impl View<Message> for Document {
             top = top.saturating_add(height).saturating_add(GAP);
         }
         self.height = top;
+        // A program with pictures from anywhere reads them on a thread.
+        let file = ImageFile::new(include_bytes!("../../../fixtures/images/badge.svg"));
+        let read = file.and_then(|file| file.read(BADGE, &text.typefaces().for_drawings()));
+        self.badge = read.ok().map(|read| read.image);
         Response::none()
     }
 
@@ -223,7 +232,10 @@ impl View<Message> for Document {
             }
             painter.layout(at, layout);
             for (_, room) in layout.rooms() {
-                painter.fill(room.moved(at.x, at.y), cx.theme.selected);
+                if let Some(badge) = &self.badge {
+                    let room = room.moved(at.x, at.y);
+                    painter.image(Point::new(room.x(), room.y()), badge);
+                }
             }
         }
     }

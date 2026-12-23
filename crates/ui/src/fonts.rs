@@ -18,6 +18,8 @@ use paranoid_ui_text::{
     TextFace, TextSize, lay_out,
 };
 
+use crate::drawings::DrawingFonts;
+
 /// Regular for most text, bold for buttons, italic for what is disabled, and bold italic for an
 /// application's own drawing.
 #[derive(Debug)]
@@ -229,13 +231,13 @@ struct Files {
 
 /// A font file, and what else fontconfig would use for characters it lacks.
 #[derive(Clone, Debug)]
-struct Typeface {
-    data: Arc<[u8]>,
-    index: u32,
-    others: Arc<[Choice]>,
+pub(crate) struct Typeface {
+    pub(crate) data: Arc<[u8]>,
+    pub(crate) index: u32,
+    pub(crate) others: Arc<[Choice]>,
 }
 
-const fn slot(family: Family, (bold, italic): (bool, bool)) -> usize {
+pub(crate) const fn slot(family: Family, (bold, italic): (bool, bool)) -> usize {
     let family = match family {
         Family::Interface => 0,
         Family::Sans => 4,
@@ -252,7 +254,7 @@ const fn slot(family: Family, (bold, italic): (bool, bool)) -> usize {
 }
 
 impl Typefaces {
-    fn from_files(files: FontFiles<'_>, size: TextSize) -> Self {
+    pub(crate) fn from_files(files: FontFiles<'_>, size: TextSize) -> Self {
         let FontFiles { regular, bold, italic, bold_italic } = files;
         let faces = [regular, bold, italic, bold_italic].map(|data| Typeface {
             data: data.into(),
@@ -318,7 +320,7 @@ impl Typefaces {
 
     /// The font with emoji that fontconfig would take. Asked with the first emoji shown: most programs
     /// never show one.
-    fn emoji(&self) -> Option<&Choice> {
+    pub(crate) fn emoji(&self) -> Option<&Choice> {
         let find = || {
             let output = fc_match("emoji").and_then(Child::wait_with_output).ok()?;
             let choices = choices(&String::from_utf8_lossy(&output.stdout));
@@ -327,12 +329,25 @@ impl Typefaces {
         self.0.emoji.get_or_init(find).as_ref()
     }
 
+    /// The files again, for the text of SVG drawings.
+    #[must_use]
+    pub fn for_drawings(&self) -> DrawingFonts {
+        DrawingFonts::new(self.clone())
+    }
+
+    /// The file of a style, or of the regular one if that cannot be had.
+    pub(crate) fn face(&self, family: Family, style: (bool, bool)) -> Option<&Typeface> {
+        let face = |family, style| self.known(family, style)?.as_ref().ok();
+        face(family, style).or_else(|| face(Family::Interface, (false, false)))
+    }
+
+    fn known(&self, family: Family, style: (bool, bool)) -> Option<&Result<Typeface, FontsError>> {
+        let place = self.0.known.get(slot(family, style))?;
+        Some(place.get_or_init(|| read_answer(self.ask(family, style))))
+    }
+
     fn open(&self, face: TextFace) -> Result<Font, FontsError> {
-        let style = (face.bold, face.italic);
-        let known = self.0.known.get(slot(face.family, style));
-        let known =
-            known.map(|place| place.get_or_init(|| read_answer(self.ask(face.family, style))));
-        let Some(known) = known else {
+        let Some(known) = self.known(face.family, (face.bold, face.italic)) else {
             return Err(FontsError::NotFound(String::from("there is no such style")));
         };
         let Typeface { data, index, others } = known.as_ref().map_err(FontsError::again)?;
@@ -451,11 +466,18 @@ fn next_generation() -> u64 {
 
 /// A font fontconfig would use, and the ranges of characters it has.
 #[derive(Debug, PartialEq, Eq)]
-struct Choice {
-    index: u32,
-    path: PathBuf,
+pub(crate) struct Choice {
+    pub(crate) index: u32,
+    pub(crate) path: PathBuf,
     in_color: bool,
     characters: Vec<(u32, u32)>,
+}
+
+impl Choice {
+    pub(crate) fn has(&self, c: char) -> bool {
+        let c = u32::from(c);
+        self.characters.iter().any(|&(first, last)| (first..=last).contains(&c))
+    }
 }
 
 /// Reads what `fc-match` printed, best choice first. A line that cannot be read is no choice.
@@ -477,7 +499,7 @@ fn choices(answer: &str) -> Vec<Choice> {
 }
 
 /// Reads a whole font file, or as much of it as shows that it is too large.
-fn read(path: &Path) -> std::io::Result<Vec<u8>> {
+pub(crate) fn read(path: &Path) -> std::io::Result<Vec<u8>> {
     let limit = u64::try_from(MAX_FONT_BYTES).unwrap_or(u64::MAX).saturating_add(1);
     let mut data = Vec::new();
     File::open(path)?.take(limit).read_to_end(&mut data)?;
@@ -517,11 +539,7 @@ fn open(choice: &Choice) -> Option<(Box<dyn Source>, u32)> {
 
 impl Fallback for Others {
     fn find(&mut self, c: char) -> Option<(Box<dyn Source>, u32)> {
-        let c = u32::from(c);
-        let has = |(at, choice): &(usize, &Choice)| {
-            let has = choice.characters.iter().any(|&(first, last)| (first..=last).contains(&c));
-            has && !self.given.contains(at)
-        };
+        let has = |(at, choice): &(usize, &Choice)| choice.has(c) && !self.given.contains(at);
         let (at, choice) = self.choices.iter().enumerate().find(has)?;
         // Given once: the font keeps it, and a file that cannot be read is not tried again.
         self.given.insert(at);

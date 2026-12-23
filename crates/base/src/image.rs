@@ -57,15 +57,27 @@ impl Image {
             (scaled(w, room_h, h), room_h.max(1))
         };
         let side = |n: i64| i32::try_from(n).unwrap_or(1);
-        let count = |n: i64| usize::try_from(n).unwrap_or(1);
-        let (across, down) = (spans(count(w), count(new_w)), spans(count(h), count(new_h)));
+        self.shrunk(Size::new(side(new_w), side(new_h)))
+    }
+
+    /// The image made smaller to just this size, whatever that does to its shape. A side that it is to
+    /// have more of stays as it is.
+    #[must_use]
+    pub fn shrunk(&self, size: Size) -> Self {
+        let size = Size::new(size.w().min(self.size.w()), size.h().min(self.size.h()));
+        if size == self.size {
+            return self.clone();
+        }
+        let count = |n: i32| usize::try_from(n).unwrap_or(0);
+        let across = spans(count(self.size.w()), count(size.w()));
+        let down = spans(count(self.size.h()), count(size.h()));
         let mut pixels = Vec::with_capacity(across.len().saturating_mul(down.len()));
         for rows in &down {
             for columns in &across {
                 pixels.push(self.mean(rows, columns));
             }
         }
-        Self { size: Size::new(side(new_w), side(new_h)), width: across.len(), pixels }
+        Self { size, width: across.len(), pixels }
     }
 
     /// The mean colour of some rows and columns, each with its weight. A clear pixel has none to
@@ -159,6 +171,8 @@ mod tests {
         assert_eq!(size(300, 1, (10, 10)), Size::new(10, 1));
         assert_eq!(size(5, 5, (0, 3)), Size::new(1, 1));
         assert_eq!(size(0, 0, (0, 0)), Size::new(0, 0));
+        let exact = image(4, 2, vec![[1; 4]; 8]).shrunk(Size::new(1, 9));
+        assert_eq!(exact, image(1, 2, vec![[1; 4]; 2]));
     }
 
     proptest! {

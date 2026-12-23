@@ -21,7 +21,7 @@ fast, accurate.
   be a parser to defend, and nobody has asked for one.
 - **Input that another program made up is ignored.** X11 marks events sent with `SendEvent`. XTEST
   cannot be told from a real device; a program that can use it owns the session anyway.
-- **Images come through paranoid-codecs** (owner, 2026-12-22). It has PNG, JPEG and GIF. A format it
+- **Images come through paranoid-codecs** (owner, 2026-12-22). It has PNG, JPEG, GIF and SVG. A format it
   lacks is built there before anything here reads it. Icon themes are the first test: PNG icons
   first, with a small built-in set where a theme has none; the SVG codec later (owner, 2026-12-22).
 - **The least that works for text.** One glyph per character, whole-pixel advances, hinted. Widths
@@ -98,13 +98,11 @@ Its session's requirements, in [quoin.md](quoin.md), set the order.
 - **M4, Jackstay, done:** number fields, grids, a ready list, popup windows opened by a key from
   anywhere, an icon in the tray ([windows.md](windows.md)). Written from its code of 2026-12-21; its
   session has not reviewed them.
-- **M5, Galley, in part:** text of mixed styles that wraps and can be selected
-  ([view.md](view.md)), and a file dialog ([windows.md](windows.md)). Its session reviewed the plan of
-  these (2026-12-22). Before Galley can move it needs, by its own count of 23 READMEs, SVG
-  (most of their pictures are badges) and JPEG soon after. paranoid-codecs has both, with GIF (looked at
-  5fed258, 2026-12-23): what is missing is their use in `crates/image`. Emoji in colour and dead keys are
-  done. Only fonts with PNG pictures are read: one that paints them from outlines (`COLR`, which some
-  systems ship) or holds them as Apple does (`sbix`) shows as if it were not there.
+- **M5, Galley, done:** text of mixed styles that wraps and can be selected ([view.md](view.md)), and a
+  file dialog ([windows.md](windows.md)). Its session reviewed the plan of these (2026-12-22). All that
+  its session named as missing is here: SVG, JPEG, GIF, emoji in colour and dead keys. Only fonts with
+  PNG pictures are read: one that paints them from outlines (`COLR`, which some systems ship) or holds
+  them as Apple does (`sbix`) shows as if it were not there.
 
 ## Known gaps
 

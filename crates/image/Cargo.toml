@@ -8,8 +8,15 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+paranoid-gif.workspace = true
+paranoid-jpeg.workspace = true
+paranoid-pixels.workspace = true
 paranoid-png.workspace = true
+paranoid-svg.workspace = true
 paranoid-ui-base.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
 
 [lints]
 workspace = true

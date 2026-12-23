@@ -83,6 +83,27 @@ for the same text and came to the same height; it also shapes the text, which we
 One paragraph of 2 MB takes 75 ms. Texts made to be slow, with a hundred thousand emoji joined to one,
 take no longer than others: they once took seconds.
 
+## Pictures from files
+
+```rust,ignore
+let file = ImageFile::new(&bytes)?;                 // what it is and how large: microseconds
+let room = file.size_in(Size::new(width, i32::MAX)); // the size it will have: lay out with this
+let read = file.read(room, &fonts)?;                // on a thread
+painter.image(at, &read.image);
+```
+
+- **PNG, JPEG, GIF and SVG,** all by paranoid-codecs. The first bytes say which it is, and not the name. Of an
+  animation it is the first image. No WebP, AVIF or HEIF.
+- **Read on a thread.** A photograph of 12 million pixels takes some 60 ms, a badge 5, and a hostile file up
+  to some seconds: work and memory are bounded. `Image` can be sent between threads.
+- **`read` makes a picture as large as the room lets it be.** Photographs are unpacked no larger than that needs
+  and turned upright. Only a drawing is made larger than it is; read it again when its size changes.
+- **`fonts`** is `measure.typefaces().for_drawings()`: keep one for all pictures. A drawing gets the
+  sans-serif or the font with letters of one width, bold and italic, whatever name it asks for.
+- **`is_whole`** is false if the file is damaged, or a drawing needs something unknown. Nothing outside a file
+  is ever read: not what an SVG refers to, by path or by address.
+- **For icons of your own** `from_png` is enough, and refuses what is larger than 2048 pixels.
+
 ## Pointer
 
 - **Points are the view's own,** from its top left corner, whatever its scroll position. They fall

@@ -4,6 +4,7 @@ mod app;
 mod clipboard;
 mod dialog;
 mod drag;
+mod drawings;
 mod entry;
 mod files;
 mod fonts;
@@ -29,6 +30,7 @@ pub use app::{Options, RunError, run};
 pub use clipboard::ClipboardAsk;
 pub use dialog::Dialog;
 pub use drag::{Accept, Drag, DragPlan, Taking, Verdict, Wanted};
+pub use drawings::DrawingFonts;
 pub use files::{FileAnswer, FileDialog, FileEvent, FileRequest};
 pub use fonts::{FontChoice, FontFiles, Fonts, FontsError, Typefaces, Typesetter};
 pub use launch::{Launch, LaunchToken, without_token};
@@ -38,7 +40,9 @@ pub use paranoid_ui_base::{
     Action, Button as MouseButton, Canvas, CanvasError, Color, Desktop, DragEnd, DragOver, Event,
     Got, Image, Key, Modifiers, Offer, Point, Pointer, Rect, Selection, Size, TEXT, Want,
 };
-pub use paranoid_ui_image::{ImageError, from_png};
+pub use paranoid_ui_image::{
+    Format as ImageFormat, ImageError, ImageFile, NoFonts, ReadImage, from_png,
+};
 pub use paranoid_ui_text::{Align, Family, Layout, Mark, RichText, TextFace, TextSize};
 pub use program::{
     App, Ended, KeepAlive, Moment, Opening, Order, Program, Proxy, Window, WindowId,

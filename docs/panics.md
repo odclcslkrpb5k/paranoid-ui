@@ -50,6 +50,9 @@ about a thousand places for one, and `x11rb-protocol` over five hundred. Instead
   `damaged_fonts_never_panic`.
 - **60,000 damaged variants of an emoji font**, tables and pictures: no panic. Its parts are read by the
   same contained parser.
+- **Image files:** 20,000 damaged ones of all four formats, and 13,467 found on a machine: no panic. The
+  codecs have none of their own and are fuzzed where they are made. They are not contained as the font
+  parser is.
 - **`unicode-linebreak`** looks up tables with numbers it worked out itself: tried with every character,
   and with every sequence of four of its 42 kinds of character. No panic.
 - **200,000 random texts with random styles** laid out, drawn and asked about: no panic.

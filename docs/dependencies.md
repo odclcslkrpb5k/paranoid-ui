@@ -12,7 +12,7 @@ of the pinned version for the word; no dependency has been audited line by line.
 | `yoke`, `stable_deref_trait`, `smallvec`, `once_cell`, `foldhash` | Come with `read-fonts` | Yes: 90, 28, 83, 47 and 10 lines |
 | `zerofrom` | Comes with `yoke` | None found |
 | `bitflags`, `gethostname` | Come with `rustix` and `x11rb` | 2 lines each |
-| `paranoid-png`, `-inflate`, `-pixels` | PNG files, by the owner's rule | Forbidden in all three |
+| `paranoid-png`, `-jpeg`, `-gif`, `-svg`, and what they need: `-inflate`, `-lzw`, `-pixels`, `-xml`, `-vector`, `-font`, `-unicode` | Image files, by the owner's rule | Forbidden in all |
 | `unicode-segmentation` | Where a caret may stand | Denied |
 | `unicode-linebreak` | Where a line may break (UAX 14, Unicode 15) | None found |
 | `x11rb` | The X protocol without Xlib | Forbidden, as its `allow-unsafe-code` is off |

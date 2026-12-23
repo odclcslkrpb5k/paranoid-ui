@@ -111,7 +111,8 @@ const PRESENTED: [(char, char); 75] = [
 ];
 
 /// Whether this character by itself is an emoji and no sign of text.
-pub(crate) fn is_presented(c: char) -> bool {
+#[must_use]
+pub fn is_presented(c: char) -> bool {
     let at = PRESENTED.partition_point(|&(_, last)| last < c);
     PRESENTED.get(at).is_some_and(|&(first, _)| first <= c)
 }
