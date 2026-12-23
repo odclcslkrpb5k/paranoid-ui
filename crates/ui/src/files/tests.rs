@@ -34,10 +34,16 @@ pub(super) struct Folder(pub(super) PathBuf);
 impl Folder {
     pub(super) fn new() -> Self {
         static NEXT: AtomicU32 = AtomicU32::new(0);
-        let number = NEXT.fetch_add(1, Ordering::Relaxed);
-        let name = format!("paranoid-ui-files-{}-{number}", std::process::id());
-        let path = std::env::temp_dir().join(name);
-        fs::create_dir(&path).unwrap();
+        // A run that was stopped leaves its folders, and its number is given out again some day.
+        let path = loop {
+            let number = NEXT.fetch_add(1, Ordering::Relaxed);
+            let name = format!("paranoid-ui-files-{}-{number}", std::process::id());
+            let path = std::env::temp_dir().join(name);
+            match fs::create_dir(&path) {
+                Ok(()) => break path,
+                Err(why) => assert_eq!(why.kind(), std::io::ErrorKind::AlreadyExists),
+            }
+        };
         Self(path)
     }
 }
@@ -94,7 +100,21 @@ struct Desk {
     parent: WindowId,
     /// Where the user's own things are.
     user: Records,
-    _home: Option<Folder>,
+    /// Removed once the desk is gone.
+    home: Option<Folder>,
+}
+
+/// What is still being written would make the folder again after it was removed.
+impl Drop for Desk {
+    fn drop(&mut self) {
+        for window in self.program.windows() {
+            self.program.close(window);
+        }
+        let start = Instant::now();
+        while self.program.is_held() && start.elapsed() < PATIENCE {
+            std::thread::yield_now();
+        }
+    }
 }
 
 /// A user with a home and nothing in it.
@@ -112,8 +132,9 @@ fn user(home: &Folder) -> Records {
 impl Desk {
     fn new(request: FileRequest) -> Self {
         let home = Folder::new();
-        let desk = Self::of(request, user(&home));
-        Self { _home: Some(home), ..desk }
+        let mut desk = Self::of(request, user(&home));
+        desk.home = Some(home);
+        desk
     }
 
     fn of(request: FileRequest, user: Records) -> Self {
@@ -122,13 +143,8 @@ impl Desk {
         let parent = program.open(Window::new("Parent"), |_| Ok(())).unwrap().unwrap().0;
         let request = request.follows(parent);
         let dialog = request.start_with(&mut program, |event| event, user.clone()).unwrap();
-        let mut desk = Self {
-            program,
-            app: Asking { dialog, answers: Vec::new() },
-            parent,
-            user,
-            _home: None,
-        };
+        let mut desk =
+            Self { program, app: Asking { dialog, answers: Vec::new() }, parent, user, home: None };
         desk.wait_for(|desk| {
             !desk.app.dialog.as_ref().unwrap().listing.folder.as_os_str().is_empty()
         });
