@@ -27,7 +27,7 @@ paranoid-ui::drag 9
 paranoid-ui::forms 11
 paranoid-ui::launch 3
 paranoid-ui::menu 16
-paranoid-ui::program 15
+paranoid-ui::program 16
 paranoid-ui::rich 2
 paranoid-ui::select 8
 paranoid-ui::tabs 12

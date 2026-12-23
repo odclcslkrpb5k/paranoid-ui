@@ -99,6 +99,7 @@ Chosen here, for the owner to confirm:
   `Panel`, the gate.
 The first application is Quoin, a file manager moving from C and GTK 3 to Rust (owner, 2026-12-22).
 Its session's requirements, in [quoin.md](quoin.md), set the order.
+Answers to what Jackstay, a clipboard history, asked for its own move are in [jackstay.md](jackstay.md).
 
 - **M2, a file view, done:** the drawn view with its scrollbar, PNG images, font fallback, widths of
   100,000 names, timers, menus within menus, the clipboard.

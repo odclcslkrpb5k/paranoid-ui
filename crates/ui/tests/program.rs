@@ -6,8 +6,8 @@ use std::thread;
 use paranoid_ui::theme::CLASSIC;
 use paranoid_ui::{
     App, Button, ClipboardAsk, Dialog, Ended, Entry, Event, FontFiles, Fonts, Got, Key, Label,
-    Modifiers, Moment, MouseButton, Offer, Opening, Order, Point, Program, Size, TEXT, TextSize,
-    UiError, Want, Window, WindowId,
+    List, ListRow, Modifiers, Moment, MouseButton, Offer, Opening, Order, Point, Program, Size,
+    TEXT, TextSize, UiError, Want, Window, WindowId,
 };
 
 const FILES: FontFiles<'static> = FontFiles {
@@ -28,6 +28,8 @@ enum Message {
     Paste,
     Pasted(Got),
     Quit,
+    /// What `on_key` saw.
+    Saw(Key, Modifiers),
 }
 
 /// Notes what it hears, from which window and with what the user did.
@@ -64,7 +66,7 @@ impl App for Log {
                 program.open(Window::new("Save Pasted"), |_| Ok(()))?;
             }
             Message::Quit => program.quit(),
-            Message::Note(_) | Message::Closed => {}
+            Message::Note(_) | Message::Closed | Message::Saw(..) => {}
         }
         Ok(())
     }
@@ -429,4 +431,46 @@ fn enter_presses_the_default_button_from_a_field_that_has_no_use_for_it() {
     let (id, _) = desk.program.open(Window::new("x"), field(entry)).unwrap().unwrap();
     desk.key(id, Key::Enter);
     assert_eq!(desk.heard(), [(Some(id), Message::Note("entry"))]);
+}
+
+/// A history opened by a hotkey, as docs/jackstay.md promises it: the search field has the keyboard, and
+/// everything that steers the list still reaches the application.
+#[test]
+fn a_popup_with_a_search_field_leaves_the_application_its_keys() {
+    const LIST: Size = Size::new(500, 420);
+    let (mut desk, ctrl) = (Desk::new(), Modifiers { ctrl: true, ..PLAIN });
+    let alt = Modifiers { alt: true, ..PLAIN };
+    let build = |rows: usize| {
+        move |ui: &mut paranoid_ui::Ui<Message>| {
+            let search = ui.add(ui.root(), Entry::new().hint("Search"))?;
+            let list = ui.add_view(ui.root(), List::new().driven(), LIST)?;
+            let row = |number| ListRow::new(format!("Entry {number}")).detail("12 B");
+            ui.update_view(list, |list| list.set_rows((0..rows).map(row).collect()))?;
+            ui.add(ui.root(), Button::new("Clear", Message::Note("clear")).letter('c'))?;
+            ui.on_key(|key, held| Some(Message::Saw(key, held)));
+            ui.focus(search)?;
+            Ok(search)
+        }
+    };
+    let popup = || Window::new("History").popup();
+    let (empty, _) = desk.program.open(popup(), build(0)).unwrap().unwrap();
+    let small = desk.program.window(empty).unwrap().natural_size();
+    let (id, search) = desk.program.open(popup(), build(100)).unwrap().unwrap();
+    assert_eq!(desk.program.window(id).unwrap().natural_size(), small, "however many rows");
+    desk.log.0.clear();
+    let mut press = |key, held| {
+        desk.program.event(&mut desk.log, id, Event::Key(key, held), None).unwrap();
+        desk.log.0.pop().map(|(_, message, _)| message)
+    };
+    for key in [Key::Up, Key::Down, Key::PageUp, Key::PageDown, Key::Enter, Key::Escape] {
+        assert_eq!(press(key, PLAIN), Some(Message::Saw(key, PLAIN)));
+    }
+    for letter in ['p', 'd'] {
+        assert_eq!(press(Key::Char(letter), ctrl), Some(Message::Saw(Key::Char(letter), ctrl)));
+    }
+    assert_eq!(press(Key::Char('x'), PLAIN), None, "that is for the field");
+    assert_eq!(press(Key::Char('c'), alt), Some(Message::Note("clear")));
+    let saw = Message::Saw(Key::Char('y'), PLAIN);
+    assert_eq!(press(Key::Char('y'), PLAIN), Some(saw), "the button has the keyboard now");
+    assert_eq!(desk.program.window(id).unwrap().get(search).unwrap().text(), "x");
 }
