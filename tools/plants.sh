@@ -37,7 +37,7 @@ plant_secret_printed() { sed -i 's/if self.secret { "(secret)" }/if self.text().
 plant_made_up_input_believed() { sed -i 's/let made_up = event.sent_event();/let made_up = event.sent_event() \&\& event.response_type() == 0;/' "$window"; }
 plant_broken_example() { sed -i 's/^    App, Button, Entry, Id, Label, Options, Program/    Absent, App, Button, Entry, Id, Label, Options, Program/' crates/ui/README.md; }
 plant_theme_ignored() { sed -i 's/canvas.fill(damage, theme.face);/canvas.fill(damage, crate::theme::CLASSIC.face);/' "$ui"; }
-plant_picture_never_fades() { sed -i 's/blend(target, Color::rgb(r, g, b), mix(a, 0, alpha));/blend(target, Color::rgb(r, g, b), a.min(alpha.max(a)));/' "$canvas"; }
+plant_picture_never_fades() { sed -i 's/mix(a, 0, alpha));/mix(a, a, alpha));/' "$canvas"; }
 plant_scrollbar_not_redrawn() { sed -i 's/self.damage = self.damage.union(bar.rect);/self.damage = self.damage.union(bar.rect.inset(9));/' "$host"; }
 plant_view_let_go_early() { sed -i 's/^        if !self.down.any() {/        if !self.down.left {/' "$host"; }
 plant_layout_never_told_of_look() { sed -i 's/let wanted = (\*rect, self.look);/let wanted = (*rect, 0);/' "$host"; }
