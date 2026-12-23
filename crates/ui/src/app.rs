@@ -2,6 +2,8 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 use paranoid_ui_base::{Canvas, CanvasError, Desktop, Event, Got, Image, Rect, Size};
@@ -118,6 +120,8 @@ struct Screen {
     /// What follows the pointer in a drag, with whether it has to be drawn.
     dragged: Option<(Shown, Canvas, bool)>,
     /// Tokens for the program, by the number it asked under.
+    /// Set by the thread that checks the fonts, when they are others now.
+    fonts_changed: Arc<AtomicBool>,
     tokens: Vec<(u64, String)>,
 }
 
@@ -256,10 +260,29 @@ impl Screen {
         let chosen = self.font.clone().unwrap_or_else(|| FontChoice::of_desktop(desktop));
         if chosen != self.chosen {
             // With a font that cannot be had, the program keeps the one it has.
-            if let Ok(fonts) = Fonts::system(&chosen.family, chosen.size) {
+            if let Ok(fonts) = Fonts::remembered(&chosen.family, chosen.size) {
                 program.set_fonts(fonts);
+                self.check_fonts(program);
             }
             self.chosen = chosen;
+        }
+    }
+
+    /// Finds out in a while whether the fonts are still those that fontconfig names.
+    fn check_fonts<M: Clone + 'static>(&self, program: &Program<M>) {
+        let (changed, wake) = (Arc::clone(&self.fonts_changed), program.waker());
+        program.typefaces().check(move || {
+            changed.store(true, Ordering::Release);
+            wake();
+        });
+    }
+
+    /// Takes the right fonts in place of the remembered ones, if a check has found that they differ.
+    fn correct_fonts<M: Clone + 'static>(&self, program: &mut Program<M>) {
+        if self.fonts_changed.swap(false, Ordering::Acquire)
+            && let Ok(fonts) = Fonts::system(&self.chosen.family, self.chosen.size)
+        {
+            program.set_fonts(fonts);
         }
     }
 
@@ -430,7 +453,7 @@ pub fn run<A: App>(
     }
     let desktop = display.desktop()?;
     let chosen = font.clone().unwrap_or_else(|| FontChoice::of_desktop(&desktop));
-    let fonts = Fonts::system(&chosen.family, chosen.size)?;
+    let fonts = Fonts::remembered(&chosen.family, chosen.size)?;
     let mut program = Program::new(fonts, theme).map_err(RunError::Wake)?;
     program.set_desktop(&desktop);
     let mut screen = Screen {
@@ -444,14 +467,17 @@ pub fn run<A: App>(
         reads: BTreeMap::new(),
         last_read: 0,
         dragged: None,
+        fonts_changed: Arc::default(),
         tokens: Vec::new(),
     };
     let mut app = start(&mut program)?;
     program.settle(&mut app, None)?;
     let mut last = Instant::now();
+    screen.check_fonts(&program);
     loop {
         // Before anything is asked: what is sent after that leaves a byte to wake for.
         program.drain().map_err(RunError::Wake)?;
+        screen.correct_fonts(&mut program);
         let was_held = program.is_held();
         let now = Instant::now();
         program.advance(&mut app, now.saturating_duration_since(last))?;

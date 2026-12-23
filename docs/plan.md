@@ -24,6 +24,14 @@ fast, accurate.
 - **Images come through paranoid-codecs** (owner, 2026-12-22). It has PNG, JPEG, GIF and SVG. A format it
   lacks is built there before anything here reads it. Icon themes are the first test: PNG icons
   first, with a small built-in set where a theme has none; the SVG codec later (owner, 2026-12-22).
+- **Fonts are remembered, and always checked.** Asking fontconfig takes a process, and 15 to 45 ms before
+  the first window. So a program starts with the fonts that were named last time
+  (`~/.cache/paranoid-ui/fonts`), and a second later a thread asks again. If the answer is another, the
+  program takes the right fonts at once and remembers them. Nothing tries to notice that fonts were
+  installed or settings changed: whatever the reason, a wrong font is there for a second, once. From
+  the start of a program to its first line of text, on Xvfb (2026-12-23): 27 ms before and 7.5 now, and
+  46 and 9 on one core. A first screen with a character that the usual font lacks still waits for
+  fontconfig once.
 - **The least that works for text.** One glyph per character, whole-pixel advances, hinted. Widths
   equal FreeType's on the strings tested.
 

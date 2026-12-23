@@ -10,7 +10,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::time::Duration;
 
 use paranoid_ui_base::{Canvas, Desktop, Point};
 use paranoid_ui_text::{
@@ -19,6 +20,7 @@ use paranoid_ui_text::{
 };
 
 use crate::drawings::DrawingFonts;
+use crate::remembered::{self, Named, Remembered};
 
 /// Regular for most text, bold for buttons, italic for what is disabled, and bold italic for an
 /// application's own drawing.
@@ -187,7 +189,15 @@ impl Fonts {
     /// # Errors
     /// When fontconfig is not installed, or the font it names first cannot be read.
     pub fn system(family: &str, size: TextSize) -> Result<Self, FontsError> {
-        Self::of(Typefaces::system(family, size))
+        Self::of(Typefaces::system(family, size, None))
+    }
+
+    /// The same with the fonts that fontconfig named the last time, if that is known: `Typefaces::check`
+    /// then has to find out whether it still does.
+    pub(crate) fn remembered(family: &str, size: TextSize) -> Result<Self, FontsError> {
+        let fonts = remembered::place().map(|place| Remembered::read(&place));
+        // A remembered file may be a font no more.
+        Self::of(Typefaces::system(family, size, fonts)).or_else(|_| Self::system(family, size))
     }
 
     fn of(typefaces: Typefaces) -> Result<Self, FontsError> {
@@ -227,14 +237,57 @@ struct Files {
     known: [OnceLock<Result<Typeface, FontsError>>; 12],
     /// The font with emoji in colour, if there is one.
     emoji: OnceLock<Option<Choice>>,
+    /// The answers of the last time, if they are used.
+    remembered: Option<Remembered>,
+    /// Styles that were used and not yet compared with what fontconfig says now.
+    unchecked: Mutex<Vec<(Family, (bool, bool))>>,
+    /// Called when a font in use is not the right one any more. Once this is there, checks are made.
+    on_change: OnceLock<OnChange>,
 }
+
+struct OnChange(Box<dyn Fn() + Send + Sync>);
+
+impl fmt::Debug for OnChange {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("OnChange")
+    }
+}
+
+/// How long the fonts in use wait to be checked. By then the first window is there, and what it needs
+/// first has been done.
+const CHECK_AFTER: Duration = Duration::from_secs(1);
 
 /// A font file, and what else fontconfig would use for characters it lacks.
 #[derive(Clone, Debug)]
 pub(crate) struct Typeface {
     pub(crate) data: Arc<[u8]>,
     pub(crate) index: u32,
-    pub(crate) others: Arc<[Choice]>,
+    path: PathBuf,
+    pub(crate) others: Arc<Further>,
+}
+
+/// Fontconfig's answer for a style.
+#[derive(Debug, Default)]
+struct Answer {
+    /// The font it names first. `None` if it could not be asked.
+    first: Option<Named>,
+    others: Vec<Choice>,
+}
+
+/// The fonts that fontconfig would use after the first.
+#[derive(Debug, Default)]
+pub(crate) struct Further {
+    pattern: String,
+    /// The first was remembered, and may be another now: only the answer says.
+    is_remembered: bool,
+    /// Asked for when it is needed, if the first was remembered.
+    answer: OnceLock<Answer>,
+}
+
+impl Further {
+    pub(crate) fn get(&self) -> &[Choice] {
+        &self.answer.get_or_init(|| answer(fc_match(&self.pattern)).unwrap_or_default()).others
+    }
 }
 
 pub(crate) const fn slot(family: Family, (bold, italic): (bool, bool)) -> usize {
@@ -253,13 +306,31 @@ pub(crate) const fn slot(family: Family, (bold, italic): (bool, bool)) -> usize 
     usize::saturating_add(family, style)
 }
 
+impl Files {
+    fn new(family: String, size: TextSize, remembered: Option<Remembered>) -> Self {
+        Self {
+            family,
+            size,
+            known: Default::default(),
+            emoji: OnceLock::new(),
+            remembered,
+            unchecked: Mutex::default(),
+            on_change: OnceLock::new(),
+        }
+    }
+}
+
 impl Typefaces {
     pub(crate) fn from_files(files: FontFiles<'_>, size: TextSize) -> Self {
         let FontFiles { regular, bold, italic, bold_italic } = files;
         let faces = [regular, bold, italic, bold_italic].map(|data| Typeface {
             data: data.into(),
             index: 0,
-            others: Arc::default(),
+            path: PathBuf::new(),
+            others: Arc::new(Further {
+                answer: OnceLock::from(Answer::default()),
+                ..Further::default()
+            }),
         });
         let known: [OnceLock<_>; 12] = Default::default();
         for family in FAMILIES {
@@ -269,19 +340,13 @@ impl Typefaces {
                 }
             }
         }
-        let emoji = OnceLock::from(None);
-        Self(Arc::new(Files { family: String::new(), size, known, emoji }))
+        let files = Files::new(String::new(), size, None);
+        Self(Arc::new(Files { known, emoji: OnceLock::from(None), ..files }))
     }
 
-    fn system(family: &str, size: TextSize) -> Self {
-        // These four mean something else in a fontconfig pattern.
-        let family = family.chars().filter(|c| !r"\:-,".contains(*c)).collect();
-        let faces = Self(Arc::new(Files {
-            family,
-            size,
-            known: Default::default(),
-            emoji: OnceLock::new(),
-        }));
+    fn system(family: &str, size: TextSize, remembered: Option<Remembered>) -> Self {
+        let family = escaped(family);
+        let faces = Self(Arc::new(Files::new(family, size, remembered)));
         faces.load(Family::Interface);
         faces
     }
@@ -295,27 +360,129 @@ impl Typefaces {
     /// Reads the four styles of a family, if that has not been done. A program that will need them for
     /// its first frame has a thread do this, or does it while something else is waited for.
     pub fn load(&self, family: Family) {
-        // Started together, for fontconfig takes the longest.
-        let asked: Vec<_> = STYLES_OF_ONE
-            .into_iter()
-            .filter_map(|style| self.0.known.get(slot(family, style)).map(|place| (style, place)))
-            .filter(|(_, place)| place.get().is_none())
-            .map(|(style, place)| (place, self.ask(family, style)))
-            .collect();
-        for (place, child) in asked {
+        let mut asked = Vec::new();
+        for style in STYLES_OF_ONE {
+            let Some(place) = self.0.known.get(slot(family, style)) else {
+                continue;
+            };
+            if place.get().is_some() {
+                continue;
+            }
+            if let Some(face) = self.recall(family, style) {
+                place.get_or_init(|| Ok(face));
+                self.used(family, style);
+            } else {
+                // Started together, for fontconfig takes the longest.
+                let pattern = self.pattern(family, style);
+                asked.push((style, place, fc_match(&pattern), pattern));
+            }
+        }
+        for (style, place, child, pattern) in asked {
             // If another thread was faster, that one's counts.
-            place.get_or_init(|| read_answer(child));
+            place.get_or_init(|| read_answer(child, pattern));
+            self.used(family, style);
         }
     }
 
-    fn ask(&self, family: Family, (bold, italic): (bool, bool)) -> std::io::Result<Child> {
+    fn pattern(&self, family: Family, (bold, italic): (bool, bool)) -> String {
         let name = match family {
             Family::Interface => &self.0.family,
-            Family::Sans => "sans-serif",
+            Family::Sans => r"sans\-serif",
             Family::Mono => "monospace",
         };
         let (weight, slant) = (if bold { 200 } else { 80 }, if italic { 100 } else { 0 });
-        fc_match(&format!("{name}:weight={weight}:slant={slant}"))
+        format!("{name}:weight={weight}:slant={slant}")
+    }
+
+    /// The font of the last time, if there was one and it can be read.
+    fn recall(&self, family: Family, style: (bool, bool)) -> Option<Typeface> {
+        let pattern = self.pattern(family, style);
+        let Named { index, path } = self.0.remembered.as_ref()?.get(&pattern)?.clone();
+        // Opening a pipe would wait for its other end.
+        if !std::fs::metadata(&path).ok()?.is_file() {
+            return None;
+        }
+        let data = read(&path).ok()?.into();
+        let others = Arc::new(Further { pattern, is_remembered: true, answer: OnceLock::new() });
+        Some(Typeface { data, index, path, others })
+    }
+
+    /// Notes a style that is to be checked, or remembered for the next time.
+    fn used(&self, family: Family, style: (bool, bool)) {
+        if self.0.remembered.is_none() {
+            return;
+        }
+        let mut unchecked = self.0.unchecked.lock().unwrap_or_else(PoisonError::into_inner);
+        // A thread that has not taken the list yet will find this in it.
+        let is_first = unchecked.is_empty();
+        unchecked.push((family, style));
+        drop(unchecked);
+        if is_first && self.0.on_change.get().is_some() {
+            self.check_soon();
+        }
+    }
+
+    /// Has a thread compare the remembered fonts with what fontconfig says now, those used from here on
+    /// too, and remember that. `on_change` is called on that thread if one in use is another now: the
+    /// program then needs `Fonts::system`.
+    pub(crate) fn check(&self, on_change: impl Fn() + Send + Sync + 'static) {
+        if self.0.remembered.is_some()
+            && self.0.on_change.set(OnChange(Box::new(on_change))).is_ok()
+        {
+            self.check_soon();
+        }
+    }
+
+    fn check_soon(&self) {
+        let faces = self.clone();
+        let thread = std::thread::Builder::new().name(String::from("fonts"));
+        let started = thread.spawn(move || {
+            std::thread::sleep(CHECK_AFTER);
+            if let Some(place) = remembered::place()
+                && faces.compare(&place)
+                && let Some(OnChange(on_change)) = faces.0.on_change.get()
+            {
+                on_change();
+            }
+        });
+        // Without a thread the fonts stay what they are, as they do without a change.
+        drop(started);
+    }
+
+    /// Compares what was used with fontconfig's answers, and writes those down. True if one differs.
+    fn compare(&self, place: &Path) -> bool {
+        let unchecked = {
+            let mut unchecked = self.0.unchecked.lock().unwrap_or_else(PoisonError::into_inner);
+            std::mem::take(&mut *unchecked)
+        };
+        let faces = unchecked.into_iter().filter_map(|(family, style)| {
+            let face = self.0.known.get(slot(family, style))?.get()?.as_ref().ok()?;
+            // It may have been asked for already, for a character that the first font lacks.
+            let further = &face.others;
+            let child = further.answer.get().is_none().then(|| fc_match(&further.pattern));
+            Some((face, child))
+        });
+        // All of them started before the first is waited for.
+        let faces: Vec<_> = faces.collect();
+        let before = Remembered::read(place);
+        let (mut now, mut is_other) = (before.clone(), false);
+        for (face, child) in faces {
+            let further = &face.others;
+            if let Some(answer) = child.and_then(|child| answer(child).ok()) {
+                further.answer.get_or_init(|| answer);
+            }
+            let Some(named) = further.answer.get().and_then(|answer| answer.first.clone()) else {
+                continue;
+            };
+            let used = Named { index: face.index, path: face.path.clone() };
+            is_other |= further.is_remembered && named != used;
+            now.set(&face.others.pattern, named);
+        }
+        if now != before {
+            // If it cannot be written, the next program asks as this one did.
+            drop(now.write(place));
+        }
+        is_other
     }
 
     /// The font with emoji that fontconfig would take. Asked with the first emoji shown: most programs
@@ -343,21 +510,38 @@ impl Typefaces {
 
     fn known(&self, family: Family, style: (bool, bool)) -> Option<&Result<Typeface, FontsError>> {
         let place = self.0.known.get(slot(family, style))?;
-        Some(place.get_or_init(|| read_answer(self.ask(family, style))))
+        let mut is_new = false;
+        let known = place.get_or_init(|| {
+            is_new = true;
+            let pattern = self.pattern(family, style);
+            let recalled = self.recall(family, style).map(Ok);
+            recalled.unwrap_or_else(|| read_answer(fc_match(&pattern), pattern))
+        });
+        if is_new {
+            self.used(family, style);
+        }
+        Some(known)
     }
 
     fn open(&self, face: TextFace) -> Result<Font, FontsError> {
         let Some(known) = self.known(face.family, (face.bold, face.italic)) else {
             return Err(FontsError::NotFound(String::from("there is no such style")));
         };
-        let Typeface { data, index, others } = known.as_ref().map_err(FontsError::again)?;
+        let Typeface { data, index, others, .. } = known.as_ref().map_err(FontsError::again)?;
         let others = Others {
-            choices: Arc::clone(others),
+            further: Arc::clone(others),
             given: BTreeSet::new(),
             faces: Some(self.clone()),
         };
         Ok(Font::new(Arc::clone(data), *index, face.size, others)?)
     }
+}
+
+/// The name of a family in a fontconfig pattern, where four signs mean something else.
+fn escaped(family: &str) -> String {
+    let signs =
+        family.chars().flat_map(|c| r"\:-,".contains(c).then_some('\\').into_iter().chain([c]));
+    signs.collect()
 }
 
 /// Asks for the fonts that fontconfig would use for a pattern, best first.
@@ -370,7 +554,7 @@ fn fc_match(pattern: &str) -> std::io::Result<Child> {
         .spawn()
 }
 
-fn read_answer(child: std::io::Result<Child>) -> Result<Typeface, FontsError> {
+fn answer(child: std::io::Result<Child>) -> Result<Answer, FontsError> {
     let output = child.and_then(Child::wait_with_output);
     let output = output.map_err(|why| FontsError::NotFound(why.to_string()))?;
     let choices = choices(&String::from_utf8_lossy(&output.stdout)).into_iter();
@@ -379,8 +563,22 @@ fn read_answer(child: std::io::Result<Child>) -> Result<Typeface, FontsError> {
     let first = choices.next().ok_or_else(|| {
         FontsError::NotFound(String::from("fc-match printed nothing that names a file"))
     })?;
-    let data = read(&first.path).map_err(|why| FontsError::Read(first.path, why))?;
-    Ok(Typeface { data: data.into(), index: first.index, others: choices.collect() })
+    let first = Some(Named { index: first.index, path: first.path });
+    Ok(Answer { first, others: choices.collect() })
+}
+
+fn read_answer(child: std::io::Result<Child>, pattern: String) -> Result<Typeface, FontsError> {
+    let answer = answer(child)?;
+    let Some(Named { index, path }) = answer.first.clone() else {
+        return Err(FontsError::NotFound(pattern));
+    };
+    let data = match read(&path) {
+        Ok(data) => data.into(),
+        Err(why) => return Err(FontsError::Read(path, why)),
+    };
+    let answer = OnceLock::from(answer);
+    let others = Arc::new(Further { pattern, is_remembered: false, answer });
+    Ok(Typeface { data, index, path, others })
 }
 
 /// Fonts at sizes that a typesetter keeps. Text of one document has some ten; zooming asks for ten
@@ -524,7 +722,7 @@ impl Source for Open {
 
 /// Fontconfig's further choices for a style. A file is opened only for a character that needs it.
 struct Others {
-    choices: Arc<[Choice]>,
+    further: Arc<Further>,
     /// Numbers of those that were given out, or could not be read.
     given: BTreeSet<usize>,
     /// Knows the font for emoji.
@@ -540,7 +738,7 @@ fn open(choice: &Choice) -> Option<(Box<dyn Source>, u32)> {
 impl Fallback for Others {
     fn find(&mut self, c: char) -> Option<(Box<dyn Source>, u32)> {
         let has = |(at, choice): &(usize, &Choice)| choice.has(c) && !self.given.contains(at);
-        let (at, choice) = self.choices.iter().enumerate().find(has)?;
+        let (at, choice) = self.further.get().iter().enumerate().find(has)?;
         // Given once: the font keeps it, and a file that cannot be read is not tried again.
         self.given.insert(at);
         open(choice)
@@ -568,6 +766,12 @@ mod tests {
         let first = choice(0, "/a b.ttf", false, &[(0x20, 0x7e), (0xa0, 0xa0)]);
         assert_eq!(choices(answer), [first, choice(2, "/c.ttc", true, &[(0x4e00, 0x9fff)])]);
         assert_eq!(choices(""), []);
+    }
+
+    #[test]
+    fn a_name_is_asked_for_as_it_is() {
+        assert_eq!(escaped("sans-serif"), r"sans\-serif");
+        assert_eq!(escaped(r"A,B:C\D"), r"A\,B\:C\\D");
     }
 
     #[test]
@@ -600,8 +804,9 @@ mod tests {
     fn a_file_is_opened_only_for_a_character_it_has_and_once() {
         let fixture = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/fonts/LICENSE");
         let answer = format!("0\t/does/not/exist\tFalse\t41\n7\t{fixture}\tFalse\t42-43\n");
-        let choices = choices(&answer).into();
-        let mut others = Others { choices, given: BTreeSet::new(), faces: None };
+        let answer = OnceLock::from(Answer { first: None, others: choices(&answer) });
+        let further = Arc::new(Further { answer, ..Further::default() });
+        let mut others = Others { further, given: BTreeSet::new(), faces: None };
         assert!(others.find('Z').is_none());
         assert_eq!(others.given.len(), 0, "nobody has it, so nothing was tried");
         assert!(others.find('A').is_none(), "it cannot be read");

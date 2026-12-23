@@ -75,6 +75,8 @@ photos_lie_on_their_side|tests|FAIL .*(each_turn_puts_the_corners|a_photograph_i
 inks_are_inverted|tests|FAIL .*inks_are_shown_as_colours
 gif_stands_elsewhere|tests|FAIL .*an_image_on_a_part_of_the_screen
 badges_without_words|tests|FAIL .*the_words_of_a_badge_are_there
+wrong_font_stays|tests|FAIL .*a_font_that_is_another_now_is_put_right
+fonts_not_remembered|tests|FAIL .*(a_program_starts_with_the_fonts|a_font_that_is_another)
 popup_keys_go_astray|tests|FAIL .*a_popup_window_is_typed_in
 window_stays_too_small|tests|FAIL .*a_window_grows_when_its_widgets_need
 number_past_its_range|tests|FAIL .*(arrows_and_keys_step_a_number|no_typing_leads_out)

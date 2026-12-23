@@ -16,7 +16,7 @@ use paranoid_ui_base::{Action, Desktop, DragEnd, DragOver, Event, Got, Size, Wan
 
 use crate::clipboard::ClipboardAsk;
 use crate::drag::{Drag, DragPlan, Source, Wanted};
-use crate::fonts::{Fonts, SharedFonts};
+use crate::fonts::{Fonts, SharedFonts, Typefaces};
 use crate::launch::{Launch, LaunchToken};
 use crate::menu::PopupId;
 use crate::theme::Theme;
@@ -590,6 +590,17 @@ impl<M: Clone + 'static> Program<M> {
         if let Some(tray) = &mut self.tray {
             tray.ui.fonts_changed();
         }
+    }
+
+    /// The font files, for the loop to check.
+    pub(crate) fn typefaces(&self) -> Typefaces {
+        self.fonts.get().typesetter.typefaces().clone()
+    }
+
+    /// Wakes the program from any thread.
+    pub(crate) fn waker(&self) -> impl Fn() + Send + Sync + use<M> {
+        let held = Arc::clone(&self.held);
+        move || held.wake()
     }
 
     #[must_use]

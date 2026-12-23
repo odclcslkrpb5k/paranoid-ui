@@ -85,10 +85,10 @@ impl Fonts for DrawingFonts {
             return emoji();
         }
         let (family, style) = style(query);
-        let others = &self.face(query)?.others;
+        let others = self.face(query)?.others.get();
         let known = self.more.get(slot(family, style))?;
         let known = known.get_or_init(|| others.iter().map(|_| Bytes::new()).collect());
-        let Some((bytes, choice)) = known.iter().zip(&**others).find(|(_, choice)| choice.has(c))
+        let Some((bytes, choice)) = known.iter().zip(others).find(|(_, choice)| choice.has(c))
         else {
             return emoji();
         };

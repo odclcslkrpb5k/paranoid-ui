@@ -16,6 +16,7 @@ mod menu;
 mod number;
 mod paint;
 mod program;
+mod remembered;
 mod scrollbar;
 mod tabs;
 pub mod theme;

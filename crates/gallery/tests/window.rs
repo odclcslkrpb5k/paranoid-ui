@@ -1,7 +1,10 @@
 //! The gallery in a real window: Xvfb is the X server, and XTEST the mouse and keyboard.
 
+use std::ffi::OsStr;
 use std::io::{BufRead, BufReader};
+use std::path::PathBuf;
 use std::process::{Child, Command, ExitStatus, Stdio};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
@@ -28,7 +31,34 @@ const RULES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/Compose
 const FACE: [u8; 3] = [0xa8, 0xb2, 0xc6];
 const AMBER: [u8; 3] = [0x00, 0xcb, 0xfe];
 
+/// A folder for what the gallery remembers, removed at its end.
+struct Cache(PathBuf);
+
+#[expect(clippy::unwrap_used, reason = "a test helper: a panic is the failure")]
+impl Cache {
+    fn new(name: &str) -> Self {
+        static NEXT: AtomicU32 = AtomicU32::new(0);
+        let number = NEXT.fetch_add(1, Ordering::Relaxed);
+        let name = format!("paranoid-ui-gallery-{name}-{}-{number}", std::process::id());
+        let folder = std::env::temp_dir().join(name);
+        std::fs::create_dir(&folder).unwrap();
+        Self(folder)
+    }
+
+    fn file(&self) -> PathBuf {
+        self.0.join("paranoid-ui/fonts")
+    }
+}
+
+impl Drop for Cache {
+    fn drop(&mut self) {
+        drop(std::fs::remove_dir_all(&self.0));
+    }
+}
+
 struct Screen {
+    /// Its own, so that no test leaves anything with whoever runs it.
+    _cache: Cache,
     server: Child,
     gallery: Child,
     x: RustConnection,
@@ -66,6 +96,11 @@ fn wait_for<T>(what: &str, mut ready: impl FnMut() -> Option<T>) -> T {
 )]
 impl Screen {
     fn start(extra: &[&str]) -> Self {
+        Self::start_with(extra, &[])
+    }
+
+    fn start_with(extra: &[&str], variables: &[(&str, &OsStr)]) -> Self {
+        let cache = Cache::new("own");
         let mut server = Command::new("Xvfb")
             .args(["-displayfd", "1", "-screen", "0", "700x800x24", "-nolisten", "tcp"])
             .args(extra)
@@ -82,6 +117,8 @@ impl Screen {
             .env("DISPLAY", &display)
             .env("FONTCONFIG_FILE", FONTS)
             .env("XCOMPOSEFILE", RULES)
+            .env("XDG_CACHE_HOME", &cache.0)
+            .envs(variables.iter().copied())
             .env("DESKTOP_STARTUP_ID", "test_TIME1")
             .spawn()
             .unwrap();
@@ -89,7 +126,7 @@ impl Screen {
             let children = x.query_tree(root).unwrap().reply().unwrap().children;
             children.into_iter().find(|&w| !title(&x, w).is_empty())
         });
-        let screen = Self { server, gallery, x, root, window };
+        let screen = Self { _cache: cache, server, gallery, x, root, window };
         wait_for("the first frame", || (screen.pixel(3, 3) == FACE).then_some(()));
         // No window manager runs here to do it.
         screen.x.set_input_focus(InputFocus::PARENT, window, 0_u32).unwrap();
@@ -640,4 +677,39 @@ fn accents_and_old_layouts_are_typed() {
     screen.key(0x61);
     screen.fake(KEY_RELEASE_EVENT, control, 0, 0);
     assert_eq!(selected(&screen), "Ada\u{e9}'x\u{a9}\u{3b1}");
+}
+
+/// Fontconfig is not asked before the first window if its last answers are known.
+#[test]
+fn a_program_starts_with_the_fonts_it_had_last_time() {
+    let cache = Cache::new("known");
+    drop(Screen::start_with(&[], &[("XDG_CACHE_HOME", cache.0.as_os_str())]));
+    assert!(!cache.file().exists(), "it is written after the first second");
+    let screen = Screen::start_with(&[], &[("XDG_CACHE_HOME", cache.0.as_os_str())]);
+    wait_for("what is remembered", || cache.file().exists().then_some(()));
+    drop(screen);
+    let known = std::fs::read_to_string(cache.file()).unwrap();
+    assert_eq!(known.lines().count(), 5, "a line for each style: {known}");
+    // Without fontconfig nothing would start.
+    let nowhere = [("XDG_CACHE_HOME", cache.0.as_os_str()), ("PATH", "/nowhere".as_ref())];
+    drop(Screen::start_with(&[], &nowhere));
+}
+
+#[test]
+fn a_font_that_is_another_now_is_put_right() {
+    let cache = Cache::new("stale");
+    let env = [("XDG_CACHE_HOME", cache.0.as_os_str())];
+    let screen = Screen::start_with(&[], &env);
+    let right = screen.pixels();
+    wait_for("what is remembered", || cache.file().exists().then_some(()));
+    drop(screen);
+    let known = std::fs::read_to_string(cache.file()).unwrap();
+    // As wide as the right one: a window that has grown stays as it is.
+    let stale = known.replace("LiberationSans-Regular", "LiberationSans-Italic");
+    assert_ne!(stale, known);
+    std::fs::write(cache.file(), stale).unwrap();
+    let screen = Screen::start_with(&[], &env);
+    wait_for("the right font", || (screen.pixels() == right).then_some(()));
+    let now = || std::fs::read_to_string(cache.file()).unwrap();
+    wait_for("the right answer", || (now() == known).then_some(()));
 }
