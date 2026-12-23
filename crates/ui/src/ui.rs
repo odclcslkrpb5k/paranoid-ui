@@ -59,6 +59,8 @@ pub(crate) enum Edit {
     Copy,
     Paste,
     All,
+    /// Shows a secret, or hides it.
+    Reveal,
 }
 
 /// What became of a frame.
@@ -324,6 +326,8 @@ impl<M: Clone + 'static> Ui<M> {
                 if let Some(number) = &mut entry.number {
                     number.set(text);
                 }
+                // The user asked to see another one.
+                self.hide_secret(id.raw);
                 self.redraw(id.raw);
                 return Ok(());
             }
@@ -741,6 +745,9 @@ impl<M: Clone + 'static> Ui<M> {
                 self.active = active;
                 self.end_presses();
                 if let Some(raw) = self.focus {
+                    if !active {
+                        self.hide_secret(raw);
+                    }
                     self.redraw(raw);
                     self.tell(raw, ViewEvent::Focus(active));
                 }
@@ -812,7 +819,8 @@ impl<M: Clone + 'static> Ui<M> {
             Some(Kind::Entry(entry)) => {
                 let rect = self.tree.get(raw).map_or_else(Rect::default, |node| node.rect);
                 let arrows = entry.arrows(&self.theme, rect).unwrap_or_default();
-                let is_on = arrows.iter().any(|arrow| arrow.contains(self.pointer));
+                let eye = entry.eye(&self.theme, rect);
+                let is_on = arrows.iter().chain(&eye).any(|part| part.contains(self.pointer));
                 if is_on { Pointer::Arrow } else { Pointer::Text }
             }
             Some(Kind::Label(label)) if label.line.is_some() => Pointer::Text,
@@ -870,7 +878,7 @@ impl<M: Clone + 'static> Ui<M> {
             self.press_tabs(raw, at, button);
         } else if button == MouseButton::Left {
             self.move_focus(Some(raw));
-            if self.press_number(raw, at) {
+            if self.press_number(raw, at) || self.press_eye(raw, at) {
                 return;
             }
             self.point_caret(raw, at, held.shift && count == 1);
@@ -1218,7 +1226,7 @@ impl<M: Clone + 'static> Ui<M> {
             return;
         };
         let goal =
-            at.x.saturating_sub(field_inside(&self.theme, *rect, entry.number.is_some()).x())
+            at.x.saturating_sub(field_inside(&self.theme, *rect, entry.beside(&self.theme)).x())
                 .saturating_add(entry.scroll);
         let text = entry.line.text();
         let (mut before, mut place) = (0_i32, 0);
@@ -1280,6 +1288,7 @@ impl<M: Clone + 'static> Ui<M> {
         if self.focus != to {
             let from = std::mem::replace(&mut self.focus, to);
             if let Some(raw) = from {
+                self.hide_secret(raw);
                 self.number_done(raw);
             }
             for (raw, has) in [(from, false), (to, true)] {
@@ -1293,7 +1302,11 @@ impl<M: Clone + 'static> Ui<M> {
 
     /// Forgets the keyboard's and the pointer's widget once either cannot be used.
     pub(crate) fn settle(&mut self) {
-        self.focus = self.focus.filter(|&raw| self.tree.usable(raw));
+        let lost = self.focus.filter(|&raw| !self.tree.usable(raw));
+        if let Some(raw) = lost {
+            self.focus = None;
+            self.hide_secret(raw);
+        }
         self.pressed = self.pressed.filter(|&raw| self.tree.usable(raw));
         let held = self.capture.or(self.hold.map(|hold| hold.raw));
         if held.is_some_and(|raw| !self.tree.usable(raw)) {

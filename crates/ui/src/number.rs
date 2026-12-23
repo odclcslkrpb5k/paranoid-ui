@@ -108,7 +108,8 @@ impl<M> Entry<M> {
 
     /// Where the two arrows are, in an entry of this size: up, then down.
     pub(crate) fn arrows(&self, theme: &Theme, rect: Rect) -> Option<[Rect; 2]> {
-        self.number.as_ref()?;
+        // The eye is there for a secret number. The keys still step it.
+        self.number.as_ref().filter(|_| !self.secret)?;
         let inside = rect.inset(theme.bevel.into());
         let width = i32::from(theme.scrollbar).min(inside.w());
         let all = inside.skip_left(inside.w().saturating_sub(width));

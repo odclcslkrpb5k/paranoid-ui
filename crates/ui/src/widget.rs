@@ -257,6 +257,8 @@ impl<M> Toggle<M> {
 pub struct Entry<M> {
     pub(crate) line: Line,
     pub(crate) secret: bool,
+    /// The user has a secret shown.
+    pub(crate) is_revealed: bool,
     pub(crate) max: usize,
     pub(crate) columns: u16,
     /// How far the text is scrolled to the left, in pixels.
@@ -279,6 +281,7 @@ impl<M> Entry<M> {
         Self {
             line: Line::default(),
             secret: false,
+            is_revealed: false,
             max: MAX_BYTES,
             columns: 20,
             scroll: 0,
@@ -306,7 +309,8 @@ impl<M> Entry<M> {
         self
     }
 
-    /// Shows a bullet for each character, and keeps the text out of `Debug` output.
+    /// Shows a bullet for each character, and keeps the text out of `Debug` output and the clipboard. An
+    /// eye at the right shows it, until the keyboard goes elsewhere.
     #[must_use]
     pub const fn secret(mut self) -> Self {
         self.secret = true;
@@ -346,9 +350,9 @@ impl<M> Entry<M> {
         self.line.text()
     }
 
-    /// What is drawn: the text, or as many bullets as it has characters.
+    /// What is drawn: the text, or as many bullets as a secret has characters.
     pub(crate) fn shown(&self, text: &str) -> String {
-        if self.secret { "\u{2022}".repeat(text.chars().count()) } else { text.to_owned() }
+        if self.is_legible() { text.to_owned() } else { "\u{2022}".repeat(text.chars().count()) }
     }
 }
 

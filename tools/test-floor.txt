@@ -33,5 +33,5 @@ paranoid-ui::select 8
 paranoid-ui::tabs 12
 paranoid-ui::tips 6
 paranoid-ui::tray 6
-paranoid-ui::ui 23
+paranoid-ui::ui 26
 paranoid-ui::view 22

@@ -44,8 +44,7 @@ pub(crate) fn measure<M>(tree: &mut Tree<M>, fonts: &mut Fonts, theme: &Theme, r
         }
         Kind::Entry(entry) => {
             let digits = fonts.regular.width("0").saturating_mul(entry.columns.into());
-            let arrows = if entry.number.is_some() { theme.scrollbar.into() } else { 0 };
-            control(digits.saturating_add(arrows), fonts, theme)
+            control(digits.saturating_add(entry.beside(theme)), fonts, theme)
         }
         Kind::Column(column) => {
             let spacing = own(column.spacing, theme);

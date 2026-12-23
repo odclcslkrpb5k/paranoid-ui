@@ -4,7 +4,8 @@
 use paranoid_ui::theme::{CLASSIC, Theme};
 use paranoid_ui::{
     Button, Canvas, Color, Column, Entry, Event, FontFiles, Fonts, Id, Key, Label, Modifiers,
-    MouseButton, Panel, Picture, Point, Rect, Row, Size, TextSize, Toggle, Ui, UiError, from_png,
+    MouseButton, Panel, Picture, Point, Pointer, Rect, Row, Size, TextSize, Toggle, Ui, UiError,
+    from_png,
 };
 use proptest::prelude::*;
 
@@ -551,4 +552,107 @@ proptest! {
             prop_assert!(partial == desk.canvas.rows(all), "stale pixels are left on the screen");
         }
     }
+}
+
+/// A way to take the keyboard from a secret, which comes first, or to change it.
+type Leave = fn(&mut Desk, Id<Entry<Message>>, Id<Entry<Message>>);
+
+/// A window with a secret and another field, the middle of the secret's eye.
+#[expect(clippy::unwrap_used, reason = "a test helper: a panic is the failure")]
+fn secret() -> (Desk, Id<Entry<Message>>, Id<Entry<Message>>, Point) {
+    let mut desk = Desk::new();
+    let secret = desk.ui.add(desk.ui.root(), Entry::new().value("iiiiWWWW").secret()).unwrap();
+    let other = desk.ui.add(desk.ui.root(), Entry::new()).unwrap();
+    desk.show();
+    let rect = desk.ui.rect(secret).unwrap();
+    (desk, secret, other, Point::new(rect.right().saturating_sub(12), rect.middle(0)))
+}
+
+#[test]
+fn an_eye_shows_a_secret_until_the_keyboard_is_elsewhere() {
+    let (mut desk, secret, other, eye) = secret();
+    // It looks as in a field that hides nothing.
+    let is_legible = |desk: &mut Desk| {
+        desk.show();
+        let mut plain = Desk::new();
+        let field = plain.ui.add(plain.ui.root(), Entry::new().value("iiiiWWWW")).unwrap();
+        plain.ui.add(plain.ui.root(), Entry::<Message>::new()).unwrap();
+        plain.ui.focus(field).unwrap();
+        plain.show();
+        let rect = plain.ui.rect(field).unwrap();
+        let row = |canvas: &Canvas| -> Vec<_> {
+            let y = rect.middle(0);
+            (rect.x() + 6..rect.x() + 40).map(|x| canvas.pixel(x, y)).collect()
+        };
+        row(&desk.canvas) == row(&plain.canvas)
+    };
+    let click = |desk: &mut Desk, at| {
+        for event in [
+            Event::Pressed(at, MouseButton::Left, PLAIN, 0),
+            Event::Released(at, MouseButton::Left),
+        ] {
+            desk.ui.event(event);
+        }
+    };
+    assert!(!is_legible(&mut desk));
+    click(&mut desk, eye);
+    assert!(is_legible(&mut desk));
+    assert!(!format!("{:?}", desk.ui.get(secret).unwrap()).contains('W'));
+    click(&mut desk, eye);
+    assert!(!is_legible(&mut desk));
+    // Whatever takes the keyboard away hides it, and it does not come back with it.
+    let ways: [Leave; 4] = [
+        |desk, _, _| drop(desk.key(Key::Tab, PLAIN)),
+        |desk, _, _| desk.ui.event(Event::Active(false)),
+        |desk, secret, _| {
+            desk.ui.set_enabled(secret, false).unwrap();
+            desk.ui.set_enabled(secret, true).unwrap();
+        },
+        |desk, secret, _| desk.ui.set_text(secret, "iiiiWWWW").unwrap(),
+    ];
+    for (number, leave) in ways.into_iter().enumerate() {
+        click(&mut desk, eye);
+        assert!(is_legible(&mut desk), "before {number}");
+        leave(&mut desk, secret, other);
+        desk.ui.event(Event::Active(true));
+        desk.ui.focus(secret).unwrap();
+        assert!(!is_legible(&mut desk), "after {number}");
+    }
+}
+
+#[test]
+fn a_secret_too_long_for_its_field_is_in_sight_after_it_is_hidden() {
+    let (mut desk, secret, other, eye) = secret();
+    desk.ui.set_text(secret, &"W".repeat(60)).unwrap();
+    desk.ui.focus(other).unwrap();
+    desk.show();
+    let hidden = desk.canvas.to_ppm();
+    desk.ui.event(Event::Pressed(eye, MouseButton::Left, PLAIN, 0));
+    desk.ui.event(Event::Released(eye, MouseButton::Left));
+    desk.key(Key::End, PLAIN);
+    desk.show();
+    desk.ui.focus(other).unwrap();
+    desk.show();
+    let is_same = desk.canvas.to_ppm() == hidden;
+    assert!(is_same);
+}
+
+#[test]
+fn the_eye_is_no_part_of_the_text_and_says_what_it_does() {
+    let (mut desk, secret, _, eye) = secret();
+    let shape = |desk: &mut Desk, at| {
+        desk.ui.event(Event::PointerMoved(at));
+        desk.ui.pointer_shape()
+    };
+    let rect = desk.ui.rect(secret).unwrap();
+    assert_eq!(shape(&mut desk, Point::new(rect.x() + 20, eye.y)), Pointer::Text);
+    assert_eq!(shape(&mut desk, eye), Pointer::Arrow);
+    desk.ui.advance(std::time::Duration::from_millis(500));
+    let tips = desk.ui.popups();
+    assert!(tips.len() == 1 && tips[0].is_tip, "{tips:?}");
+    // A disabled one stays hidden.
+    desk.ui.set_enabled(secret, false).unwrap();
+    desk.show();
+    desk.ui.event(Event::Pressed(eye, MouseButton::Left, PLAIN, 0));
+    assert!(desk.show().is_empty(), "nothing changed");
 }

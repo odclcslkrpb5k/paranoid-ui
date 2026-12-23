@@ -324,6 +324,18 @@ fn a_secret_is_never_given_away() {
     }
     assert_eq!(desk.offered(), []);
     assert_eq!(desk.ui.take_messages(), [], "and not cut either");
+    // Nor when it is shown: by the last item of its menu.
+    desk.show();
+    desk.key(Key::Menu);
+    desk.key(Key::Up);
+    desk.key(Key::Enter);
+    desk.ui.layout(desk.canvas.size());
+    assert!(!desk.ui.paint(&mut desk.canvas).is_empty(), "it looks different");
+    for letter in ['a', 'c', 'x'] {
+        desk.ctrl(letter);
+    }
+    assert_eq!(desk.offered(), []);
+    assert_eq!(desk.ui.take_messages(), []);
 }
 
 #[test]

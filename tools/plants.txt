@@ -86,6 +86,7 @@ unreadable_file_replaced|tests|FAIL .*a_bookmark_comes_and_goes
 hover_after_a_scroll_is_old|tests|FAIL .*a_view_that_moves_under_the_pointer
 link_tip_is_nowhere|tests|FAIL .*a_part_of_a_view_has_a_tip
 test_renamed|planted tests|theme_name_leads_away: there is no test
+secret_left_in_sight|tests|FAIL .*an_eye_shows_a_secret_until
 popup_keys_go_astray|tests|FAIL .*a_popup_window_is_typed_in
 window_stays_too_small|tests|FAIL .*a_window_grows_when_its_widgets_need
 number_past_its_range|tests|FAIL .*(arrows_and_keys_step_a_number|no_typing_leads_out)

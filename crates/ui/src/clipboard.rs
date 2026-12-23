@@ -111,6 +111,10 @@ impl<M: Clone + 'static> Ui<M> {
             self.read(Selection::Clipboard, Want::text(), Reader::Entry(raw));
             return;
         }
+        if edit == Edit::Reveal {
+            self.turn_eye(raw);
+            return;
+        }
         if edit == Edit::All {
             if let Some(line) = self.line_of(raw) {
                 line.select_all();

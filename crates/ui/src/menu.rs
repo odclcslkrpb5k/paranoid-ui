@@ -782,5 +782,10 @@ pub(crate) fn menu_of<M>(node: &Node<M>, raw: Raw) -> Option<Menu<M>> {
         return None;
     };
     let has_selection = !entry.line.selection().is_empty();
-    Some(edit_menu(raw, has_selection, entry.secret, !entry.text().is_empty()))
+    let menu = edit_menu(raw, has_selection, entry.secret, !entry.text().is_empty());
+    if !entry.secret {
+        return Some(menu);
+    }
+    let show = MenuItem::edit("Show Password", raw, Edit::Reveal).check(entry.is_revealed);
+    Some(menu.separator().item(show))
 }

@@ -22,7 +22,7 @@ const NEXT: Duration = Duration::from_millis(60);
 struct Subject {
     raw: Raw,
     tab: Option<TabId>,
-    /// The part of a view.
+    /// The part of a view or an entry.
     part: Option<Rect>,
 }
 
@@ -69,6 +69,13 @@ impl<M: Clone + 'static> Ui<M> {
                 && let Some((tab, place, text)) = bar.tip(at, node.rect, &self.theme)
             {
                 return Some((Subject { tab: Some(tab), ..subject }, place, text.to_owned()));
+            }
+            if let Kind::Entry(entry) = &node.kind
+                && let Some(eye) = entry.eye(&self.theme, node.rect).filter(|eye| eye.contains(at))
+                && self.tree.usable(raw)
+            {
+                let text = String::from(entry.eye_tip());
+                return Some((Subject { part: Some(eye), ..subject }, eye, text));
             }
             if let Kind::View(host) = &node.kind
                 && let Some((part, text)) = host.tip(at)

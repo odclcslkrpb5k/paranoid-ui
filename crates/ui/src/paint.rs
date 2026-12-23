@@ -108,6 +108,7 @@ pub(crate) fn paint<M: 'static>(
                 field(canvas, font, theme, node.rect, entry, look);
                 let held = state.arrow.filter(|arrow| arrow.0 == raw).map(|arrow| arrow.1);
                 entry.paint_arrows(canvas, theme, node.rect, held, enabled);
+                entry.paint_eye(canvas, theme, node.rect, enabled);
             }
             Kind::Progress(progress) => bar(canvas, theme, node.rect, *progress, state.phase),
             Kind::Tabs(tabs) => tabs.paint(canvas, fonts, theme, node.rect, enabled, look.outlined),
@@ -295,11 +296,10 @@ fn indicator<M>(
     }
 }
 
-/// The part of an entry its text shows in.
-pub(crate) fn field_inside(theme: &Theme, rect: Rect, has_arrows: bool) -> Rect {
+/// The part of an entry its text shows in, without what `Entry::beside` takes.
+pub(crate) fn field_inside(theme: &Theme, rect: Rect, beside: i32) -> Rect {
     let inside = rect.inset(theme.bevel.into());
-    let arrows = if has_arrows { i32::from(theme.scrollbar) } else { 0 };
-    let around = i32::from(theme.padding).saturating_mul(2).saturating_add(arrows);
+    let around = i32::from(theme.padding).saturating_mul(2).saturating_add(beside);
     Rect::new(
         inside.x().saturating_add(theme.padding.into()),
         inside.y(),
@@ -323,7 +323,7 @@ fn field<M>(
     };
     canvas.fill(rect, fill);
     canvas.thick_bevel(rect, theme.sunken(), theme.bevel);
-    let inside = field_inside(theme, rect, entry.number.is_some());
+    let inside = field_inside(theme, rect, entry.beside(theme));
     let (left, y) = (inside.x().saturating_sub(entry.scroll), inside.middle(font.line_height()));
     // One pixel more, for a caret after the last character that fits.
     let clip = Rect::new(inside.x(), inside.y(), inside.w().saturating_add(1), inside.h());
@@ -402,7 +402,7 @@ fn bar(canvas: &mut Canvas, theme: &Theme, rect: Rect, progress: Progress, phase
 pub(crate) fn scroll<M>(font: &mut Font, theme: &Theme, entry: &Entry<M>, rect: Rect) -> i32 {
     let text = entry.line.text();
     let caret = font.width(&entry.shown(text.get(..entry.line.caret()).unwrap_or_default()));
-    let room = field_inside(theme, rect, entry.number.is_some()).w();
+    let room = field_inside(theme, rect, entry.beside(theme)).w();
     let most = font.width(&entry.shown(text)).saturating_sub(room).max(0);
     entry.scroll.min(caret).max(caret.saturating_sub(room)).clamp(0, most)
 }

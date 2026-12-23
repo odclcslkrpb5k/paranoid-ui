@@ -18,6 +18,7 @@ mod paint;
 mod program;
 mod remembered;
 mod scrollbar;
+mod secret;
 mod store;
 mod tabs;
 pub mod theme;

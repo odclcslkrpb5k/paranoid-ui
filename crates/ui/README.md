@@ -132,7 +132,7 @@ fn main() -> Result<(), RunError> {
 | `Picture` | an image: from `from_png`, or `ImageFile` for PNG, JPEG, GIF and SVG of any size |
 | `Button` | sends its message on a click, Space or Enter |
 | `Toggle` | `check`, `radio`, or `button`: one that stays down |
-| `Entry` | one line to type in; `secret` for passwords |
+| `Entry` | one line to type in; `secret` for passwords, with an eye that shows them while the user is there |
 | `Progress` | how far something has got: `ui.set_progress(id, done, all)`, or `ui.set_busy(id)` |
 | `TabBar` | tabs: `ui.add_tab` or `ui.insert_tab`, then `ui.set_tab_page` with a `Column` the bar shows and hides |
 | `Grid` | columns that line up: labels, and what they name |
