@@ -22,6 +22,8 @@ const NEXT: Duration = Duration::from_millis(60);
 struct Subject {
     raw: Raw,
     tab: Option<TabId>,
+    /// The part of a view.
+    part: Option<Rect>,
 }
 
 /// A tip on the screen.
@@ -62,11 +64,16 @@ impl<M: Clone + 'static> Ui<M> {
         let at = self.pointer;
         self.tree.walk(self.root).into_iter().rev().find_map(|raw| {
             let node = self.tree.get(raw).filter(|node| node.rect.contains(at))?;
-            let subject = Subject { raw, tab: None };
+            let subject = Subject { raw, tab: None, part: None };
             if let Kind::Tabs(bar) = &node.kind
                 && let Some((tab, place, text)) = bar.tip(at, node.rect, &self.theme)
             {
-                return Some((Subject { raw, tab: Some(tab) }, place, text.to_owned()));
+                return Some((Subject { tab: Some(tab), ..subject }, place, text.to_owned()));
+            }
+            if let Kind::View(host) = &node.kind
+                && let Some((part, text)) = host.tip(at)
+            {
+                return Some((Subject { part: Some(part), ..subject }, part, text));
             }
             if !node.tip.is_empty() {
                 return Some((subject, node.rect, node.tip.clone()));

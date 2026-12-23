@@ -30,6 +30,8 @@ pub(crate) struct Document {
     selection: Option<(Place, Place)>,
     /// The left button is down, and where it went down.
     pressed: Option<Point>,
+    /// The part of the link that the pointer is on.
+    lit: Option<Rect>,
 }
 
 type Place = (usize, usize);
@@ -126,11 +128,13 @@ impl Document {
         texts.collect::<Vec<_>>().join("\n")
     }
 
-    fn is_link(&self, at: Point) -> bool {
-        let y = at.y.saturating_add(self.top());
-        self.parts.iter().any(|(top, layout)| {
-            let place = Point::new(at.x.saturating_sub(GAP), y.saturating_sub(*top));
-            layout.index_at(place).is_some_and(|byte| of(layout.text(), LINK).contains(&byte))
+    /// The part of the link that is at a point: it may be on two lines.
+    fn link(&self, at: Point) -> Option<Rect> {
+        self.parts.iter().find_map(|(top, layout)| {
+            let corner = Point::new(GAP, top.saturating_sub(self.top()));
+            let link = of(layout.text(), LINK);
+            let mut rects = layout.rects(&link).into_iter();
+            rects.find_map(|rect| Some(rect.moved(corner.x, corner.y)).filter(|r| r.contains(at)))
         })
     }
 }
@@ -197,13 +201,19 @@ impl View<Message> for Document {
                 let text = self.selected_text();
                 let is_click = self.pressed.take() == Some(at) && text.is_empty();
                 let response = Response::none().stop_timer(0);
-                return if is_click && self.is_link(at) {
+                return if is_click && self.link(at).is_some() {
                     response.message(Message::Said("That was a link."))
                 } else if text.is_empty() {
                     response
                 } else {
                     response.message(Message::Selected(text))
                 };
+            }
+            ViewEvent::Hover(at) => {
+                let lit = at.and_then(|at| self.link(at));
+                let before = std::mem::replace(&mut self.lit, lit);
+                let parts = [before, lit].into_iter().flatten().filter(|_| before != lit);
+                return parts.fold(Response::none(), Response::redraw_only);
             }
             ViewEvent::Cancelled => self.pressed = None,
             ViewEvent::Key(..) => return Response::unused(),
@@ -216,8 +226,16 @@ impl View<Message> for Document {
         Response::none().redraw()
     }
 
+    fn hovers(&self) -> bool {
+        true
+    }
+
+    fn tip(&self, at: Point) -> Option<(Rect, String)> {
+        self.link(at).map(|link| (link, String::from("It leads nowhere")))
+    }
+
     fn pointer(&self, at: Point) -> Pointer {
-        if self.is_link(at) { Pointer::Link } else { Pointer::Text }
+        if self.link(at).is_some() { Pointer::Link } else { Pointer::Text }
     }
 
     fn paint(&self, cx: &Context<'_>, painter: &mut Painter<'_>) {
@@ -229,6 +247,9 @@ impl View<Message> for Document {
             }
             for rect in layout.rects(&self.selected(number)) {
                 painter.fill(rect.moved(at.x, at.y), cx.theme.selected_inactive);
+            }
+            if let Some(lit) = self.lit {
+                painter.fill(lit.intersect(place), cx.theme.selected_inactive);
             }
             painter.layout(at, layout);
             for (_, room) in layout.rooms() {

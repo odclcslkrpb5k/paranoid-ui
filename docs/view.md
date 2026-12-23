@@ -121,6 +121,12 @@ painter.image(at, &read.image);
   `ui.open_menu_by(id, Some(rect), menu)` by an item, whose rectangle is the view's own.
 - **A new layout while a button is down** makes up no movement. `cx.pointer` says where the pointer
   is. Keep what was pressed as an item, not a place.
+- **Hovering** is for views whose `hovers` says so. `Hover(Some(point))` comes when the pointer moves with no
+  button down, and again when a scroll, a layout or a release may have put something else under it. After
+  `Hover(None)` it is elsewhere. While a button is down there is none, and while a menu is open neither: what
+  the menu is about stays lit. Answer with a redraw of what changed, and with nothing if nothing did.
+- **`tip(point)`** gives a line of text about a part of the view, and that part: where a link leads. It is shown
+  below the part once the pointer rests there. It needs no `hovers`.
 - **`cx.drag_threshold`** is how far the pointer moves before a press is a drag. `Response::drag`
   starts one; `drag_over` and `dropped` take one. [drag.md](drag.md) has all of it.
 
@@ -143,4 +149,4 @@ Timers have a tag; setting one again replaces it. `run` keeps the clock. A test 
 - **A way to measure on another thread.** 100,000 names take about 8 ms (2026-12-22, a shared machine:
   `cargo run --release -p paranoid-ui-gallery --bin bench`), and some 25 ms more the first time, to
   open fonts.
-- **Hovering, pointer shapes, two axes.** Nobody needs them yet.
+- **Two axes.** Nobody needs them yet.

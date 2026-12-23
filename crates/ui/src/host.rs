@@ -35,6 +35,18 @@ pub struct Host<M> {
 }
 
 impl<M: 'static> Host<M> {
+    /// Where the pointer is in a view that wants to know.
+    fn hover(&self, at: Point) -> Option<Point> {
+        (self.inside.contains(at) && self.view.hovers()).then(|| self.local(at))
+    }
+
+    /// What the view has to say about a point of the window, and which part of the window it means.
+    pub(crate) fn tip(&self, at: Point) -> Option<(Rect, String)> {
+        let (part, text) = self.view.tip(self.local(at)).filter(|_| self.inside.contains(at))?;
+        let part = part.moved(self.inside.x(), self.inside.y()).intersect(self.inside);
+        (!text.is_empty()).then_some((part, text))
+    }
+
     /// What the mouse looks like at a point of the window.
     pub(crate) fn pointer(&self, at: Point) -> Pointer {
         if self.inside.contains(at) { self.view.pointer(self.local(at)) } else { Pointer::Arrow }
@@ -210,6 +222,7 @@ impl<M: Clone + 'static> Ui<M> {
         {
             bar.scroll = scroll;
             self.damage = self.damage.union(bar.rect);
+            self.hover_stale = true;
         }
         if response.layout {
             host.stale = true;
@@ -238,6 +251,32 @@ impl<M: Clone + 'static> Ui<M> {
     pub(crate) fn tell(&mut self, raw: Raw, event: ViewEvent) -> bool {
         self.guest_is_stale();
         self.with_view(raw, |view, cx, _| view.event(cx, event))
+    }
+
+    /// Tells the views where the pointer is, if that is news to them.
+    pub(crate) fn hover(&mut self) {
+        // A press belongs to its widget, and what a menu is about stays as it looks.
+        let is_held = self.pressed.is_some() || self.capture.is_some() || self.hold.is_some();
+        if is_held || self.menu.is_some() {
+            self.hover_stale = true;
+            return;
+        }
+        let is_stale = std::mem::take(&mut self.hover_stale);
+        let under = self.under(self.pointer).filter(|_| self.pointer_inside);
+        let now = under.and_then(|raw| match self.tree.get(raw).map(|node| &node.kind) {
+            Some(Kind::View(host)) => Some((raw, host.hover(self.pointer)?)),
+            _ => None,
+        });
+        if now == self.hovered && !is_stale {
+            return;
+        }
+        let before = std::mem::replace(&mut self.hovered, now);
+        if let Some((raw, _)) = before.filter(|before| now.map(|now| now.0) != Some(before.0)) {
+            self.tell(raw, ViewEvent::Hover(None));
+        }
+        if let Some((raw, at)) = now {
+            self.tell(raw, ViewEvent::Hover(Some(at)));
+        }
     }
 
     /// Lays out each view in sight whose room or look changed, or that asked for it.
@@ -283,6 +322,7 @@ impl<M: Clone + 'static> Ui<M> {
             host.stale = false;
             host.laid = Some(wanted);
         }
+        self.hover_stale = true;
         self.damage = self.damage.union(wanted.0);
     }
 

@@ -46,6 +46,7 @@ struct Rows {
     layouts: Vec<Size>,
     events: Vec<ViewEvent>,
     painted: std::cell::Cell<usize>,
+    hovers: bool,
 }
 
 #[expect(clippy::arithmetic_side_effects, clippy::unwrap_used, reason = "a view for tests")]
@@ -64,6 +65,7 @@ impl Rows {
             layouts: Vec::new(),
             events: Vec::new(),
             painted: std::cell::Cell::new(0),
+            hovers: false,
         }
     }
 
@@ -125,6 +127,17 @@ impl View<Message> for Rows {
             step: ROW.into(),
         };
         Scroll { position: scroll.clamp(self.position), ..scroll }
+    }
+
+    fn hovers(&self) -> bool {
+        self.hovers
+    }
+
+    /// Even rows have something to say.
+    fn tip(&self, at: Point) -> Option<(Rect, String)> {
+        let row = self.row_at(at);
+        row.is_multiple_of(2)
+            .then(|| (self.cell(row), self.names.get(row).cloned().unwrap_or_default()))
     }
 
     fn event(&mut self, _cx: &Context<'_>, event: ViewEvent) -> Response<Message> {
@@ -645,4 +658,123 @@ proptest! {
             prop_assert!(partial == desk.canvas.rows(all), "stale pixels are left on the screen");
         }
     }
+}
+
+const fn moved(at: Point) -> Event {
+    Event::PointerMoved(at)
+}
+
+/// What a hovering view hears of a point of the window.
+const fn over(at: Point) -> ViewEvent {
+    ViewEvent::Hover(Some(Point::new(at.x.saturating_sub(LEFT), at.y.saturating_sub(LEFT))))
+}
+
+const LEFT_IT: ViewEvent = ViewEvent::Hover(None);
+
+#[test]
+fn a_view_that_asks_hears_of_the_pointer_without_a_button() {
+    let mut desk = Desk::new(Rows::new(99));
+    desk.send(&[moved(row(1))]);
+    assert_eq!(desk.events(), [], "nobody asked");
+    let mut desk = Desk::new(Rows { hovers: true, ..Rows::new(99) });
+    desk.send(&[moved(row(1)), moved(row(1)), moved(row(2)), moved(Point::new(1, 1))]);
+    assert_eq!(desk.events(), [over(row(1)), over(row(2)), LEFT_IT]);
+    // The bar at the side is none of the view.
+    desk.send(&[
+        moved(row(1)),
+        moved(Point::new(300 - 15, 100)),
+        moved(row(1)),
+        Event::PointerLeft,
+    ]);
+    assert_eq!(desk.events(), [over(row(1)), LEFT_IT, over(row(1)), LEFT_IT]);
+    desk.send(&[Event::PointerLeft]);
+    desk.show();
+    assert_eq!(desk.events(), []);
+}
+
+#[test]
+fn a_press_ends_hovering_until_the_release() {
+    let mut desk = Desk::new(Rows { hovers: true, ..Rows::new(99) });
+    desk.send(&[moved(row(1)), press(row(1), 0), moved(row(2))]);
+    desk.show();
+    let is_hover = |event: &ViewEvent| matches!(event, ViewEvent::Hover(_));
+    assert_eq!(desk.events().into_iter().filter(is_hover).count(), 1, "only before the press");
+    desk.send(&[release(row(2))]);
+    assert_eq!(desk.events().last(), Some(&over(row(2))));
+    desk.send(&[press(row(2), 0), moved(Point::new(-50, 0)), Event::PointerLeft]);
+    assert!(!desk.events().iter().any(is_hover));
+    desk.send(&[release(Point::new(-50, 0))]);
+    assert_eq!(desk.events().last(), Some(&LEFT_IT));
+}
+
+#[test]
+fn a_view_that_moves_under_the_pointer_is_told_again() {
+    let mut desk = Desk::new(Rows { hovers: true, ..Rows::new(99) });
+    desk.send(&[moved(row(1))]);
+    desk.events();
+    desk.send(&[Event::Wheel(row(1), 120, PLAIN)]);
+    desk.show();
+    assert_eq!(desk.events().last(), Some(&over(row(1))), "another row is there now");
+    desk.show();
+    assert_eq!(desk.events(), [], "and once is enough");
+    desk.change(|_| Response::none().layout());
+    desk.show();
+    assert_eq!(desk.events(), [over(row(1))]);
+    // One that can no longer be used is left.
+    desk.ui.set_enabled(desk.rows, false).unwrap();
+    desk.show();
+    assert_eq!(desk.events(), [LEFT_IT]);
+    desk.ui.set_enabled(desk.rows, true).unwrap();
+    desk.send(&[moved(row(1))]);
+    // While a menu is open its subject stays as it looks.
+    desk.events();
+    desk.ui.open_menu(
+        paranoid_ui::Menu::new().item(paranoid_ui::MenuItem::new("Item", Message::Other)),
+    );
+    desk.send(&[Event::PointerLeft]);
+    desk.show();
+    assert!(!desk.events().contains(&LEFT_IT));
+    desk.ui.dismiss_menu();
+    desk.show();
+    assert_eq!(desk.events().last(), Some(&LEFT_IT));
+}
+
+#[test]
+fn a_part_of_a_view_has_a_tip_of_its_own() {
+    let mut desk = Desk::new(Rows::new(99));
+    let rest = |desk: &mut Desk, at, milliseconds| {
+        desk.send(&[moved(at)]);
+        desk.ui.advance(Duration::from_millis(milliseconds));
+        desk.show();
+        desk.ui.popups().pop().map(|plan| (plan.is_tip, plan.anchor))
+    };
+    let below = |n: i32| Some((true, Rect::new(row(n).x, LEFT + n * ROW, 1, ROW)));
+    assert_eq!(rest(&mut desk, row(0), 499), None);
+    assert_eq!(rest(&mut desk, row(0), 500), below(0), "below the row, not the view");
+    assert_eq!(rest(&mut desk, row(2), 59), None, "the next is another");
+    desk.ui.advance(Duration::from_millis(1));
+    assert_eq!(desk.ui.popups().pop().map(|plan| (plan.is_tip, plan.anchor)), below(2));
+    assert_eq!(rest(&mut desk, row(1), 5000), None, "an odd row has none");
+    // What the view itself was given counts where its parts have nothing to say.
+    desk.ui.set_tip(desk.rows, "Rows").unwrap();
+    let whole = desk.ui.rect(desk.rows).unwrap();
+    assert_eq!(
+        rest(&mut desk, row(3), 500),
+        Some((true, Rect::new(row(3).x, whole.y(), 1, whole.h())))
+    );
+    // Another row comes under the pointer: the tip says what is true now, or goes.
+    assert_eq!(rest(&mut desk, row(4), 500), below(4));
+    desk.change(|rows| {
+        rows.names[4] = String::from("Another name");
+        Response::none().redraw()
+    });
+    desk.show();
+    assert_eq!(desk.ui.popups().len(), 1);
+    // A part that is half out of sight.
+    desk.change(|rows| {
+        rows.position = 10;
+        Response::none().redraw()
+    });
+    let top = Point::new(row(0).x, LEFT + 2);
+    assert_eq!(rest(&mut desk, top, 500), Some((true, Rect::new(top.x, LEFT, 1, 10))));
 }

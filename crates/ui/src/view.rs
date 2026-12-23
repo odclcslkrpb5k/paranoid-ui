@@ -33,6 +33,17 @@ pub trait View<M>: Any {
         Pointer::Arrow
     }
 
+    /// Whether the view hears of the pointer while no button is down: `ViewEvent::Hover`.
+    fn hovers(&self) -> bool {
+        false
+    }
+
+    /// What there is to say about this point, and the part of the view it is about: where a link leads.
+    /// Shown when the pointer rests there. It is asked at each movement, so it should be quick.
+    fn tip(&self, _at: Point) -> Option<(Rect, String)> {
+        None
+    }
+
     /// Paints what meets `painter.exposed()`. The background is already there.
     fn paint(&self, cx: &Context<'_>, painter: &mut Painter<'_>);
 
@@ -144,6 +155,10 @@ pub enum ViewEvent {
         at: Point,
         down: Buttons,
     },
+    /// The pointer is here with no button down, or has left. Only for a view that `hovers`. Told when the
+    /// pointer moved, and when something else may be under it: after a scroll, a layout or a release.
+    /// While a button is down there is none.
+    Hover(Option<Point>),
     /// Every press is over, and no release follows.
     Cancelled,
     /// 120ths of a step, positive for further on, whichever wheel it was.

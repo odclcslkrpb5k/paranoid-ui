@@ -105,6 +105,7 @@ fn from_values(values: &BTreeMap<String, Value>) -> Desktop {
     };
     Desktop {
         font: text("Gtk/FontName"),
+        theme: text("Net/ThemeName").filter(is_folder),
         icon_theme: text("Net/IconThemeName").filter(is_folder),
         dpi: number("Xft/DPI").filter(|&dpi| dpi > 0),
         double_click_time: number("Net/DoubleClickTime"),
@@ -252,10 +253,13 @@ mod tests {
     }
 
     #[test]
-    fn an_icon_theme_is_a_folder_and_leads_nowhere_else() {
+    fn a_theme_is_a_folder_and_leads_nowhere_else() {
         let named = |name: &str| {
-            let setting = ("Net/IconThemeName", Value::Text(name.into()));
-            from_values(&parse(&written(false, &[setting])).unwrap()).icon_theme
+            let setting = |of| (of, Value::Text(name.into()));
+            let both = [setting("Net/IconThemeName"), setting("Net/ThemeName")];
+            let desktop = from_values(&parse(&written(false, &both)).unwrap());
+            assert_eq!(desktop.icon_theme, desktop.theme);
+            desktop.theme
         };
         assert_eq!(named("elementary-xfce").as_deref(), Some("elementary-xfce"));
         for bad in ["", ".", "..", "../../tmp", "/tmp", "a/b", ".hidden", "a\0b", "a\nb"] {

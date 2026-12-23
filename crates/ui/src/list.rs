@@ -377,6 +377,7 @@ impl<M: 'static> View<M> for List<M> {
             | ViewEvent::Released { .. }
             | ViewEvent::Moved { .. }
             | ViewEvent::Cancelled
+            | ViewEvent::Hover(_)
             | ViewEvent::Timer(_) => Response::none(),
         }
     }

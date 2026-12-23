@@ -5,6 +5,9 @@
 pub struct Desktop {
     /// A font as Pango writes it: `Inclusive Sans Medium 10`.
     pub font: Option<String>,
+    /// The name of the theme for widgets, as the desktop's settings give it: `Adwaita-dark`. X11 has no
+    /// setting for light or dark, and a name with `dark` in it is all there is to go by.
+    pub theme: Option<String>,
     /// The name of the icon theme. It can be a folder's name, and never leads out of the one it is
     /// looked up in.
     pub icon_theme: Option<String>,

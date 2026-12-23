@@ -93,10 +93,16 @@ pub struct Ui<M> {
     size: Size,
     pub(crate) focus: Option<Raw>,
     /// The widget the left button went down on, until it comes up.
-    pressed: Option<Raw>,
+    pub(crate) pressed: Option<Raw>,
     /// The widget last drawn as held down.
     drawn_held: Option<Raw>,
     pub(crate) pointer: Point,
+    /// The pointer is over the window.
+    pub(crate) pointer_inside: bool,
+    /// The view that knows of the pointer without a button, and where it was told that it is.
+    pub(crate) hovered: Option<(Raw, Point)>,
+    /// Something else may be under the pointer than the view was told.
+    pub(crate) hover_stale: bool,
     /// The window has the keyboard.
     pub(crate) active: bool,
     /// The keyboard was used last, and not the mouse.
@@ -186,6 +192,9 @@ impl<M: Clone + 'static> Ui<M> {
             pressed: None,
             drawn_held: None,
             pointer: Point::new(-1, -1),
+            pointer_inside: false,
+            hovered: None,
+            hover_stale: false,
             active: true,
             keyboard_used: false,
             capture: None,
@@ -615,6 +624,11 @@ impl<M: Clone + 'static> Ui<M> {
             bar.reveal(*rect, &self.theme);
         }
         self.lay_out_views();
+        if self.hover_stale {
+            self.hover();
+            // If the answer was another layout, once is enough before a frame.
+            self.lay_out_views();
+        }
         self.check_tip();
     }
 
@@ -705,13 +719,20 @@ impl<M: Clone + 'static> Ui<M> {
         match event {
             Event::Exposed(rect) => self.damage = self.damage.union(rect),
             Event::PointerMoved(at) => self.pointer_to(at),
-            Event::PointerLeft => self.tip_left(),
+            Event::PointerLeft => {
+                self.pointer_inside = false;
+                self.tip_left();
+                self.hover();
+            }
             Event::Pressed(_, button @ (MouseButton::Back | MouseButton::Forward), ..) => {
                 let message = self.on_button.as_ref().and_then(|on_button| on_button(button));
                 self.messages.extend(message);
             }
             Event::Pressed(at, button, held, time) => self.press(at, button, held, time),
-            Event::Released(at, button) => self.release(at, button),
+            Event::Released(at, button) => {
+                self.release(at, button);
+                self.hover();
+            }
             Event::Wheel(at, amount, held) => self.wheel(at, amount, held),
             // The next `layout` is given the new size.
             Event::Resized(_) => {}
@@ -737,12 +758,14 @@ impl<M: Clone + 'static> Ui<M> {
 
     /// Takes an event in the window while a menu is open. False when the window needs it too.
     pub(crate) fn event_beside_menu(&mut self, event: Event) -> bool {
+        self.hover_stale = true;
         match event {
             // The press that closes a menu does nothing else.
             Event::Pressed(..) => self.dismiss_menu(),
             Event::Key(key, _) => self.menu_key(key),
-            Event::PointerMoved(at) => self.pointer = at,
-            Event::Released(..) | Event::Wheel(..) | Event::PointerLeft => {}
+            Event::PointerMoved(at) => (self.pointer, self.pointer_inside) = (at, true),
+            Event::PointerLeft => self.pointer_inside = false,
+            Event::Released(..) | Event::Wheel(..) => {}
             Event::Active(false) | Event::CloseRequested => {
                 self.dismiss_menu();
                 return false;
@@ -763,7 +786,7 @@ impl<M: Clone + 'static> Ui<M> {
     }
 
     fn pointer_to(&mut self, at: Point) {
-        self.pointer = at;
+        (self.pointer, self.pointer_inside) = (at, true);
         if let Some(spin) = self.spin {
             // It lights up only while the pointer is on it.
             self.redraw(spin.raw());
@@ -775,6 +798,7 @@ impl<M: Clone + 'static> Ui<M> {
         self.move_in_view(at);
         if self.pressed.is_none() && self.capture.is_none() && self.hold.is_none() {
             self.tip_pointer();
+            self.hover();
         }
     }
 
@@ -798,7 +822,7 @@ impl<M: Clone + 'static> Ui<M> {
     }
 
     /// The usable widget under a point that a press is for.
-    fn under(&self, at: Point) -> Option<Raw> {
+    pub(crate) fn under(&self, at: Point) -> Option<Raw> {
         let under = |raw: &Raw| {
             self.tree.get(*raw).is_some_and(|n| n.kind.takes_press() && n.rect.contains(at))
         };
@@ -1276,6 +1300,7 @@ impl<M: Clone + 'static> Ui<M> {
             self.cancel_presses();
         }
         self.timers.retain(|timer| self.tree.get(timer.raw).is_some());
+        self.hover_stale |= self.hovered.is_some_and(|(raw, _)| !self.tree.usable(raw));
     }
 
     /// The widget held down with the pointer still on it: letting go now would click it.

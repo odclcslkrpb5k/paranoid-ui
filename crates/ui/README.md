@@ -108,7 +108,7 @@ fn main() -> Result<(), RunError> {
 - **Pictures in buttons:** `.icon(image)` and `ui.set_icon`, before the text or alone.
 - **Menus on widgets:** `ui.on_menu(id, message)` tells of a right press or the Menu key on a widget,
   or on anything in a container. Then `ui.open_menu`.
-- **The desktop's settings:** `program.desktop()`, the icon theme's name among them, and
+- **The desktop's settings:** `program.desktop()`, the names of the theme and the icon theme among them, and
   `program.on_desktop(message)` when the user changes any.
 - **Text to select:** `Label::selectable`. The mouse selects, Ctrl+C and a menu copy. Entries and
   these select a word at two clicks, and all at three.
