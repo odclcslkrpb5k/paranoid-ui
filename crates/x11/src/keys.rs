@@ -7,6 +7,7 @@ use x11rb::protocol::xproto::ConnectionExt;
 use x11rb::rust_connection::RustConnection;
 
 use crate::Error;
+use crate::compose::character_of;
 
 // Modifier bits of an event's state (X11 protocol, "SETofKEYBUTMASK").
 const SHIFT: u16 = 1;
@@ -66,6 +67,13 @@ impl Keymap {
 
     /// What pressing `code` means while `state` is held.
     pub(crate) fn key(&self, code: u8, state: u16) -> Option<(Key, Modifiers)> {
+        let Pressed { key, held, .. } = self.press(code, state)?;
+        Some((key?, held))
+    }
+
+    /// The same with the keysym, which there is also for keys that mean nothing by themselves. `None` for a
+    /// key without any.
+    pub(crate) fn press(&self, code: u8, state: u16) -> Option<Pressed> {
         let modifiers = Modifiers {
             shift: state & SHIFT != 0,
             ctrl: state & CONTROL != 0,
@@ -89,10 +97,19 @@ impl Keymap {
         let shift =
             if keypad { modifiers.shift != (state & self.num_lock != 0) } else { modifiers.shift };
         let symbol = if shift { shifted.unwrap_or(plain) } else { plain };
-        let key = meaning(symbol)?;
         let upper = (state & LOCK != 0) != (modifiers.shift && shifted.is_none());
-        Some((if upper { swap_case(key, modifiers.shift) } else { key }, modifiers))
+        let key = meaning(symbol);
+        let key = if upper { key.map(|key| swap_case(key, modifiers.shift)) } else { key };
+        Some(Pressed { symbol, key, held: modifiers })
     }
+}
+
+/// A key that was pressed.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Pressed {
+    pub(crate) symbol: u32,
+    pub(crate) key: Option<Key>,
+    pub(crate) held: Modifiers,
 }
 
 /// Caps Lock turns letters over: capital without Shift, small with it.
@@ -107,8 +124,7 @@ fn swap_case(key: Key, shift: bool) -> Key {
     Key::Char(other.unwrap_or(c))
 }
 
-/// The meaning of a keysym (X11/keysymdef.h). Legacy keysyms outside Latin-1 are not known; an
-/// XKB layout sends the Unicode ones.
+/// The meaning of a keysym (X11/keysymdef.h).
 fn meaning(symbol: u32) -> Option<Key> {
     let key = match symbol {
         0xff08 => Key::Backspace,
@@ -128,13 +144,9 @@ fn meaning(symbol: u32) -> Option<Key> {
         0xffbe..=0xffe0 => Key::F(u8::try_from(symbol.saturating_sub(0xffbd)).ok()?),
         0xff80 => Key::Char(' '),
         0xffbd => Key::Char('='),
-        // The euro sign has a keysym of its own that layouts still use.
-        0x20ac => Key::Char('\u{20ac}'),
         // The keypad's * + , - . / and digits lie 0xff80 above their characters.
         0xffaa..=0xffb9 => character(symbol.saturating_sub(0xff80))?,
-        0x20..=0xff => character(symbol)?,
-        0x0100_0100..=0x0110_ffff => character(symbol.saturating_sub(0x0100_0000))?,
-        _ => return None,
+        _ => Key::Char(character_of(symbol)?),
     };
     Some(key)
 }
@@ -206,6 +218,16 @@ mod tests {
         assert_eq!(meaning(0xffbe), Some(Key::F(1)));
         assert_eq!(meaning(0xffc7), Some(Key::F(10)));
         assert_eq!(meaning(0xff67), Some(Key::Menu));
+    }
+
+    /// Layouts for Greek and Russian send these, and not the Unicode ones.
+    #[test]
+    fn old_keysyms_type_their_characters() {
+        let typed = [0x7e1, 0x6c1, 0x1b1, 0x20ac].map(meaning);
+        assert_eq!(
+            typed,
+            ['\u{3b1}', '\u{430}', '\u{105}', '\u{20ac}'].map(|c| Some(Key::Char(c)))
+        );
     }
 
     #[test]

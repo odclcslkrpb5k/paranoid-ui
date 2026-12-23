@@ -32,9 +32,10 @@ use x11rb::wrapper::ConnectionExt as _;
 use x11rb::{CURRENT_TIME, NONE};
 
 use crate::Error;
+use crate::compose::{Compose, Fed};
 use crate::drag::{Out, Place};
 use crate::drags::{DragNews, Drags};
-use crate::keys::Keymap;
+use crate::keys::{Keymap, Pressed};
 use crate::place::{Side, near, place};
 use crate::selection::Selections;
 use crate::settings::Settings;
@@ -171,6 +172,7 @@ pub struct Display {
     can_share: bool,
     atoms: Atoms,
     keymap: Keymap,
+    compose: Compose,
     windows: BTreeMap<u32, Surface>,
     selections: Selections,
     settings: Settings,
@@ -231,6 +233,7 @@ impl Display {
             can_share,
             atoms,
             keymap,
+            compose: Compose::default(),
             windows: BTreeMap::new(),
             selections,
             settings,
@@ -1127,7 +1130,10 @@ impl Display {
                 return Ok(None);
             }
             X::FocusIn(e) if real_focus(e.mode, e.detail) => (e.event, Some(Event::Active(true))),
-            X::FocusOut(e) if real_focus(e.mode, e.detail) => (e.event, Some(Event::Active(false))),
+            X::FocusOut(e) if real_focus(e.mode, e.detail) => {
+                self.compose.reset();
+                (e.event, Some(Event::Active(false)))
+            }
             _ if made_up => return Ok(None),
             X::ShmCompletion(e) => {
                 if let Some(surface) = self.windows.get_mut(&e.drawable) {
@@ -1157,13 +1163,30 @@ impl Display {
             }
             X::KeyPress(e) => {
                 self.used(e.event, e.time)?;
-                let key = self.keymap.key(e.detail, e.state.into());
-                (e.event, key.map(|(key, held)| Event::Key(key, held)))
+                (e.event, self.key_pressed(e.event, e.detail, e.state.into()))
             }
             X::LeaveNotify(e) => (e.event, Some(Event::PointerLeft)),
             other => return self.translate_pointer(other),
         };
         Ok(self.of_open_window(window, event))
+    }
+
+    /// What a key types, alone or with those before it.
+    fn key_pressed(&mut self, window: u32, code: u8, state: u16) -> Option<Event> {
+        let Pressed { symbol, key, held } = self.keymap.press(code, state)?;
+        let fed = self.compose.feed(symbol, key, held);
+        let key = key.map(|key| Event::Key(key, held));
+        let (text, key) = match fed {
+            Fed::Key => return key,
+            Fed::Nothing => return None,
+            Fed::Text(text) => (text, None),
+            Fed::TextAndKey(text) => (text, key),
+        };
+        let typed = text.chars().map(|c| Event::Key(Key::Char(c), Modifiers::default()));
+        let mut events = typed.chain(key);
+        let first = events.next();
+        self.ready.extend(events.map(|event| Incoming::Window(WindowId(window), event)));
+        first
     }
 
     /// The pointer's events, in the core protocol and in `XInput` 2.

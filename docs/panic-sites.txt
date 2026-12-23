@@ -495,6 +495,8 @@ paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_text::sparse::Sparse>:
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_text::sparse::Sparse>::read_private -> core::panicking::panic_const::panic_const_sub_overflow
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_text::sparse::Sparse>::read_private -> core::panicking::panic_fmt
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_text::sparse::Sparse>::read_private -> core::slice::index::slice_index_fail
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_x11::compose::Places>::of_language -> alloc::raw_vec::capacity_overflow
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_x11::compose::Places>::of_language -> core::result::unwrap_failed
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_x11::display::Display>::answer_drag -> alloc::raw_vec::capacity_overflow
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_x11::display::Display>::answer_drag -> core::option::expect_failed
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_x11::display::Display>::answer_drag -> core::option::unwrap_failed
@@ -579,6 +581,13 @@ paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_x11::display::Display>
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_x11::display::Display>::grab -> core::result::unwrap_failed
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_x11::display::Display>::grab -> core::slice::index::slice_index_fail
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_x11::display::Display>::grab -> core::str::slice_error_fail
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_x11::display::Display>::key_pressed -> alloc::raw_vec::capacity_overflow
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_x11::display::Display>::key_pressed -> core::option::expect_failed
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_x11::display::Display>::key_pressed -> core::option::unwrap_failed
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_x11::display::Display>::key_pressed -> core::panicking::panic
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_x11::display::Display>::key_pressed -> core::panicking::panic_fmt
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_x11::display::Display>::key_pressed -> core::slice::index::slice_index_fail
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_x11::display::Display>::key_pressed -> core::slice::sort::shared::smallsort::panic_on_ord_violation
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_x11::display::Display>::listen_to_pointer -> alloc::raw_vec::capacity_overflow
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_x11::display::Display>::listen_to_pointer -> core::option::expect_failed
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_x11::display::Display>::listen_to_pointer -> core::option::unwrap_failed
@@ -896,7 +905,6 @@ paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_x11::drags::Drags>::re
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_x11::drags::Drags>::read -> core::slice::index::slice_index_fail
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_x11::drags::Drags>::read -> core::str::slice_error_fail
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_x11::error::Error as core::fmt::Debug>::fmt -> core::str::slice_error_fail
-paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_x11::keys::Keymap>::key -> core::panicking::panic_bounds_check
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_x11::keys::Keymap>::load -> alloc::raw_vec::capacity_overflow
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_x11::keys::Keymap>::load -> core::option::expect_failed
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_x11::keys::Keymap>::load -> core::option::unwrap_failed
@@ -910,6 +918,7 @@ paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_x11::keys::Keymap>::lo
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_x11::keys::Keymap>::load -> core::result::unwrap_failed
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_x11::keys::Keymap>::load -> core::slice::index::slice_index_fail
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_x11::keys::Keymap>::load -> core::str::slice_error_fail
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_x11::keys::Keymap>::press -> core::panicking::panic_bounds_check
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_x11::selection::Selections>::answer -> alloc::raw_vec::capacity_overflow
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_x11::selection::Selections>::answer -> core::option::expect_failed
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_x11::selection::Selections>::answer -> core::option::unwrap_failed
@@ -1251,23 +1260,6 @@ paranoid-ui-gallery bin=paranoid-ui-gallery: main -> core::slice::index::slice_i
 paranoid-ui-gallery bin=paranoid-ui-gallery: main -> std::process::abort
 paranoid-ui-gallery bin=paranoid-ui-gallery: main -> std::rt::handle_rt_panic::<isize>
 paranoid-ui-gallery bin=paranoid-ui-gallery: main -> std::rt::lang_start_internal::{closure#0}::{closure#0}::{closure#1}
-paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui::app::run::<paranoid_ui_gallery::Gallery, paranoid_ui_gallery::main::{closure#0}> -> alloc::raw_vec::capacity_overflow
-paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui::app::run::<paranoid_ui_gallery::Gallery, paranoid_ui_gallery::main::{closure#0}> -> core::cell::panic_already_borrowed
-paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui::app::run::<paranoid_ui_gallery::Gallery, paranoid_ui_gallery::main::{closure#0}> -> core::option::expect_failed
-paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui::app::run::<paranoid_ui_gallery::Gallery, paranoid_ui_gallery::main::{closure#0}> -> core::option::unwrap_failed
-paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui::app::run::<paranoid_ui_gallery::Gallery, paranoid_ui_gallery::main::{closure#0}> -> core::panicking::assert_failed::<u16, u16>
-paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui::app::run::<paranoid_ui_gallery::Gallery, paranoid_ui_gallery::main::{closure#0}> -> core::panicking::assert_failed::<u32, u32>
-paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui::app::run::<paranoid_ui_gallery::Gallery, paranoid_ui_gallery::main::{closure#0}> -> core::panicking::assert_failed::<usize, usize>
-paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui::app::run::<paranoid_ui_gallery::Gallery, paranoid_ui_gallery::main::{closure#0}> -> core::panicking::panic
-paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui::app::run::<paranoid_ui_gallery::Gallery, paranoid_ui_gallery::main::{closure#0}> -> core::panicking::panic_bounds_check
-paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui::app::run::<paranoid_ui_gallery::Gallery, paranoid_ui_gallery::main::{closure#0}> -> core::panicking::panic_const::panic_const_add_overflow
-paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui::app::run::<paranoid_ui_gallery::Gallery, paranoid_ui_gallery::main::{closure#0}> -> core::panicking::panic_const::panic_const_mul_overflow
-paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui::app::run::<paranoid_ui_gallery::Gallery, paranoid_ui_gallery::main::{closure#0}> -> core::panicking::panic_const::panic_const_sub_overflow
-paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui::app::run::<paranoid_ui_gallery::Gallery, paranoid_ui_gallery::main::{closure#0}> -> core::panicking::panic_fmt
-paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui::app::run::<paranoid_ui_gallery::Gallery, paranoid_ui_gallery::main::{closure#0}> -> core::result::unwrap_failed
-paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui::app::run::<paranoid_ui_gallery::Gallery, paranoid_ui_gallery::main::{closure#0}> -> core::slice::index::slice_index_fail
-paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui::app::run::<paranoid_ui_gallery::Gallery, paranoid_ui_gallery::main::{closure#0}> -> core::str::slice_error_fail
-paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui::app::run::<paranoid_ui_gallery::Gallery, paranoid_ui_gallery::main::{closure#0}> -> std::process::abort
 paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui::app::take_events::<paranoid_ui_gallery::Gallery> -> alloc::raw_vec::capacity_overflow
 paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui::app::take_events::<paranoid_ui_gallery::Gallery> -> core::cell::panic_already_borrowed
 paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui::app::take_events::<paranoid_ui_gallery::Gallery> -> core::option::expect_failed
@@ -1315,10 +1307,32 @@ paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui_gallery::build::{closur
 paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui_gallery::disc -> alloc::raw_vec::capacity_overflow
 paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui_gallery::list_menu -> core::result::unwrap_failed
 paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui_gallery::main -> <std::thread::id::ThreadId>::new::exhausted
+paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui_gallery::main -> alloc::raw_vec::capacity_overflow
+paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui_gallery::main -> core::cell::panic_already_borrowed
 paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui_gallery::main -> core::option::expect_failed
+paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui_gallery::main -> core::option::unwrap_failed
+paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui_gallery::main -> core::panicking::assert_failed::<u16, u16>
+paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui_gallery::main -> core::panicking::assert_failed::<u32, u32>
+paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui_gallery::main -> core::panicking::assert_failed::<usize, usize>
+paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui_gallery::main -> core::panicking::panic
+paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui_gallery::main -> core::panicking::panic_bounds_check
+paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui_gallery::main -> core::panicking::panic_const::panic_const_add_overflow
+paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui_gallery::main -> core::panicking::panic_const::panic_const_mul_overflow
+paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui_gallery::main -> core::panicking::panic_const::panic_const_sub_overflow
 paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui_gallery::main -> core::panicking::panic_fmt
+paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui_gallery::main -> core::result::unwrap_failed
+paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui_gallery::main -> core::slice::index::slice_index_fail
+paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui_gallery::main -> core::str::slice_error_fail
+paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui_gallery::main -> std::process::abort
 paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui_gallery::tray -> core::result::unwrap_failed
 paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui_image::from_png -> core::slice::copy_from_slice_impl::len_mismatch_fail
+paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui_x11::compose::parse -> core::option::unwrap_failed
+paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui_x11::compose::parse -> core::panicking::panic
+paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui_x11::compose::parse -> core::panicking::panic_fmt
+paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui_x11::compose::parse -> core::slice::index::slice_index_fail
+paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui_x11::compose::text_of -> alloc::raw_vec::capacity_overflow
+paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui_x11::compose::text_of -> core::panicking::panic_fmt
+paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui_x11::compose::text_of -> core::slice::index::slice_index_fail
 paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui_x11::display::find_wheels -> alloc::raw_vec::capacity_overflow
 paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui_x11::display::find_wheels -> core::option::expect_failed
 paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui_x11::display::find_wheels -> core::option::unwrap_failed
@@ -1589,6 +1603,12 @@ paranoid-ui-x11: <paranoid_ui_x11::display::Display>::grab -> core::panicking::p
 paranoid-ui-x11: <paranoid_ui_x11::display::Display>::grab -> core::panicking::panic_fmt
 paranoid-ui-x11: <paranoid_ui_x11::display::Display>::grab -> core::result::unwrap_failed
 paranoid-ui-x11: <paranoid_ui_x11::display::Display>::grab -> core::slice::index::slice_index_fail
+paranoid-ui-x11: <paranoid_ui_x11::display::Display>::key_pressed -> core::option::expect_failed
+paranoid-ui-x11: <paranoid_ui_x11::display::Display>::key_pressed -> core::option::unwrap_failed
+paranoid-ui-x11: <paranoid_ui_x11::display::Display>::key_pressed -> core::panicking::panic
+paranoid-ui-x11: <paranoid_ui_x11::display::Display>::key_pressed -> core::panicking::panic_fmt
+paranoid-ui-x11: <paranoid_ui_x11::display::Display>::key_pressed -> core::slice::index::slice_index_fail
+paranoid-ui-x11: <paranoid_ui_x11::display::Display>::key_pressed -> core::slice::sort::shared::smallsort::panic_on_ord_violation
 paranoid-ui-x11: <paranoid_ui_x11::display::Display>::launch -> core::panicking::panic
 paranoid-ui-x11: <paranoid_ui_x11::display::Display>::launch -> core::panicking::panic_const::panic_const_sub_overflow
 paranoid-ui-x11: <paranoid_ui_x11::display::Display>::launch -> core::panicking::panic_fmt
@@ -2135,6 +2155,12 @@ paranoid-ui-x11: <paranoid_ui_x11::wheel::Wheels>::learn -> core::panicking::pan
 paranoid-ui-x11: <paranoid_ui_x11::wheel::Wheels>::learn -> core::panicking::panic_fmt
 paranoid-ui-x11: <paranoid_ui_x11::wheel::Wheels>::learn -> core::slice::index::slice_index_fail
 paranoid-ui-x11: core::ptr::drop_glue::<alloc::collections::btree::map::BTreeMap<u32, paranoid_ui_x11::surface::Surface>> -> core::option::unwrap_failed
+paranoid-ui-x11: paranoid_ui_x11::compose::parse -> core::option::unwrap_failed
+paranoid-ui-x11: paranoid_ui_x11::compose::parse -> core::panicking::panic
+paranoid-ui-x11: paranoid_ui_x11::compose::parse -> core::panicking::panic_fmt
+paranoid-ui-x11: paranoid_ui_x11::compose::parse -> core::slice::index::slice_index_fail
+paranoid-ui-x11: paranoid_ui_x11::compose::text_of -> core::panicking::panic_fmt
+paranoid-ui-x11: paranoid_ui_x11::compose::text_of -> core::slice::index::slice_index_fail
 paranoid-ui-x11: paranoid_ui_x11::display::find_wheels -> core::option::expect_failed
 paranoid-ui-x11: paranoid_ui_x11::display::find_wheels -> core::option::unwrap_failed
 paranoid-ui-x11: paranoid_ui_x11::display::find_wheels -> core::panicking::assert_failed::<u16, u16>

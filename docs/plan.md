@@ -100,8 +100,9 @@ Its session's requirements, in [quoin.md](quoin.md), set the order.
   session has not reviewed them.
 - **M5, Galley, in part:** text of mixed styles that wraps and can be selected
   ([view.md](view.md)), and a file dialog ([windows.md](windows.md)). Its session reviewed the plan of
-  these (2026-12-22). Before Galley can move it needs, by its own count of 23 READMEs: SVG (most of
-  their pictures are badges), dead keys for its search field, and JPEG soon after. Emoji in colour are
+  these (2026-12-22). Before Galley can move it needs, by its own count of 23 READMEs, SVG
+  (most of their pictures are badges) and JPEG soon after. paranoid-codecs has both, with GIF (looked at
+  5fed258, 2026-12-23): what is missing is their use in `crates/image`. Emoji in colour and dead keys are
   done. Only fonts with PNG pictures are read: one that paints them from outlines (`COLR`, which some
   systems ship) or holds them as Apple does (`sbix`) shows as if it were not there.
 
@@ -110,7 +111,7 @@ Its session's requirements, in [quoin.md](quoin.md), set the order.
 - What a program copied is gone when it ends, unless a clipboard manager keeps it.
 - Xvfb has no device that scrolls in fractions of a step. Quoin's session tried a touchpad on the
   owner's desktop (2026-12-22): no step counted twice. A mouse wheel with fine steps is untried.
-- No dead keys or input methods; the first users do not need them (owner, 2026-12-22). Legacy keysyms outside Latin-1 type nothing.
+- No input methods, as Chinese and Japanese need. What a dead key has begun is not shown.
 - No kerning, no right-to-left text.
 - The desktop's choices for smoothing and hinting text are not followed. With light hinting, GTK's
   usual, a few letters are a pixel wider there.

@@ -22,6 +22,9 @@ const PATIENCE: Duration = Duration::from_secs(20);
 /// The repository's own fonts: sizes then do not depend on the machine.
 const FONTS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/fonts/fonts.conf");
 
+/// What keys make together: not those of whoever runs the tests.
+const RULES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/Compose");
+
 const FACE: [u8; 3] = [0xa8, 0xb2, 0xc6];
 const AMBER: [u8; 3] = [0x00, 0xcb, 0xfe];
 
@@ -78,6 +81,7 @@ impl Screen {
         let gallery = Command::new(env!("CARGO_BIN_EXE_paranoid-ui-gallery"))
             .env("DISPLAY", &display)
             .env("FONTCONFIG_FILE", FONTS)
+            .env("XCOMPOSEFILE", RULES)
             .env("DESKTOP_STARTUP_ID", "test_TIME1")
             .spawn()
             .unwrap();
@@ -550,6 +554,28 @@ fn a_window_grows_when_its_widgets_need_more_room() {
     wait_for("a higher window", || (height() > before).then_some(()));
 }
 
+/// What the middle button would paste.
+#[expect(clippy::unwrap_used, reason = "a test helper: a panic is the failure")]
+fn selected(screen: &Screen) -> String {
+    let primary = AtomEnum::PRIMARY.into();
+    let owner = || screen.x.get_selection_owner(primary).unwrap().reply().unwrap().owner;
+    wait_for("an offer", || (owner() != 0).then_some(()));
+    let atom = |name: &[u8]| screen.x.intern_atom(false, name).unwrap().reply().unwrap().atom;
+    let (text, place) = (atom(b"UTF8_STRING"), atom(b"HERE"));
+    let mine = screen.x.generate_id().unwrap();
+    let class = WindowClass::INPUT_ONLY;
+    screen
+        .x
+        .create_window(0, mine, screen.root, 0, 0, 1, 1, 0, class, 0, &CreateWindowAux::new())
+        .unwrap();
+    screen.x.convert_selection(mine, primary, text, place, 0_u32).unwrap();
+    let got = wait_for("the text", || {
+        let value = screen.x.get_property(false, mine, place, AtomEnum::ANY, 0, 999).unwrap();
+        Some(value.reply().unwrap().value).filter(|value| !value.is_empty())
+    });
+    String::from_utf8(got).unwrap()
+}
+
 /// The third tab has a document. What is dragged over is for the middle button to paste elsewhere.
 #[test]
 fn text_dragged_over_is_offered_and_the_mouse_shows_that_it_can_be() {
@@ -573,23 +599,7 @@ fn text_dragged_over_is_offered_and_the_mouse_shows_that_it_can_be() {
     screen.fake(BUTTON_PRESS_EVENT, 1, 0, 0);
     screen.fake(MOTION_NOTIFY_EVENT, 0, 430, 422);
     screen.fake(BUTTON_RELEASE_EVENT, 1, 0, 0);
-    let primary = AtomEnum::PRIMARY.into();
-    let owner = || screen.x.get_selection_owner(primary).unwrap().reply().unwrap().owner;
-    wait_for("an offer", || (owner() != 0).then_some(()));
-    let atom = |name: &[u8]| screen.x.intern_atom(false, name).unwrap().reply().unwrap().atom;
-    let (text, place) = (atom(b"UTF8_STRING"), atom(b"HERE"));
-    let mine = screen.x.generate_id().unwrap();
-    let class = WindowClass::INPUT_ONLY;
-    screen
-        .x
-        .create_window(0, mine, screen.root, 0, 0, 1, 1, 0, class, 0, &CreateWindowAux::new())
-        .unwrap();
-    screen.x.convert_selection(mine, primary, text, place, 0_u32).unwrap();
-    let got = wait_for("the text", || {
-        let value = screen.x.get_property(false, mine, place, AtomEnum::ANY, 0, 999).unwrap();
-        Some(value.reply().unwrap().value).filter(|value| !value.is_empty())
-    });
-    assert_eq!(String::from_utf8(got).unwrap(), "Text of mixed styles");
+    assert_eq!(selected(&screen), "Text of mixed styles");
 }
 
 /// Found by fontconfig, among the fonts of the repository: the document's end has a face.
@@ -610,4 +620,24 @@ fn emoji_are_shown_in_colour() {
     screen.fake(BUTTON_PRESS_EVENT, 5, 0, 0);
     screen.fake(BUTTON_RELEASE_EVENT, 5, 0, 0);
     wait_for("a yellow face", || (yellow() > 20).then_some(()));
+}
+
+/// With a keyboard that has a dead key, the Compose key and a Greek letter on three keys.
+#[test]
+fn accents_and_old_layouts_are_typed() {
+    let screen = Screen::start(&[]);
+    let (dead, compose, greek) = (0xfe51, 0xff20, 0x7e1);
+    let first = screen.x.setup().max_keycode - 2;
+    screen.x.change_keyboard_mapping(3, first, 1, &[dead, compose, greek]).unwrap();
+    screen.x.sync().unwrap();
+    // The name's field, at the end of its text.
+    screen.key(0xff09);
+    for keysym in [dead, 0x65, dead, 0x78, compose, 0x6f, 0x63, greek] {
+        screen.key(keysym);
+    }
+    let control = screen.code(0xffe3);
+    screen.fake(KEY_PRESS_EVENT, control, 0, 0);
+    screen.key(0x61);
+    screen.fake(KEY_RELEASE_EVENT, control, 0, 0);
+    assert_eq!(selected(&screen), "Ada\u{e9}'x\u{a9}\u{3b1}");
 }

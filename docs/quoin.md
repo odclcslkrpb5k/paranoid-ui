@@ -58,6 +58,6 @@ Quoin moves to the toolkit whole or not at all. Whatever its trial finds is impr
 
 ## Not needed at first
 
-Session handling, animation, mnemonics. Right-to-left text is for much later, and dead keys and
+Session handling, animation, mnemonics. Right-to-left text is for much later, and dead keys (which have come since) and
 input methods are not needed (its owner, 2026-12-22). Quoin finds and reads the theme's PNG icons
 itself, and scales them to any size from 16 to 256 px; the toolkit only draws them.

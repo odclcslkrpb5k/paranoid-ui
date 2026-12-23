@@ -1,0 +1,4 @@
+# Rules for the tests, so that they do not depend on the language and the rules of whoever runs them.
+<dead_acute> <e> : "é" eacute
+<dead_acute> <space> : "'" apostrophe
+<Multi_key> <o> <c> : "©" copyright

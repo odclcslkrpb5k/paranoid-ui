@@ -102,6 +102,13 @@ was also right in stalonetray, which has no opacity.
 Checked by hand with xfwm4 on Xvfb (2026-12-22): the first window and dialogs get the keyboard, a window
 nobody asked for stays behind, and a press on a blocked window leaves its dialog in front.
 
+- **Dead keys and the Compose key** type what they do in every X11 program, by the same files: the user's
+  `~/.XCompose`, or else the one of the language. The application gets the character that comes of it.
+  Escape and Backspace take back what was begun, and so does going to another window. An accent that
+  does not go on a letter is typed before it. Compared with libxkbcommon for every rule of six languages
+  (2026-12-23).
+- **Layouts for Greek, Russian and others** that send X11's old names for letters work too.
+
 ## Starting other programs
 
 ```rust,ignore

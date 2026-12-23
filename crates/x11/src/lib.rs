@@ -5,6 +5,7 @@
 //! This process never maps it, so sharing it needs no `unsafe`. Where the server cannot take one
 //! (a remote display), frames go through the socket.
 
+mod compose;
 mod display;
 mod drag;
 mod drags;
