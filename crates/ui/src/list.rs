@@ -23,6 +23,7 @@ type OnRow<M> = Box<dyn Fn(usize) -> M>;
 pub struct ListRow {
     text: String,
     detail: String,
+    last: String,
     bold: bool,
     picture: Option<Arc<Image>>,
     /// Kept free for the picture, whether it is there or not.
@@ -39,6 +40,13 @@ impl ListRow {
     #[must_use]
     pub fn detail(mut self, detail: impl Into<String>) -> Self {
         self.detail = detail.into();
+        self
+    }
+
+    /// Dimmed too, after `detail`, in a column that is as wide in all rows.
+    #[must_use]
+    pub fn last_detail(mut self, detail: impl Into<String>) -> Self {
+        self.last = detail.into();
         self
     }
 
@@ -82,6 +90,8 @@ pub struct List<M> {
     position: i64,
     room: Size,
     line: i32,
+    /// How wide the last column is.
+    last: i32,
     /// What it says when it has no rows.
     empty: String,
     on_select: Option<OnRow<M>>,
@@ -114,6 +124,7 @@ impl<M: 'static> List<M> {
             position: 0,
             room: Size::new(0, 0),
             line: 0,
+            last: 0,
             empty: String::new(),
             on_select: None,
             on_activate: None,
@@ -305,6 +316,8 @@ impl<M: 'static> View<M> for List<M> {
     fn layout(&mut self, cx: &Context<'_>, text: &mut Measure<'_>) -> Response<M> {
         (self.room, self.line) = (cx.size, text.line_height(TextStyle::Regular));
         let line = self.line.max(text.line_height(TextStyle::Bold));
+        let widths = self.rows.iter().map(|row| text.width(TextStyle::Regular, &row.last));
+        self.last = widths.max().unwrap_or(0);
         let mut end = 0_i64;
         self.ends.clear();
         self.ends.extend(self.rows.iter().map(|row| {
@@ -459,6 +472,13 @@ impl<M: 'static> List<M> {
             inside = inside.skip_left(row.room.w().saturating_add(GAP));
         }
         let y = inside.middle(self.line);
+        if self.last > 0 {
+            let width = painter.measure().width(TextStyle::Regular, &row.last);
+            let x = inside.right().saturating_sub(width);
+            painter.text(Point::new(x, y), TextStyle::Regular, &row.last, dim);
+            let left = inside.w().saturating_sub(self.last.saturating_add(GAP));
+            inside = Rect::new(inside.x(), inside.y(), left.max(0), inside.h());
+        }
         // The text has the first claim on half of the room.
         let half = inside.w() / 2;
         let detail = painter.measure().shorten(TextStyle::Regular, &row.detail, half);

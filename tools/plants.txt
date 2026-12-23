@@ -79,6 +79,10 @@ wrong_font_stays|tests|FAIL .*a_font_that_is_another_now_is_put_right
 character_always_asked|tests|FAIL .*a_program_starts_with_the_fonts
 answered_frame_waits|tests|FAIL .*a_program_hears_of_each_frame
 fonts_not_remembered|tests|FAIL .*(a_program_starts_with_the_fonts|a_font_that_is_another)
+private_leaves_a_trace|tests|FAIL .*a_private_request_leaves_nothing_behind
+ends_before_it_is_remembered|tests|FAIL .*a_program_that_ends_with_the_answer
+damaged_list_written|tests|FAIL .*files_used_are_added_to_the_list
+unreadable_file_replaced|tests|FAIL .*a_bookmark_comes_and_goes
 popup_keys_go_astray|tests|FAIL .*a_popup_window_is_typed_in
 window_stays_too_small|tests|FAIL .*a_window_grows_when_its_widgets_need
 number_past_its_range|tests|FAIL .*(arrows_and_keys_step_a_number|no_typing_leads_out)

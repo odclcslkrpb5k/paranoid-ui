@@ -90,6 +90,10 @@ plant_wrong_font_stays() { sed -i 's/is_other |= recalled.is_some() && recalled 
 plant_character_always_asked() { sed -i 's/(!self.given.contains(named) && is_file/(self.given.contains(named) \&\& is_file/' crates/ui/src/fonts.rs; }
 plant_answered_frame_waits() { sed -i 's/let was_told = program.has_messages();/let was_told = program.has_messages() \&\& program.has_orders();/' crates/ui/src/app.rs; }
 plant_fonts_not_remembered() { sed -i 's/        if now != before {/        if now == before {/' crates/ui/src/fonts.rs; }
+plant_private_leaves_a_trace() { sed -i 's/        if !self.leaves_traces {/        if !self.leaves_traces \&\& paths_are_secret() {/; s/^const RECENT: .*/&\nconst fn paths_are_secret() -> bool {\n    false\n}/' crates/ui/src/files.rs; }
+plant_ends_before_it_is_remembered() { sed -i -e 's/^        work();$/        drop(alive);/;t' -e 's/^        drop(alive);$/        work();/' crates/ui/src/files.rs; }
+plant_damaged_list_written() { sed -i 's/            Err(_) => return (all, None),/            Err(_) => return (all, Some(end.max(1))),/' crates/ui/src/files/records.rs; }
+plant_unreadable_file_replaced() { sed -i 's/        Err(why) if why.kind() == ErrorKind::NotFound => Ok(None),/        Err(why) if why.kind() != ErrorKind::PermissionDenied => Ok(None),/' crates/ui/src/files/records.rs; }
 plant_popup_keys_go_astray() { sed -i 's/let is_held = self.grab(id, Shared { mouse: true, keys: false })?;/let is_held = self.grab(id, Shared { mouse: true, keys: true })?;/' "$window"; }
 plant_window_stays_too_small() { sed -i 's/fixed.unwrap_or_else(|| now.max(min))/fixed.unwrap_or_else(|| now.max(now))/' "$window"; }
 plant_number_past_its_range() { sed -i 's/number.value = to.clamp(number.least, number.most);/number.value = to.clamp(number.least, number.most.max(9999));/' crates/ui/src/number.rs; }

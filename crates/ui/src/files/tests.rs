@@ -6,7 +6,7 @@ use std::os::unix::net::UnixListener;
 use std::sync::atomic::AtomicU32;
 use std::time::{Duration, Instant};
 
-use paranoid_ui_base::Event;
+use paranoid_ui_base::{Button as MouseButton, Event, Point};
 use paranoid_ui_text::TextSize;
 
 use super::*;
@@ -29,7 +29,18 @@ const CTRL: Modifiers = Modifiers { ctrl: true, ..PLAIN };
 const PATIENCE: Duration = Duration::from_secs(20);
 
 /// A folder of the test's own, removed at its end.
-struct Folder(PathBuf);
+pub(super) struct Folder(pub(super) PathBuf);
+
+impl Folder {
+    pub(super) fn new() -> Self {
+        static NEXT: AtomicU32 = AtomicU32::new(0);
+        let number = NEXT.fetch_add(1, Ordering::Relaxed);
+        let name = format!("paranoid-ui-files-{}-{number}", std::process::id());
+        let path = std::env::temp_dir().join(name);
+        fs::create_dir(&path).unwrap();
+        Self(path)
+    }
+}
 
 impl Drop for Folder {
     fn drop(&mut self) {
@@ -38,18 +49,15 @@ impl Drop for Folder {
 }
 
 fn folder() -> Folder {
-    static NEXT: AtomicU32 = AtomicU32::new(0);
-    let number = NEXT.fetch_add(1, Ordering::Relaxed);
-    let name = format!("paranoid-ui-files-{}-{number}", std::process::id());
-    let path = std::env::temp_dir().join(name);
-    fs::create_dir(&path).unwrap();
+    let folder = Folder::new();
+    let path = &folder.0;
     for name in ["sub", "Zoo", "sub/deep"] {
         fs::create_dir(path.join(name)).unwrap();
     }
     for name in ["b.md", "A.MD", "c.txt", ".hidden.md", "sub/inner.md"] {
         fs::write(path.join(name), name).unwrap();
     }
-    Folder(path)
+    folder
 }
 
 /// An application that keeps one file dialog, and its answers.
@@ -84,15 +92,43 @@ struct Desk {
     program: Program<FileEvent>,
     app: Asking,
     parent: WindowId,
+    /// Where the user's own things are.
+    user: Records,
+    _home: Option<Folder>,
+}
+
+/// A user with a home and nothing in it.
+fn user(home: &Folder) -> Records {
+    let at = |name: &str| Some(home.0.join(name));
+    Records {
+        home: Some(home.0.clone()),
+        config: at("config"),
+        data: at("data"),
+        state: at("state"),
+        ..Records::default()
+    }
 }
 
 impl Desk {
     fn new(request: FileRequest) -> Self {
+        let home = Folder::new();
+        let desk = Self::of(request, user(&home));
+        Self { _home: Some(home), ..desk }
+    }
+
+    fn of(request: FileRequest, user: Records) -> Self {
         let fonts = Fonts::from_files(FILES, TextSize::pixels(13)).unwrap();
         let mut program = Program::new(fonts, CLASSIC).unwrap();
         let parent = program.open(Window::new("Parent"), |_| Ok(())).unwrap().unwrap().0;
-        let dialog = request.follows(parent).start(&mut program, |event| event).unwrap();
-        let mut desk = Self { program, app: Asking { dialog, answers: Vec::new() }, parent };
+        let request = request.follows(parent);
+        let dialog = request.start_with(&mut program, |event| event, user.clone()).unwrap();
+        let mut desk = Self {
+            program,
+            app: Asking { dialog, answers: Vec::new() },
+            parent,
+            user,
+            _home: None,
+        };
         desk.wait_for(|desk| {
             !desk.app.dialog.as_ref().unwrap().listing.folder.as_os_str().is_empty()
         });
@@ -116,7 +152,7 @@ impl Desk {
 
     fn key(&mut self, key: Key, held: Modifiers) {
         let top = self.top();
-        self.program.window(top).unwrap().layout(Size::new(560, 420));
+        self.program.window(top).unwrap().layout(SIZE);
         self.program.event(&mut self.app, top, Event::Key(key, held), None).unwrap();
     }
 
@@ -322,7 +358,8 @@ fn closing_it_is_no_answer_and_what_comes_late_is_not_heard() {
     desk.key(Key::Escape, PLAIN);
     assert_eq!(desk.answer(), FileAnswer::Cancelled);
     let request = opening(&folder).follows(desk.parent);
-    desk.app.dialog = request.start(&mut desk.program, |event| event).unwrap();
+    let user = desk.user.clone();
+    desk.app.dialog = request.start_with(&mut desk.program, |event| event, user).unwrap();
     desk.wait_to_see("sub/* Zoo/ A.MD b.md||");
     // Of the one before, and of this one before its last question.
     desk.program.proxy().send(FileEvent { dialog: old, step: Step::Closed }).unwrap();
@@ -358,4 +395,198 @@ fn what_is_typed_is_a_path_from_the_folder_or_home() {
 #[test]
 fn a_name_cannot_hide_what_it_is() {
     assert_eq!(text_of(OsStr::new("a\u{202e}gpj.exe\n")), "a\u{fffd}gpj.exe\u{fffd}");
+}
+
+/// Presses a button or toggle by its middle.
+fn click<W>(desk: &mut Desk, id: impl Fn(&Handles<FileEvent>) -> Id<W>) {
+    let dialog = desk.app.dialog.as_ref().unwrap();
+    let (window, id) = (dialog.window, id(&dialog.handles));
+    let ui = desk.program.window(window).unwrap();
+    ui.layout(SIZE);
+    let rect = ui.rect(id).unwrap();
+    let at = Point::new(rect.center(0), rect.middle(0));
+    for event in
+        [Event::Pressed(at, MouseButton::Left, PLAIN, 0), Event::Released(at, MouseButton::Left)]
+    {
+        desk.program.event(&mut desk.app, window, event, None).unwrap();
+    }
+}
+
+fn send(desk: &Desk, step: Step) {
+    let dialog = desk.app.dialog.as_ref().unwrap().number;
+    desk.program.proxy().send(FileEvent { dialog, step }).unwrap();
+}
+
+/// Goes to a place by its number, as a click does.
+fn go(desk: &Desk, place: usize) {
+    send(desk, Step::Go(place));
+}
+
+#[test]
+fn files_are_sorted_as_wished_and_folders_stay_first() {
+    let folder = folder();
+    for (name, size, days) in [("b.md", 5, 3), ("A.MD", 9, 1), ("c.txt", 1, 2)] {
+        fs::write(folder.0.join(name), vec![b'x'; size]).unwrap();
+        let time = std::time::UNIX_EPOCH + Duration::from_secs(days * 86_400);
+        fs::File::options()
+            .append(true)
+            .open(folder.0.join(name))
+            .unwrap()
+            .set_modified(time)
+            .unwrap();
+    }
+    let home = Folder::new();
+    let request = || FileRequest::open().folder(&folder.0);
+    let mut desk = Desk::of(request(), user(&home));
+    desk.key(Key::End, PLAIN);
+    assert_eq!(desk.rows(), "sub/ Zoo/ A.MD b.md c.txt*||");
+    click(&mut desk, |handles| handles.by[1]);
+    assert_eq!(desk.rows(), "sub/ Zoo/ A.MD b.md c.txt*||", "the largest first");
+    click(&mut desk, |handles| handles.by[2]);
+    assert!(desk.rows().ends_with("b.md c.txt* A.MD||"), "the newest first, and the same selected");
+    let date = |desk: &Desk| {
+        let dialog = desk.app.dialog.as_ref().unwrap();
+        dialog.item(4).unwrap().date.clone()
+    };
+    assert!(date(&desk).starts_with("1970-01-0"), "{}", date(&desk));
+    click(&mut desk, |handles| handles.reversed);
+    assert!(desk.rows().ends_with("A.MD c.txt* b.md||"));
+    // The next dialog of this program is as this one was left.
+    let user = desk.user.clone();
+    desk.wait_for(|_| user.habit().is_reversed);
+    let mut desk = Desk::of(request(), user);
+    assert!(desk.rows().ends_with("A.MD c.txt b.md||"), "{}", desk.rows());
+}
+
+#[test]
+fn it_starts_where_the_last_answer_was_unless_that_is_gone() {
+    let folder = folder();
+    let home = Folder::new();
+    let user = user(&home);
+    let mut desk = Desk::of(opening(&folder), user.clone());
+    desk.keys("sub/inner.md\n");
+    let inner = folder.0.join("sub/inner.md");
+    assert_eq!(desk.answer(), FileAnswer::Open(vec![inner.clone()]));
+    desk.wait_for(|_| user.habit().folder.is_some() && !user.recent_files().is_empty());
+    assert_eq!(user.recent_files(), [inner]);
+    let mut desk = Desk::of(FileRequest::open(), user.clone());
+    assert_eq!(desk.see(), "sub|deep/* inner.md||");
+    // The program that asks knows better.
+    let mut desk = Desk::of(opening(&folder), user.clone());
+    assert_eq!(desk.rows(), "sub/* Zoo/ A.MD b.md||");
+    // Files used lately, wherever they are. `Up` goes back to the folder.
+    go(&desk, 0);
+    desk.wait_to_see("inner.md*||");
+    desk.key(Key::Backspace, PLAIN);
+    desk.wait_to_see("sub/* Zoo/ A.MD b.md||");
+    go(&desk, 0);
+    desk.wait_to_see("inner.md*||");
+    desk.keys("\n");
+    assert_eq!(desk.answer(), FileAnswer::Open(vec![folder.0.join("sub/inner.md")]));
+    fs::remove_dir_all(folder.0.join("sub")).unwrap();
+    let desk = Desk::of(FileRequest::open(), user);
+    let here = std::env::current_dir().unwrap();
+    assert_eq!(desk.app.dialog.as_ref().unwrap().listing.folder, here);
+}
+
+#[test]
+fn a_private_request_leaves_nothing_behind() {
+    let folder = folder();
+    let home = Folder::new();
+    let mut desk = Desk::of(opening(&folder).private(), user(&home));
+    click(&mut desk, |handles| handles.reversed);
+    desk.keys("b.md\n");
+    assert_eq!(desk.answer(), FileAnswer::Open(vec![folder.0.join("b.md")]));
+    // Far longer than writing takes.
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(fs::read_dir(&home.0).unwrap().count(), 0);
+}
+
+#[test]
+fn a_folder_is_chosen_by_going_there_and_may_be_new() {
+    let folder = folder();
+    let mut desk = Desk::new(FileRequest::choose_folder().folder(&folder.0));
+    assert_eq!(desk.rows(), "sub/* Zoo/||", "no files");
+    desk.keys("b.md\n");
+    desk.wait_to_see("sub/* Zoo/|b.md|b.md is no folder.");
+    for name in ["a/b", "..", "sub", "new"] {
+        desk.key(Key::Char('w'), ALT);
+        desk.keys(name);
+        desk.keys("\n");
+        assert_eq!(desk.program.windows().len(), 2, "it has closed");
+        match name {
+            "new" => desk.wait_for(|desk| desk.see().starts_with("new||")),
+            "sub" => desk.wait_for(|desk| desk.see().contains("exists")),
+            _ => assert!(desk.see().ends_with("A folder cannot have that name.")),
+        }
+    }
+    send(&desk, Step::Accept);
+    assert_eq!(desk.answer(), FileAnswer::Open(vec![folder.0.join("new")]));
+}
+
+#[test]
+fn the_button_adds_this_folder_to_the_bookmarks_and_takes_it_away() {
+    let folder = folder();
+    let mut desk = Desk::new(opening(&folder));
+    let count = |desk: &Desk| desk.app.dialog.as_ref().unwrap().places.len();
+    let before = count(&desk);
+    click(&mut desk, |handles| handles.bookmark);
+    desk.wait_for(|desk| count(desk) == before + 1);
+    send(&desk, Step::Row(0));
+    desk.wait_to_see("deep/* inner.md||");
+    go(&desk, before);
+    desk.wait_to_see("sub/* Zoo/ A.MD b.md||");
+    click(&mut desk, |handles| handles.bookmark);
+    desk.wait_for(|desk| count(desk) == before);
+}
+
+#[test]
+fn a_picture_is_shown_before_it_is_opened() {
+    let folder = folder();
+    let picture = include_bytes!("../../../../fixtures/images/wide.png");
+    fs::write(folder.0.join("p.PNG"), picture).unwrap();
+    fs::write(folder.0.join("q.png"), "no picture").unwrap();
+    let mut desk = Desk::new(FileRequest::open().folder(&folder.0));
+    let about = |desk: &mut Desk| {
+        let dialog = desk.app.dialog.as_ref().unwrap();
+        let ui = desk.program.window(dialog.window).unwrap();
+        ui.get(dialog.handles.about).unwrap().text.clone()
+    };
+    desk.key(Key::End, PLAIN);
+    desk.wait_for(|desk| !about(desk).is_empty());
+    assert!(!about(&mut desk).contains('\u{d7}'));
+    desk.key(Key::Up, PLAIN);
+    let size = ImageFile::new(picture).unwrap().size();
+    desk.wait_for(|desk| about(desk) == format!("{} \u{d7} {}", size.w(), size.h()));
+    desk.key(Key::Up, PLAIN);
+    assert_eq!(about(&mut desk), "");
+}
+
+#[test]
+fn a_preview_is_in_the_middle_of_its_room() {
+    let red = [255, 0, 0, 255];
+    let framed = framed(Image::new(Size::new(1, 3), vec![red; 3]).as_ref());
+    let width = usize::try_from(PREVIEW.w()).unwrap();
+    let is_red = framed.pixels().iter().enumerate().filter(|(_, pixel)| **pixel == red);
+    let places: Vec<_> = is_red.map(|(at, _)| (at % width, at / width)).collect();
+    assert_eq!(places, [(89, 88), (89, 89), (89, 90)]);
+}
+
+/// The last window closes with the answer, and the threads would end with the program.
+#[test]
+fn a_program_that_ends_with_the_answer_ends_after_it_is_remembered() {
+    let folder = folder();
+    let home = Folder::new();
+    let user = user(&home);
+    for name in ["b.md", "A.MD"] {
+        let mut desk = Desk::of(opening(&folder), user.clone());
+        desk.keys(name);
+        desk.keys("\n");
+        desk.program.close(desk.parent);
+        while desk.program.is_held() {
+            std::thread::yield_now();
+        }
+        assert_eq!(user.recent_files()[0], folder.0.join(name));
+        assert_eq!(user.habit().folder.as_ref(), Some(&folder.0));
+    }
 }

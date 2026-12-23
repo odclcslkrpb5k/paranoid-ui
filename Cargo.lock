@@ -213,6 +213,7 @@ dependencies = [
  "paranoid-ui-image",
  "paranoid-ui-text",
  "paranoid-ui-x11",
+ "paranoid-xml",
  "proptest",
  "rustix",
  "unicode-segmentation",

@@ -50,9 +50,11 @@ was also right in stalonetray, which has no opacity.
 
 ## Asking for a file
 
-`FileRequest::open()`, `open_several()` or `save("name.md")` says what for, `folder` where to start, and
+`FileRequest::open()`, `open_several()`, `save("name.md")` or `choose_folder()` says what for, `folder`
+where to start (otherwise where this program's last answer was), and
 `only("Markdown files", &["md"])` what to list first. `start` opens the dialog; the documentation of
-`FileDialog` shows the few lines an application needs. It gives paths, and touches no file itself.
+`FileDialog` shows the few lines an application needs. It gives paths, and touches none of these files
+itself. `private()` keeps them out of the desktop's list of recent files, where every program can see them.
 
 - **The file system is asked on threads,** so a network folder that does not answer stops nothing. The
   user can go elsewhere meanwhile.

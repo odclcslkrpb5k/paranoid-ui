@@ -33,6 +33,12 @@ fast, accurate.
   46 and 9 on one core. Remembered too: which font has a character that the usual one lacks, by the
   characters that had a program look for one, and the font for emoji. A character that no font has is asked
   for at each start. A line with a Chinese character and an emoji: 33 ms before, 9 now.
+- **The file dialogs use the desktop's own files** (owner, 2026-12-23): `gtk-3.0/bookmarks`, which GTK 4
+  uses too, `recently-used.xbel`, `user-dirs.dirs`. Only the line or the entry concerned is changed, and a
+  file that cannot be read to its end is never written. `gtk-recent-files-enabled` in GTK's
+  `settings.ini` is followed. Each program's last folder and order are in `~/.local/state/paranoid-ui`.
+  Dates come from `date`, which knows the time zone. A folder of 100,000 files is listed in 0.55 s on a
+  thread, and sorted anew in 60 ms.
 - **The least that works for text.** One glyph per character, whole-pixel advances, hinted. Widths
   equal FreeType's on the strings tested.
 
@@ -123,6 +129,9 @@ Its session's requirements, in [quoin.md](quoin.md), set the order.
 - The desktop's choices for smoothing and hinting text are not followed. With light hinting, GTK's
   usual, a few letters are a pixel wider there.
 - No accessibility interface.
+- The file dialogs show disks that are mounted, and cannot mount one: that takes D-Bus. Bookmarks to
+  other computers (`sftp://`) are kept and not shown. GNOME's switch for recent files, which it does not
+  keep in `settings.ini`, is not followed. Previews are of pictures only.
 - Pictures can be made smaller (`Image::fitted`), and no widget does it by itself.
 - The tray icon is X11's own kind (XEMBED; owner, 2026-12-22). Wayland will need the D-Bus kind, and
   the interface would do for both.

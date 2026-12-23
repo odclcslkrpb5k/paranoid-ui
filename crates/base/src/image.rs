@@ -5,7 +5,7 @@ use std::fmt;
 use crate::Size;
 
 /// Red, green, blue and opacity for each pixel, the colours not multiplied by the opacity.
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct Image {
     size: Size,
     width: usize,

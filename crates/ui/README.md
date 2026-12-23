@@ -95,6 +95,10 @@ fn main() -> Result<(), RunError> {
 - **`on_frame`** hears of each frame: `FrameNews::Sent` with the time spent on it, then `Read` once the
   server has read it. For measurements, and to start later what need not be there at first. Return
   `None` for what you do not need: a message for each frame that changes something never ends.
+- **Files:** `FileRequest::open()`, `open_several()`, `save(name)` and `choose_folder()`. Each `start`s a
+  `FileDialog`, whose documentation shows how to pass it its events. It shares bookmarks, recent files and
+  the standard folders with GTK's dialog, starts where this program's last answer was, and shows pictures
+  before they are opened. With `private()` it leaves no trace: for what others should not see.
 - **The window** is never smaller than what its widgets need.
 - **Numbers:** `Entry::number(&(1..=99))` has arrows and keys to step. `ui.number(id)` is always in the
   range, whatever is typed there.

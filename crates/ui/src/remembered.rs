@@ -3,9 +3,9 @@
 //! know when it is out of date. The file is `~/.cache/paranoid-ui/fonts`, and may be deleted at any time.
 
 use std::collections::BTreeMap;
-use std::fs;
-use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
+
+use crate::store;
 
 /// The first line. Another version of this format gets another.
 const HEAD: &str = "paranoid-ui fonts 1";
@@ -82,14 +82,9 @@ impl Remembered {
 
     /// What the file says. A line that is not understood is passed over.
     pub(crate) fn read(file: &Path) -> Self {
-        let mut text = String::new();
-        // Opening a pipe would wait for its other end.
-        let is_file = fs::metadata(file).is_ok_and(|meta| meta.is_file());
-        let read = is_file
-            && fs::File::open(file)
-                .is_ok_and(|file| file.take(MAX_BYTES).read_to_string(&mut text).is_ok());
+        let text = store::read(file, MAX_BYTES).unwrap_or_default();
         let mut lines = text.lines();
-        if !read || lines.next() != Some(HEAD) {
+        if lines.next() != Some(HEAD) {
             return Self::default();
         }
         let entry = |line: &str| {
@@ -103,25 +98,18 @@ impl Remembered {
 
     /// Writes the file in one step, so that another program never sees half of it.
     pub(crate) fn write(&self, file: &Path) -> std::io::Result<()> {
-        let folder = file.parent().ok_or(std::io::ErrorKind::InvalidInput)?;
-        fs::create_dir_all(folder)?;
         let mut text = format!("{HEAD}\n");
         for (key, Named { index, path }) in &self.0 {
             text.extend([format!("{key}\t{index}\t{}\n", path.display())]);
         }
-        let new = folder.join(format!("fonts.{}", std::process::id()));
-        let written = fs::File::create(&new)
-            .and_then(|mut file| file.write_all(text.as_bytes()))
-            .and_then(|()| fs::rename(&new, file));
-        if written.is_err() {
-            drop(fs::remove_file(&new));
-        }
-        written
+        store::replace(file, &text)
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+
     use super::*;
 
     #[test]

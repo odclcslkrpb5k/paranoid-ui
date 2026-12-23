@@ -29,6 +29,7 @@ paranoid-jpeg = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev 
 paranoid-pixels = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "076f786110fecb612ffc4b8d0c761ead313ca2c7" }
 paranoid-png = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "076f786110fecb612ffc4b8d0c761ead313ca2c7" }
 paranoid-svg = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "076f786110fecb612ffc4b8d0c761ead313ca2c7" }
+paranoid-xml = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "076f786110fecb612ffc4b8d0c761ead313ca2c7" }
 # The X protocol in Rust: no Xlib, no dlopen. Only crates/x11.
 x11rb = { version = "=0.14.0", default-features = false, features = ["randr", "shm", "xinput", "xtest"] }
 # System calls: the memory file behind a shared frame, and poll.
