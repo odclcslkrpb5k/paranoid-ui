@@ -5,7 +5,9 @@ use std::any::Any;
 use std::fmt;
 use std::time::Duration;
 
-use paranoid_ui_base::{Button, Canvas, Color, DragOver, Image, Key, Modifiers, Point, Rect, Size};
+use paranoid_ui_base::{
+    Button, Canvas, Color, DragOver, Image, Key, Modifiers, Point, Pointer, Rect, Size,
+};
 use paranoid_ui_text::{Font, Layout, RichText};
 
 use crate::drag::{Drag, Taking, Verdict};
@@ -25,6 +27,11 @@ pub trait View<M>: Any {
     }
 
     fn event(&mut self, cx: &Context<'_>, event: ViewEvent) -> Response<M>;
+
+    /// What the mouse looks like over this point of the view.
+    fn pointer(&self, _at: Point) -> Pointer {
+        Pointer::Arrow
+    }
 
     /// Paints what meets `painter.exposed()`. The background is already there.
     fn paint(&self, cx: &Context<'_>, painter: &mut Painter<'_>);

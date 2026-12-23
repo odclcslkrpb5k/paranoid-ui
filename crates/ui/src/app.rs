@@ -305,6 +305,7 @@ impl Screen {
             frame.smallest = natural;
             display.set_sizes(frame.shown, natural, frame.fixed.map(|fixed| fixed.max(natural)))?;
         }
+        display.set_pointer(frame.shown, ui.pointer_shape())?;
         // Until the server has read the last frame, changes gather for the next one.
         if display.ready(frame.shown) {
             let size = display.size(frame.shown);

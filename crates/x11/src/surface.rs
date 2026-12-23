@@ -2,7 +2,7 @@
 
 use std::time::{Duration, Instant};
 
-use paranoid_ui_base::{Canvas, Rect, Size};
+use paranoid_ui_base::{Canvas, Pointer, Rect, Size};
 use x11rb::connection::RequestConnection;
 use x11rb::protocol::shm::ConnectionExt as _;
 use x11rb::protocol::xproto::{ConnectionExt as _, Gcontext, ImageFormat};
@@ -26,6 +26,7 @@ pub(crate) struct Surface {
     pub(crate) window: u32,
     pub(crate) size: Size,
     pub(crate) role: Role,
+    pub(crate) pointer: Pointer,
     gc: Gcontext,
     depth: u8,
     shared: Option<SharedFrame>,
@@ -47,7 +48,18 @@ impl Surface {
         role: Role,
         (gc, depth, can_share): (Gcontext, u8, bool),
     ) -> Self {
-        Self { window, size, role, gc, depth, shared: None, can_share, busy: false, rests: None }
+        Self {
+            window,
+            size,
+            role,
+            pointer: Pointer::Arrow,
+            gc,
+            depth,
+            shared: None,
+            can_share,
+            busy: false,
+            rests: None,
+        }
     }
 
     pub(crate) const fn ready(&self) -> bool {

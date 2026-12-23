@@ -44,6 +44,12 @@ impl<M: Clone + 'static> Ui<M> {
         self.asks.push(ClipboardAsk::Offer(Selection::Clipboard, offer));
     }
 
+    /// Offers what the user has just selected in a view, for the middle button to paste elsewhere: at the
+    /// end of a drag over it, say. An entry or a label does so by itself.
+    pub fn offer_selected_text(&mut self, text: impl Into<String>) {
+        self.asks.push(ClipboardAsk::Offer(Selection::Primary, Offer::new().text(text)));
+    }
+
     /// Reads the clipboard. The answer comes later, as the message made of it.
     pub fn paste(&mut self, want: Want, message: impl FnOnce(Got) -> M + 'static) {
         self.read(Selection::Clipboard, want, Reader::Application(Box::new(message)));

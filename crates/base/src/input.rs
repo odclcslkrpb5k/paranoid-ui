@@ -56,6 +56,17 @@ pub enum Key {
     F(u8),
 }
 
+/// What the mouse looks like.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Pointer {
+    #[default]
+    Arrow,
+    /// Over text that can be selected.
+    Text,
+    /// Over what a click follows.
+    Link,
+}
+
 /// One event. Positions are relative to the window's top left corner, and may lie outside it
 /// while a button is held.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

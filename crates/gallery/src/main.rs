@@ -31,6 +31,8 @@ enum Message {
     PasteInto(Got),
     Paste,
     Said(&'static str),
+    /// This was selected in the document.
+    Selected(String),
     /// Something was dropped on this row of the list, or on a button.
     Dropped(String, Got),
     /// What was dragged from the list has ended.
@@ -127,6 +129,17 @@ impl Gallery {
         Ok(())
     }
 
+    fn choose(
+        &mut self,
+        program: &mut Program<Message>,
+        parent: WindowId,
+        save: bool,
+    ) -> Result<(), UiError> {
+        let dialog = request(save).follows(parent).start(program, Message::Files)?;
+        self.files = dialog.map(|dialog| (parent, dialog));
+        Ok(())
+    }
+
     /// Something happened in the file dialog.
     fn chosen(&mut self, program: &mut Program<Message>, event: FileEvent) -> Result<(), UiError> {
         let Some((parent, dialog)) = &mut self.files else {
@@ -215,11 +228,7 @@ impl App for Gallery {
                 let row = ui.view(list)?.selected().to_owned();
                 self.ask_name(program, id, &row)
             }
-            Message::Choose { save } => {
-                let dialog = request(save).follows(id).start(program, Message::Files)?;
-                self.files = dialog.map(|dialog| (id, dialog));
-                Ok(())
-            }
+            Message::Choose { save } => self.choose(program, id, save),
             Message::Greet => {
                 let greeting = format!("Hello, {}.", ui.get(name)?.text());
                 ui.set_text(status, &greeting)
@@ -250,6 +259,10 @@ impl App for Gallery {
             }
             Message::CloseTab(tab) => ui.remove_tab(tabs, tab),
             Message::Said(what) => ui.set_text(status, what),
+            Message::Selected(text) => {
+                ui.offer_selected_text(text);
+                Ok(())
+            }
             Message::Dropped(on, got) => {
                 let text = got.text().unwrap_or_else(|| String::from("nothing"));
                 let what = format!("{} on {on}", text.lines().next().unwrap_or_default());

@@ -1,8 +1,10 @@
 //! Text of mixed styles in a view that wraps and scrolls it: a small document.
 
+use std::time::Duration;
+
 use paranoid_ui::{
-    Align, Color, Context, Family, Layout, Mark, Measure, MouseButton, Painter, Point, Rect,
-    Response, RichText, Scroll, Size, TextFace, TextSize, View, ViewEvent,
+    Align, Color, Context, Family, Layout, Mark, Measure, MouseButton, Painter, Point, Pointer,
+    Rect, Response, RichText, Scroll, Size, TextFace, TextSize, View, ViewEvent,
 };
 
 use crate::Message;
@@ -22,7 +24,17 @@ pub(crate) struct Document {
     size: Size,
     height: i32,
     position: i64,
+    /// Where the selection was begun, and where it ends now: the part, and the byte in it.
+    selection: Option<(Place, Place)>,
+    /// The left button is down, and where it went down.
+    pressed: Option<Point>,
 }
+
+type Place = (usize, usize);
+
+/// How often the document moves on while the pointer is held outside it, and by how much.
+const EVERY: Duration = Duration::from_millis(30);
+const BY: i64 = 8;
 
 /// The bytes of the first `part` in a text.
 fn of(text: &str, part: &str) -> std::ops::Range<usize> {
@@ -67,6 +79,46 @@ impl Document {
         i32::try_from(self.scroll().position).unwrap_or(0)
     }
 
+    /// The part of the document at a height, or the nearest, and the point in it.
+    fn part_at(&self, at: Point) -> Option<(usize, &Layout, Point)> {
+        let y = at.y.saturating_add(self.top());
+        let after = self.parts.partition_point(|(top, _)| *top <= y);
+        let number = after.saturating_sub(1);
+        let (top, layout) = self.parts.get(number)?;
+        Some((number, layout, Point::new(at.x.saturating_sub(GAP), y.saturating_sub(*top))))
+    }
+
+    /// The selection now goes to this point.
+    fn select_to(&mut self, at: Point) -> Response<Message> {
+        let to = self.part_at(at).map(|(number, layout, at)| (number, layout.nearest(at)));
+        if let (Some((_, end)), Some(to)) = (&mut self.selection, to) {
+            *end = to;
+        }
+        let is_outside = at.y < 0 || at.y >= self.size.h();
+        let response = Response::none().redraw();
+        if is_outside { response.timer(0, EVERY) } else { response.stop_timer(0) }
+    }
+
+    /// The bytes of a part that are selected.
+    fn selected(&self, number: usize) -> std::ops::Range<usize> {
+        let Some((a, b)) = self.selection else {
+            return 0..0;
+        };
+        let (from, to) = (a.min(b), a.max(b));
+        if number < from.0 || number > to.0 {
+            return 0..0;
+        }
+        let end = self.parts.get(number).map_or(0, |(_, layout)| layout.text().len());
+        (if number == from.0 { from.1 } else { 0 })..(if number == to.0 { to.1 } else { end })
+    }
+
+    fn selected_text(&self) -> String {
+        let texts = self.parts.iter().enumerate().filter_map(|(number, (_, layout))| {
+            layout.text().get(self.selected(number)).filter(|text| !text.is_empty())
+        });
+        texts.collect::<Vec<_>>().join("\n")
+    }
+
     fn is_link(&self, at: Point) -> bool {
         let y = at.y.saturating_add(self.top());
         self.parts.iter().any(|(top, layout)| {
@@ -102,16 +154,47 @@ impl View<Message> for Document {
         Scroll { position: scroll.clamp(self.position), ..scroll }
     }
 
-    fn event(&mut self, _cx: &Context<'_>, event: ViewEvent) -> Response<Message> {
+    fn event(&mut self, cx: &Context<'_>, event: ViewEvent) -> Response<Message> {
         match event {
             ViewEvent::ScrollTo(position) => self.position = position,
             ViewEvent::Wheel { amount, .. } => {
                 let by = i64::from(amount) / WHEEL;
                 self.position = self.scroll().clamp(self.scroll().position.saturating_add(by));
             }
-            ViewEvent::Pressed { at, button: MouseButton::Left, .. } if self.is_link(at) => {
-                return Response::none().message(Message::Said("That was a link."));
+            ViewEvent::Pressed { at, button: MouseButton::Left, count, .. } => {
+                self.pressed = Some(at);
+                self.selection = self.part_at(at).map(|(number, layout, at)| {
+                    let byte = layout.nearest(at);
+                    let word = if count == 2 {
+                        layout.word_at(layout.index_at(at).unwrap_or(byte))
+                    } else {
+                        byte..byte
+                    };
+                    ((number, word.start), (number, word.end))
+                });
             }
+            ViewEvent::Moved { at, .. } if self.pressed.is_some() => return self.select_to(at),
+            ViewEvent::Timer(_) => {
+                let Some(at) = cx.pointer.filter(|_| self.pressed.is_some()) else {
+                    return Response::none();
+                };
+                let by = if at.y < 0 { BY.saturating_neg() } else { BY };
+                self.position = self.scroll().clamp(self.scroll().position.saturating_add(by));
+                return self.select_to(at);
+            }
+            ViewEvent::Released { at, button: MouseButton::Left } => {
+                let text = self.selected_text();
+                let is_click = self.pressed.take() == Some(at) && text.is_empty();
+                let response = Response::none().stop_timer(0);
+                return if is_click && self.is_link(at) {
+                    response.message(Message::Said("That was a link."))
+                } else if text.is_empty() {
+                    response
+                } else {
+                    response.message(Message::Selected(text))
+                };
+            }
+            ViewEvent::Cancelled => self.pressed = None,
             ViewEvent::Key(..) => return Response::unused(),
             ViewEvent::Pressed { .. }
             | ViewEvent::Moved { .. }
@@ -122,12 +205,19 @@ impl View<Message> for Document {
         Response::none().redraw()
     }
 
+    fn pointer(&self, at: Point) -> Pointer {
+        if self.is_link(at) { Pointer::Link } else { Pointer::Text }
+    }
+
     fn paint(&self, cx: &Context<'_>, painter: &mut Painter<'_>) {
-        for (top, layout) in &self.parts {
+        for (number, (top, layout)) in self.parts.iter().enumerate() {
             let at = Point::new(GAP, top.saturating_sub(self.top()));
             let place = Rect::new(at.x, at.y, layout.size().w(), layout.size().h());
             if place.bottom() < painter.exposed().y() || at.y > painter.exposed().bottom() {
                 continue;
+            }
+            for rect in layout.rects(&self.selected(number)) {
+                painter.fill(rect.moved(at.x, at.y), cx.theme.selected_inactive);
             }
             painter.layout(at, layout);
             for (_, room) in layout.rooms() {

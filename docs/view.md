@@ -61,11 +61,22 @@ let byte = layout.index_at(point);                  // in `event`, and it needs 
 - **A colour has no opacity:** mix it with what is behind it first (`Color::over`).
 - **Fonts are found when first needed,** which takes some 40 ms for the two families together.
   `Typefaces::load` does it early, on any thread.
+- **To select text,** keep two places as part and byte, and nothing else. `layout.nearest(point)` is the
+  place for a press or a drag, wherever the pointer is; `index_at` is for links, and has nothing to say
+  beside the text. `layout.rects(bytes)` is what to fill behind the text, and `word_at` what a double
+  click selects. No layout is made again: `rects` takes some 6 microseconds in a text of 2 MB.
+- **While the pointer is held outside the view,** scroll at a timer (`Response::timer`) and look at
+  `cx.pointer`. `ui.offer_selected_text` gives the text to the middle button at the end, in pieces if it
+  is large. `View::pointer` says what the mouse looks like.
+- `crates/gallery/src/text.rs` does all of this.
 - **The limits are those of all text here:** one glyph for each character, so no kerning, ligatures,
   Arabic or Hindi, and no emoji that a font has only in colour.
 
 Measured with `bench` (2026-12-22): 1 MB in 4,000 paragraphs of mixed styles takes 25 ms. Pango took 750
 for the same text and came to the same height; it also shapes the text, which we do not.
+
+One paragraph of 2 MB takes 75 ms. Texts made to be slow, with a hundred thousand emoji joined to one,
+take no longer than others: they once took seconds.
 
 ## Pointer
 

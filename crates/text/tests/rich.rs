@@ -123,6 +123,44 @@ fn a_point_finds_the_letter_under_it() {
 }
 
 #[test]
+fn a_selection_can_start_anywhere_and_takes_words() {
+    let text = "some words\r\n\r\nlast, one\n";
+    let layout = lay_out(&rich(text), Some(width("some ")), &mut Shelf::default());
+    let line = line_height();
+    let near = |x, y: i32| layout.nearest(Point::new(x, y * line + 1));
+    let s = width("s");
+    assert_eq!((near(-9, -3), near(s / 2 - 1, 0), near(s / 2 + 1, 0)), (0, 0, 1));
+    assert_eq!(near(999, 0), 5, "past the end of a line");
+    assert_eq!((near(999, 1), near(5, 2), near(0, 3)), (10, 12, 14), "a line with nothing in it");
+    assert_eq!((near(0, 5), near(0, 99)), (text.len(), text.len()));
+    // Across lines, one rectangle each, and none for the empty one.
+    let tops: Vec<i32> = layout.rects(&(2..18)).iter().map(|rect| rect.y() / line).collect();
+    assert_eq!(tops, [0, 1, 3]);
+    let word = |byte| text.get(layout.word_at(byte)).unwrap();
+    assert_eq!((word(0), word(3), word(4), word(5)), ("some", "some", " ", "words"));
+    assert_eq!((word(17), word(18), word(20), word(99)), ("last", ",", "one", ""));
+}
+
+/// A stranger's file may be made to take long. Each of these took seconds when every mark looked for
+/// the start of its character again.
+#[test]
+fn what_is_one_character_without_end_takes_no_longer_than_other_text() {
+    let joined = "\u{1f468}\u{200d}".repeat(20_000);
+    let flags = "\u{1f1e9}\u{1f1ea}".repeat(20_000);
+    for text in [joined, flags, "e\u{301}".repeat(50_000)] {
+        let marks = 0..2000_usize;
+        let part = text.len() / marks.len();
+        let text = marks.fold(rich(&text), |text, number| {
+            text.mark(number * part..number * part + 9, Mark::Bold)
+        });
+        let start = std::time::Instant::now();
+        lay_out(&text, Some(700), &mut Shelf::default());
+        // Some 10 ms in a release build.
+        assert!(start.elapsed().as_millis() < 1500, "{:?}", start.elapsed());
+    }
+}
+
+#[test]
 fn styles_change_widths_and_heights_and_the_last_mark_wins() {
     let mut shelf = Shelf::default();
     let bold = TextFace { bold: true, size: TextSize::pixels(48), ..FACE };
@@ -272,9 +310,14 @@ proptest! {
         layout.draw(&mut canvas, Point::new(0, 0), &mut shelf);
         let anywhere = layout.index_at(Point::new(5, 5));
         prop_assert!(anywhere.is_none_or(|at| text.is_char_boundary(at)));
+        for y in [-5, 5, 30, 70, 9999] {
+            let nearest = layout.nearest(Point::new(y, y));
+            prop_assert!(text.is_char_boundary(nearest));
+        }
         for (at, letter) in text.grapheme_indices(true) {
             let bytes = at..at.saturating_add(letter.len());
             let rects = layout.rects(&bytes);
+            prop_assert!(layout.word_at(at).contains(&at));
             prop_assert!(rects.len() <= 1, "one character is on one line");
             if let [rect] = rects[..] && tame {
                 let found = layout.index_at(Point::new(rect.x(), rect.y()));

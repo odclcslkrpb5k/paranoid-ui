@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use paranoid_ui_base::{Canvas, Color, Point, Rect, Size};
 use unicode_linebreak::{BreakOpportunity, linebreaks};
-use unicode_segmentation::{GraphemeCursor, UnicodeSegmentation};
+use unicode_segmentation::UnicodeSegmentation;
 
 use crate::{Font, TextSize};
 
@@ -99,10 +99,14 @@ impl RichText {
         for (number, (bytes, _)) in self.marks.iter().enumerate() {
             let (start, stop) = (bytes.start.min(end), bytes.end.min(end));
             if start < stop {
-                let start = whole_letter(&self.text, start).0;
-                let stop = whole_letter(&self.text, stop).1;
                 changes.extend([(start, true, number), (stop, false, number)]);
             }
+        }
+        changes.sort_unstable();
+        let mut letters = Letters::new(&self.text);
+        for (at, starts, _) in &mut changes {
+            let (before, after) = letters.around(*at);
+            *at = if *starts { before } else { after };
         }
         changes.sort_unstable();
         let (mut looks, mut on, mut from) = (Vec::new(), BTreeSet::new(), 0);
@@ -143,18 +147,44 @@ impl RichText {
     }
 }
 
-/// Where what a reader sees as one character starts and ends around a byte. Between two of them, both
-/// are that place.
-fn whole_letter(text: &str, at: usize) -> (usize, usize) {
-    let inside = text.floor_char_boundary(at);
-    let mut cursor = GraphemeCursor::new(inside, text.len(), true);
-    if inside == at && cursor.is_boundary(text, 0) == Ok(true) {
-        return (at, at);
+/// Finds where what a reader sees as one character starts and ends. It only goes forward, for some take
+/// long to find: a file may have a hundred thousand emoji joined to one.
+struct Letters<'a> {
+    text: &'a str,
+    /// The one that was found last.
+    last: (usize, usize),
+}
+
+impl<'a> Letters<'a> {
+    const fn new(text: &'a str) -> Self {
+        Self { text, last: (0, 0) }
     }
-    let after = cursor.next_boundary(text, 0).ok().flatten().unwrap_or(text.len());
-    // The one before that is where the character starts.
-    let before = cursor.prev_boundary(text, 0).ok().flatten().unwrap_or(0);
-    (before, after)
+
+    /// The start and the end of the one that this byte is in, or twice this byte if it is between two.
+    /// Each byte asked for is at or after the last.
+    fn around(&mut self, at: usize) -> (usize, usize) {
+        let byte = |at: usize| self.text.as_bytes().get(at).copied();
+        let before = at.checked_sub(1).and_then(byte);
+        // Nearly all text: two letters of ASCII are never one.
+        let is_between = match (before, byte(at)) {
+            (Some(b'\r'), Some(b'\n')) => false,
+            (Some(before), Some(after)) => before.is_ascii() && after.is_ascii(),
+            (None, _) | (_, None) => true,
+        };
+        if is_between {
+            self.last = (at, at);
+            return self.last;
+        }
+        while self.last.1 <= at {
+            let start = self.last.1;
+            let next = self.text.get(start..).and_then(|rest| rest.graphemes(true).next());
+            let Some(next) = next else {
+                break;
+            };
+            self.last = (start, start.saturating_add(next.len()));
+        }
+        if self.last.0 == at { (at, at) } else { self.last }
+    }
 }
 
 /// The style of a run, with its marks added up.
@@ -199,6 +229,8 @@ struct Run {
 struct Line {
     /// Numbers in `Layout::runs`.
     runs: Range<usize>,
+    /// The byte that a line with nothing in it stands at.
+    start: usize,
     top: i32,
     height: i32,
     /// From the top of the line.
@@ -240,12 +272,14 @@ pub fn lay_out(rich: &RichText, room: Option<i32>, fonts: &mut impl FindFont) ->
         x: 0,
         solid: 0,
         top: 0,
+        place: 0,
         look: 0,
     };
     let (mut start, mut span) = (0, 0);
+    let mut letters = Letters::new(&rich.text);
     for (end, kind) in linebreaks(&rich.text) {
         // After a space there may be a break, but not between it and an accent on it.
-        if whole_letter(&rich.text, end).0 != end {
+        if letters.around(end).0 != end {
             continue;
         }
         let unit = rich.text.get(start..end).unwrap_or_default();
@@ -265,6 +299,7 @@ pub fn lay_out(rich: &RichText, room: Option<i32>, fonts: &mut impl FindFont) ->
             }
             span = span.saturating_add(1);
         }
+        setter.place = start;
         setter.unit(&pieces);
         setter.look = span;
         if kind == BreakOpportunity::Mandatory && shown.len() < unit.len() {
@@ -272,6 +307,7 @@ pub fn lay_out(rich: &RichText, room: Option<i32>, fonts: &mut impl FindFont) ->
         }
         start = end;
     }
+    setter.place = rich.text.len();
     setter.end_line();
     let Setter { runs, mut lines, advances, top, .. } = setter;
     let widest = lines.iter().map(|line| line.width).max().unwrap_or(0);
@@ -335,7 +371,9 @@ struct Setter<'a, F> {
     x: i32,
     solid: i32,
     top: i32,
-    /// The style where the text now is, for the height of a line with nothing in it.
+    /// The byte where the text now is.
+    place: usize,
+    /// The style there, for the height of a line with nothing in it.
     look: usize,
 }
 
@@ -484,6 +522,7 @@ impl<F: FindFont> Setter<'_, F> {
         let height = above.saturating_add(below).max(0);
         self.lines.push(Line {
             runs,
+            start: self.place,
             top: self.top,
             height,
             baseline: above,
@@ -561,9 +600,15 @@ impl Layout {
     #[must_use]
     pub fn rects(&self, bytes: &Range<usize>) -> Vec<Rect> {
         let mut rects = Vec::new();
-        for line in &self.lines {
+        let first = self.runs.partition_point(|run| run.bytes.end <= bytes.start);
+        let lines = self.lines.partition_point(|line| line.runs.end <= first);
+        for line in self.lines.iter().skip(lines) {
+            let runs = self.runs(line);
+            if runs.first().is_some_and(|run| run.bytes.start >= bytes.end) {
+                break;
+            }
             let (mut from, mut to) = (i32::MAX, i32::MIN);
-            for run in self.runs(line) {
+            for run in runs {
                 let (start, end) = (bytes.start.max(run.bytes.start), bytes.end.min(run.bytes.end));
                 if start < end {
                     from = from.min(self.x(run, start));
@@ -576,6 +621,57 @@ impl Layout {
             }
         }
         rects
+    }
+
+    /// The place between two characters that is nearest to a point, wherever that is: where a selection
+    /// would start or end.
+    #[must_use]
+    pub fn nearest(&self, at: Point) -> usize {
+        let number = self.lines.partition_point(|line| line.bottom() <= at.y);
+        let number = number.min(self.lines.len().saturating_sub(1));
+        let Some(line) = self.lines.get(number) else {
+            return 0;
+        };
+        let x = at.x.saturating_sub(line.left);
+        let runs = self.runs(line);
+        let Some(last) = runs.last() else {
+            return line.start;
+        };
+        let Some(run) = runs.iter().find(|run| x < run.x.saturating_add(run.width)) else {
+            return last.bytes.end;
+        };
+        let (mut end, mut first) = (run.x, run.advances);
+        if run.is_whole {
+            let is_after = x >= run.x.saturating_add(run.width / 2);
+            return if is_after { run.bytes.end } else { run.bytes.start };
+        }
+        for (index, letter) in self.shown(run).grapheme_indices(true) {
+            let count = letter.chars().count();
+            let width = sum(&self.advances, first, count);
+            if x < end.saturating_add(width / 2) {
+                return run.bytes.start.saturating_add(index);
+            }
+            end = end.saturating_add(width);
+            first = first.saturating_add(count);
+        }
+        run.bytes.end
+    }
+
+    /// The word around a byte, or the spaces, or a sign: what a double click selects.
+    #[must_use]
+    pub fn word_at(&self, byte: usize) -> Range<usize> {
+        let byte = self.text.floor_char_boundary(byte);
+        let start = self.text.get(..byte).and_then(|text| text.rfind(ENDS)).unwrap_or(0);
+        let rest = self.text.get(start..).unwrap_or_default();
+        let mut words = rest.split_word_bound_indices().map(|(at, word)| {
+            let at = start.saturating_add(at);
+            at..at.saturating_add(word.len())
+        });
+        words.find(|word| word.end > byte).unwrap_or(byte..byte)
+    }
+
+    fn shown(&self, run: &Run) -> &str {
+        self.text.get(run.bytes.clone()).unwrap_or_default()
     }
 
     /// How far from the start of its line a byte of a run is.

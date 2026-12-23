@@ -5,7 +5,7 @@ use std::any::Any;
 use std::fmt;
 use std::time::Duration;
 
-use paranoid_ui_base::{Button, Canvas, Modifiers, Point, Rect, Size};
+use paranoid_ui_base::{Button, Canvas, Modifiers, Point, Pointer, Rect, Size};
 
 use crate::fonts::Fonts;
 use crate::menu::Open;
@@ -32,6 +32,13 @@ pub struct Host<M> {
     stale: bool,
     /// The rectangle and look it was last laid out for.
     laid: Option<(Rect, u64)>,
+}
+
+impl<M: 'static> Host<M> {
+    /// What the mouse looks like at a point of the window.
+    pub(crate) fn pointer(&self, at: Point) -> Pointer {
+        if self.inside.contains(at) { self.view.pointer(self.local(at)) } else { Pointer::Arrow }
+    }
 }
 
 impl<M> fmt::Debug for Host<M> {

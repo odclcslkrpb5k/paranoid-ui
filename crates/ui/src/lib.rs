@@ -36,7 +36,7 @@ pub use list::{List, ListRow};
 pub use menu::{Menu, MenuItem, PopupId, PopupPlan};
 pub use paranoid_ui_base::{
     Action, Button as MouseButton, Canvas, CanvasError, Color, Desktop, DragEnd, DragOver, Event,
-    Got, Image, Key, Modifiers, Offer, Point, Rect, Selection, Size, TEXT, Want,
+    Got, Image, Key, Modifiers, Offer, Point, Pointer, Rect, Selection, Size, TEXT, Want,
 };
 pub use paranoid_ui_image::{ImageError, from_png};
 pub use paranoid_ui_text::{Align, Family, Layout, Mark, RichText, TextFace, TextSize};

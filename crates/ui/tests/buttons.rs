@@ -6,8 +6,8 @@ use std::sync::Arc;
 use paranoid_ui::theme::CLASSIC;
 use paranoid_ui::{
     App, Button, Canvas, Color, Column, Context, Desktop, Entry, Event, FontFiles, Fonts, Id,
-    Image, Key, Label, Measure, Menu, MenuItem, Modifiers, MouseButton, Painter, Point, Program,
-    Rect, Response, Row, Size, TextSize, Toggle, Ui, UiError, View, ViewEvent, WindowId,
+    Image, Key, Label, Measure, Menu, MenuItem, Modifiers, MouseButton, Painter, Point, Pointer,
+    Program, Rect, Response, Row, Size, TextSize, Toggle, Ui, UiError, View, ViewEvent, WindowId,
 };
 
 const FILES: FontFiles<'static> = FontFiles {
@@ -208,4 +208,35 @@ fn the_application_hears_when_the_desktop_changes() {
     program.settle(&mut log, None).unwrap();
     assert_eq!(log.0, [(None, "changed")]);
     assert_eq!(program.desktop().icon_theme.as_deref(), Some("two"));
+}
+
+#[test]
+fn the_mouse_shows_where_text_can_be_selected() {
+    let mut ui: Ui<&'static str> = Ui::new(fonts()).unwrap();
+    let root = ui.root();
+    let entry = ui.add(root, Entry::new().value("text")).unwrap();
+    let number = ui.add(root, Entry::new().number(&(0..=9)).value("5")).unwrap();
+    let label = ui.add(root, Label::new("plain")).unwrap();
+    let selectable = ui.add(root, Label::new("to select").selectable()).unwrap();
+    let off = ui.add(root, Entry::new()).unwrap();
+    ui.set_enabled(off, false).unwrap();
+    ui.layout(Size::new(200, 300));
+    let shape = |ui: &mut Ui<&'static str>, rect: Rect, from_right: i32| {
+        let at = Point::new(rect.right() - from_right, rect.middle(1));
+        ui.event(Event::PointerMoved(at));
+        ui.pointer_shape()
+    };
+    let rects = [entry, number, off].map(|id| ui.rect(id).unwrap());
+    assert_eq!(shape(&mut ui, rects[0], 9), Pointer::Text);
+    assert_eq!(shape(&mut ui, rects[1], 100), Pointer::Text);
+    assert_eq!(shape(&mut ui, rects[1], 9), Pointer::Arrow, "on its arrows");
+    assert_eq!(shape(&mut ui, rects[2], 9), Pointer::Arrow);
+    let rects = [label, selectable].map(|id| ui.rect(id).unwrap());
+    assert_eq!(shape(&mut ui, rects[0], 9), Pointer::Arrow);
+    assert_eq!(shape(&mut ui, rects[1], 9), Pointer::Text);
+    // Held from there it stays, wherever the mouse goes.
+    let at = Point::new(rects[1].x() + 1, rects[1].middle(1));
+    ui.event(Event::Pressed(at, MouseButton::Left, PLAIN, 0));
+    ui.event(Event::PointerMoved(Point::new(-50, 2)));
+    assert_eq!(ui.pointer_shape(), Pointer::Text);
 }

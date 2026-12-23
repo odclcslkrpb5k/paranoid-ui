@@ -98,9 +98,11 @@ Its session's requirements, in [quoin.md](quoin.md), set the order.
 - **M4, Jackstay, done:** number fields, grids, a ready list, popup windows opened by a key from
   anywhere, an icon in the tray ([windows.md](windows.md)). Written from its code of 2026-12-21; its
   session has not reviewed them.
-- **M5, Galley, built:** text of mixed styles that wraps ([view.md](view.md)), and a file dialog
-  ([windows.md](windows.md)). Written from its code of 2026-12-22; its session has been asked what is
-  missing. Colour emoji and pictures other than PNG are, for certain.
+- **M5, Galley, in part:** text of mixed styles that wraps and can be selected
+  ([view.md](view.md)), and a file dialog ([windows.md](windows.md)). Its session reviewed the plan of
+  these (2026-12-22). Before Galley can move it needs, by its own count of 23 READMEs: SVG (most of
+  their pictures are badges), emoji in colour (in some 9 of them), dead keys for its search field, and
+  JPEG soon after.
 
 ## Known gaps
 

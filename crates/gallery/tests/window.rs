@@ -6,9 +6,11 @@ use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use x11rb::connection::Connection;
+use x11rb::protocol::xfixes::ConnectionExt as _;
 use x11rb::protocol::xproto::{
-    AtomEnum, ClientMessageEvent, ConnectionExt as _, EventMask, ImageFormat, InputFocus,
-    KEY_PRESS_EVENT, KEY_RELEASE_EVENT, KeyPressEvent, MOTION_NOTIFY_EVENT,
+    AtomEnum, BUTTON_PRESS_EVENT, BUTTON_RELEASE_EVENT, ClientMessageEvent, ConnectionExt as _,
+    CreateWindowAux, EventMask, ImageFormat, InputFocus, KEY_PRESS_EVENT, KEY_RELEASE_EVENT,
+    KeyPressEvent, MOTION_NOTIFY_EVENT, WindowClass,
 };
 use x11rb::protocol::xtest::ConnectionExt as _;
 use x11rb::rust_connection::RustConnection;
@@ -237,10 +239,10 @@ fn menus_open_in_windows_of_their_own_and_hold_the_mouse() {
     right_click(80, 420);
     let menu = wait_for("a menu", || popups(&screen).first().copied());
     assert_eq!((menu.1, menu.2), (81, 421));
-    // "Sort By" is the fourth of eleven items, after the first of two lines of 10 pixels; the menu's
+    // "Sort By" is the sixth of thirteen items, after the first of two lines of 10 pixels; the menu's
     // edge is one more. How tall an item is depends on the font.
-    let item = (menu.4 - 22) / 11;
-    let sort = menu.2 + 1 + item * 3 + 10 + item / 2;
+    let item = (menu.4 - 22) / 13;
+    let sort = menu.2 + 1 + item * 5 + 10 + item / 2;
     // It opens another menu beside it, after a rest.
     screen.fake(MOTION_NOTIFY_EVENT, 0, 100, sort);
     screen.fake(MOTION_NOTIFY_EVENT, 0, 110, sort);
@@ -546,4 +548,46 @@ fn a_window_grows_when_its_widgets_need_more_room() {
         screen.fake(5, 1, 0, 0);
     }
     wait_for("a higher window", || (height() > before).then_some(()));
+}
+
+/// The third tab has a document. What is dragged over is for the middle button to paste elsewhere.
+#[test]
+fn text_dragged_over_is_offered_and_the_mouse_shows_that_it_can_be() {
+    let screen = Screen::start(&[]);
+    screen.x.xfixes_query_version(5, 0).unwrap().reply().unwrap();
+    let shape = || {
+        let image = screen.x.xfixes_get_cursor_image().unwrap().reply().unwrap();
+        (image.width, image.height, image.xhot, image.yhot)
+    };
+    // Beside every widget, then over the tab, then over its text.
+    screen.fake(MOTION_NOTIFY_EVENT, 0, 3, 3);
+    let arrow = shape();
+    screen.fake(MOTION_NOTIFY_EVENT, 0, 230, 382);
+    screen.fake(BUTTON_PRESS_EVENT, 1, 0, 0);
+    screen.fake(BUTTON_RELEASE_EVENT, 1, 0, 0);
+    assert_eq!(shape(), arrow);
+    screen.fake(MOTION_NOTIFY_EVENT, 0, 25, 425);
+    wait_for("the mouse over text", || (shape() != arrow).then_some(()));
+    // All of the title, from before its start to past its end.
+    screen.fake(MOTION_NOTIFY_EVENT, 0, 14, 422);
+    screen.fake(BUTTON_PRESS_EVENT, 1, 0, 0);
+    screen.fake(MOTION_NOTIFY_EVENT, 0, 430, 422);
+    screen.fake(BUTTON_RELEASE_EVENT, 1, 0, 0);
+    let primary = AtomEnum::PRIMARY.into();
+    let owner = || screen.x.get_selection_owner(primary).unwrap().reply().unwrap().owner;
+    wait_for("an offer", || (owner() != 0).then_some(()));
+    let atom = |name: &[u8]| screen.x.intern_atom(false, name).unwrap().reply().unwrap().atom;
+    let (text, place) = (atom(b"UTF8_STRING"), atom(b"HERE"));
+    let mine = screen.x.generate_id().unwrap();
+    let class = WindowClass::INPUT_ONLY;
+    screen
+        .x
+        .create_window(0, mine, screen.root, 0, 0, 1, 1, 0, class, 0, &CreateWindowAux::new())
+        .unwrap();
+    screen.x.convert_selection(mine, primary, text, place, 0_u32).unwrap();
+    let got = wait_for("the text", || {
+        let value = screen.x.get_property(false, mine, place, AtomEnum::ANY, 0, 999).unwrap();
+        Some(value.reply().unwrap().value).filter(|value| !value.is_empty())
+    });
+    assert_eq!(String::from_utf8(got).unwrap(), "Text of mixed styles");
 }

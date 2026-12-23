@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use paranoid_ui_base::{
-    Button as MouseButton, Canvas, Event, Image, Key, Modifiers, Point, Rect, Size,
+    Button as MouseButton, Canvas, Event, Image, Key, Modifiers, Point, Pointer, Rect, Size,
 };
 
 use crate::clipboard::{ClipboardAsk, Reader};
@@ -751,6 +751,25 @@ impl<M: Clone + 'static> Ui<M> {
         self.move_in_view(at);
         if self.pressed.is_none() && self.capture.is_none() && self.hold.is_none() {
             self.tip_pointer();
+        }
+    }
+
+    /// What the mouse looks like now. While a button is held it is that of the widget it went down on.
+    pub fn pointer_shape(&self) -> Pointer {
+        let held = self.pressed.or(self.capture);
+        let Some(raw) = held.or_else(|| self.under(self.pointer)) else {
+            return Pointer::Arrow;
+        };
+        match self.tree.get(raw).map(|node| &node.kind) {
+            Some(Kind::Entry(entry)) => {
+                let rect = self.tree.get(raw).map_or_else(Rect::default, |node| node.rect);
+                let arrows = entry.arrows(&self.theme, rect).unwrap_or_default();
+                let is_on = arrows.iter().any(|arrow| arrow.contains(self.pointer));
+                if is_on { Pointer::Arrow } else { Pointer::Text }
+            }
+            Some(Kind::Label(label)) if label.line.is_some() => Pointer::Text,
+            Some(Kind::View(host)) => host.pointer(self.pointer),
+            _ => Pointer::Arrow,
         }
     }
 

@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use paranoid_ui_base::{
     Action, Button, Canvas, Desktop, DragEnd, Event, Got, Image, Key, MAX_SIDE, Modifiers, Offer,
-    Point, Rect, Selection, Size, Want,
+    Point, Pointer, Rect, Selection, Size, Want,
 };
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::io::Errno;
@@ -744,6 +744,48 @@ impl Display {
         self.windows.get(&id.0).is_some_and(Surface::ready)
     }
 
+    /// Changes what the mouse looks like over a window.
+    ///
+    /// # Errors
+    /// When the connection is lost.
+    pub fn set_pointer(&mut self, id: WindowId, pointer: Pointer) -> Result<(), Error> {
+        let Some(surface) = self.windows.get_mut(&id.0) else {
+            return Ok(());
+        };
+        if std::mem::replace(&mut surface.pointer, pointer) == pointer {
+            return Ok(());
+        }
+        let glyph = match pointer {
+            // The desktop's own.
+            Pointer::Arrow => None,
+            // xterm and hand2.
+            Pointer::Text => Some(152),
+            Pointer::Link => Some(60),
+        };
+        self.set_cursor(id, glyph)
+    }
+
+    /// Shows a glyph of X's own cursor font over a window, or what is shown around it for none.
+    fn set_cursor(&self, id: WindowId, glyph: Option<u16>) -> Result<(), Error> {
+        let Some(glyph) = glyph else {
+            let look = ChangeWindowAttributesAux::new().cursor(NONE);
+            self.connection.change_window_attributes(id.0, &look)?;
+            return Ok(());
+        };
+        let cursor = self.connection.generate_id()?;
+        let font = self.connection.generate_id()?;
+        // The shapes that every X server has. Each is followed by its mask.
+        let (mask, white) = (glyph.saturating_add(1), u16::MAX);
+        self.connection.open_font(font, b"cursor")?;
+        self.connection
+            .create_glyph_cursor(cursor, font, font, glyph, mask, 0, 0, 0, white, white, white)?;
+        let look = ChangeWindowAttributesAux::new().cursor(cursor);
+        self.connection.change_window_attributes(id.0, &look)?;
+        self.connection.free_cursor(cursor)?;
+        self.connection.close_font(font)?;
+        Ok(())
+    }
+
     /// Whether a window was drawn to in the last second or so. When that ends, so does `wait`.
     #[must_use]
     pub fn in_use(&self, id: WindowId) -> bool {
@@ -852,18 +894,8 @@ impl Display {
         let glyph = shape(accepted);
         if hand.shape != Some(glyph) {
             hand.shape = Some(glyph);
-            let cursor = self.connection.generate_id()?;
-            let font = self.connection.generate_id()?;
-            // The shapes that every X server has. Each is followed by its mask.
-            let (mask, white) = (glyph.saturating_add(1), u16::MAX);
-            self.connection.open_font(font, b"cursor")?;
-            self.connection.create_glyph_cursor(
-                cursor, font, font, glyph, mask, 0, 0, 0, white, white, white,
-            )?;
-            let look = ChangeWindowAttributesAux::new().cursor(cursor);
-            self.connection.change_window_attributes(hand.panel.0, &look)?;
-            self.connection.free_cursor(cursor)?;
-            self.connection.close_font(font)?;
+            let panel = hand.panel;
+            self.set_cursor(panel, Some(glyph))?;
         }
         Ok(())
     }

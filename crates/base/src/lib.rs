@@ -15,4 +15,4 @@ pub use desktop::Desktop;
 pub use drag::{Action, DragEnd, DragOver};
 pub use geom::{Point, Rect, Size};
 pub use image::Image;
-pub use input::{Button, Event, Key, Modifiers};
+pub use input::{Button, Event, Key, Modifiers, Pointer};
