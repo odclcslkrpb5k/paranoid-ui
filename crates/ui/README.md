@@ -99,6 +99,11 @@ fn main() -> Result<(), RunError> {
   `FileDialog`, whose documentation shows how to pass it its events. It shares bookmarks, recent files and
   the standard folders with GTK's dialog, starts where this program's last answer was, and shows pictures
   before they are opened. With `private()` it leaves no trace: for what others should not see.
+- **Hotkeys:** `Button::hotkey(now, Message::Hotkey)` shows one and records another after a click, Tab and
+  Escape with others included. `Hotkey` is written and read as GTK and Xfce do (`to_string`, `parse`), and
+  `label()` is for people. Which are allowed is yours to say: `held()`, `is_function_key()`, then
+  `ui.set_hotkey` for the old one and `ui.record_hotkey` to wait again. To have the desktop act on it is
+  yours too.
 - **The window** is never smaller than what its widgets need.
 - **Numbers:** `Entry::number(&(1..=99))` has arrows and keys to step. `ui.number(id)` is always in the
   range, whatever is typed there.

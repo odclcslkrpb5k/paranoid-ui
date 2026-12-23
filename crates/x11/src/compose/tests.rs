@@ -1,3 +1,5 @@
+use paranoid_ui_base::keysym::character_of;
+
 use super::*;
 
 const PLAIN: Modifiers = Modifiers { shift: false, ctrl: false, alt: false, logo: false };

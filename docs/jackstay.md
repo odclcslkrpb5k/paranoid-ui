@@ -34,18 +34,32 @@ Jackstay's session read the toolkit at 4841b94 for a move off GTK 3, and asked (
 `a_popup_with_a_search_field_leaves_the_application_its_keys` in `crates/ui/tests/program.rs` holds the size, the keys
 and the letter.
 
-## Not there: recording a hotkey
+## Recording a hotkey
 
-There is no way to do it now. Keys arrive by their meaning, after the layout and Shift; Tab never reaches a widget, and
-keys like Print or the volume keys are not told at all. So it takes something new, and it should be here and not in
-Jackstay: only the toolkit sees the key itself, and it has the table of key names already.
+It was not there when you asked, and is now (the owner said yes, 2026-12-23).
 
-Proposed, and **not built: the owner has not been asked yet when this was written.** An `Entry`-like field that, once
-clicked, takes the next combination whatever it is, Tab and Ctrl+Escape among them; Escape alone stops. It gives a value
-that is written as GTK does (`<Primary><Alt>v`), read back from that, and shown as `Ctrl+Alt+V`. Which combinations are
-allowed, and whether one is taken, stays Jackstay's to say.
+```rust,ignore
+let now = xfconf_name.and_then(|name| name.parse().ok());         // "<Primary><Alt>v"
+let button = ui.add(row, Button::hotkey(now, Message::Hotkey))?;   // shows "Ctrl+Alt+V"
+// In `update`, after a click and the next keys:
+Message::Hotkey(key) => {
+    let held = key.held();
+    if !(held.ctrl || held.alt || held.logo || key.is_function_key()) || is_taken(key) {
+        ui.set_text(status, "...")?;
+        ui.set_hotkey(button, old)?;
+        ui.record_hotkey(button)?;          // waits for the next
+    }
+}
+```
 
-What no field can do: record a combination that another program has grabbed. Its owner gets it, as with GTK.
+- **Any key with a name** will do, Tab, Print and the media keys among them. Escape alone ends it, and so do a second
+  click, another widget and another window. Then nothing is changed and no message comes.
+- **The names are GTK's.** A test has GTK 3.24 read every one it has a name for. `<Control>`, `<Ctrl>` and `<Primary>` read
+  as the same, so two are compared with `==`, which replaces `same_keys`. Some newer media keys have no name in GTK 3.24.
+- **Shift and 1** are `<Shift>exclam`, as you have it from GTK now. Letters are small ones.
+- **`is_taken`, xfconf and what is allowed** stay yours.
+- What another program has grabbed never arrives, as with GTK: to record the hotkey that Xfce acts on already, it would
+  have to be taken from Xfce first.
 
 ## Not known: the tray in Xfce 4.20
 

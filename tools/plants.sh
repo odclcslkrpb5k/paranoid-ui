@@ -81,7 +81,7 @@ plant_emoji_sign_takes_room() { sed -i "s/'..='\\\\u{fe0f}'/'..='\\\\u{fe0e}'/" 
 plant_emoji_font_not_found() { sed -i 's/choices.iter().find(|choice| choice.in_color)/choices.iter().find(|choice| !choice.in_color)/' crates/ui/src/fonts.rs; }
 plant_dead_keys_are_dead() { sed -i 's/let begins = symbol == MULTI_KEY || DEAD.contains(&symbol);/let begins = symbol == MULTI_KEY;/' crates/x11/src/compose.rs; }
 plant_short_rule_hides_a_long_one() { sed -i 's/for length in 1..keys.len() {/for length in 3..keys.len() {/' crates/x11/src/compose.rs; }
-plant_greek_types_nothing() { sed -i 's/0x100..=0x20ff => keysyms()/0x1000..=0x20ff => keysyms()/' crates/x11/src/compose.rs; }
+plant_greek_types_nothing() { sed -i 's/0x100..=0x20ff => keysyms()/0x1000..=0x20ff => keysyms()/' crates/base/src/keysym.rs; }
 plant_photos_lie_on_their_side() { sed -i 's/6 => (y, bottom.saturating_sub(x)),/6 => (y, bottom.saturating_sub(x).max(1)),/' crates/image/src/turn.rs; }
 plant_inks_are_inverted() { sed -i 's/info.adobe_transform.is_some();/info.adobe_transform.is_none();/' crates/image/src/file.rs; }
 plant_gif_stands_elsewhere() { sed -i 's/row.iter_mut().skip(left).zip(from)/row.iter_mut().skip(left.max(9)).zip(from)/' crates/image/src/file.rs; }
@@ -98,6 +98,8 @@ plant_hover_after_a_scroll_is_old() { sed -i 's/^            self.hover_stale = 
 plant_link_tip_is_nowhere() { sed -i 's/let part = part.moved(self.inside.x(), self.inside.y()).intersect/let part = part.intersect/' crates/ui/src/host.rs; }
 plant_test_renamed() { sed -i 's/fn a_theme_is_a_folder_and_leads/fn themes_are_folders_and_lead/' crates/x11/src/settings.rs; }
 plant_secret_left_in_sight() { sed -i 's/                    if !active {/                    if !active \&\& self.is_popup {/' "$ui"; }
+plant_held_key_is_recorded() { sed -i 's/Some(held) == key \&\& self.clock <= until/Some(held) == key \&\& self.clock > until/' crates/ui/src/record.rs; }
+plant_shift_is_a_hotkey() { sed -i 's/matches!(symbol, 0xffe1..=0xffee/matches!(symbol, 0xffe3..=0xffee/' crates/base/src/hotkey.rs; }
 plant_popup_keys_go_astray() { sed -i 's/let is_held = self.grab(id, Shared { mouse: true, keys: false })?;/let is_held = self.grab(id, Shared { mouse: true, keys: true })?;/' "$window"; }
 plant_window_stays_too_small() { sed -i 's/fixed.unwrap_or_else(|| now.max(min))/fixed.unwrap_or_else(|| now.max(now))/' "$window"; }
 plant_number_past_its_range() { sed -i 's/number.value = to.clamp(number.least, number.most);/number.value = to.clamp(number.least, number.most.max(9999));/' crates/ui/src/number.rs; }

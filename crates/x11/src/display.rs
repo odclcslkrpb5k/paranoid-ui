@@ -6,8 +6,8 @@ use std::os::fd::{AsFd, BorrowedFd};
 use std::time::{Duration, Instant};
 
 use paranoid_ui_base::{
-    Action, Button, Canvas, Desktop, DragEnd, Event, Got, Image, Key, MAX_SIDE, Modifiers, Offer,
-    Point, Pointer, Rect, Selection, Size, Want,
+    Action, Button, Canvas, Desktop, DragEnd, Event, Got, Hotkey, Image, Key, MAX_SIDE, Modifiers,
+    Offer, Point, Pointer, Rect, Selection, Size, Want,
 };
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::io::Errno;
@@ -1170,12 +1170,22 @@ impl Display {
             }
             X::KeyPress(e) => {
                 self.used(e.event, e.time)?;
-                (e.event, self.key_pressed(e.event, e.detail, e.state.into()))
+                (e.event, Some(self.key_down(e.event, e.detail, e.state.into())))
             }
             X::LeaveNotify(e) => (e.event, Some(Event::PointerLeft)),
             other => return self.translate_pointer(other),
         };
         Ok(self.of_open_window(window, event))
+    }
+
+    /// Which key went down. What it types follows.
+    fn key_down(&mut self, window: u32, code: u8, state: u16) -> Event {
+        // Of several characters some may be waiting already: this is before them.
+        if let Some(first) = self.key_pressed(window, code, state) {
+            self.ready.push_front(Incoming::Window(WindowId(window), first));
+        }
+        let pressed = self.keymap.press(code, state);
+        Event::KeyDown(pressed.and_then(|key| Hotkey::pressed(key.symbol, key.held)))
     }
 
     /// What a key types, alone or with those before it.

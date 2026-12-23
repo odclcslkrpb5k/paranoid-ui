@@ -736,7 +736,8 @@ impl<M: Clone + 'static> Program<M> {
             | Event::PointerMoved(_)
             | Event::PointerLeft
             | Event::Wheel(..)
-            | Event::Key(..) => {
+            | Event::Key(..)
+            | Event::KeyDown(_) => {
                 if self.menu_elsewhere(Some(id), event) {
                     return self.settle(app, moment);
                 }

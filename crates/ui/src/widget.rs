@@ -11,6 +11,7 @@ use crate::entry::{Line, MAX_BYTES};
 use crate::fonts::Fonts;
 use crate::host::Host;
 use crate::number::Number;
+use crate::record::Recorder;
 use crate::tabs::TabBar;
 use crate::tree::Raw;
 
@@ -143,16 +144,25 @@ impl Picture {
 #[derive(Clone)]
 pub struct Button<M> {
     pub(crate) text: String,
-    pub(crate) message: M,
+    /// `None` for one that records a hotkey instead.
+    pub(crate) message: Option<M>,
     pub(crate) closes: bool,
     pub(crate) letter: Option<char>,
     pub(crate) icon: Option<Arc<Image>>,
+    pub(crate) recorder: Option<Recorder<M>>,
 }
 
 impl<M> Button<M> {
     #[must_use]
     pub fn new(text: impl Into<String>, message: M) -> Self {
-        Self { text: text.into(), message, closes: false, letter: None, icon: None }
+        Self {
+            text: text.into(),
+            message: Some(message),
+            closes: false,
+            letter: None,
+            icon: None,
+            recorder: None,
+        }
     }
 
     /// A picture before the text, or alone if that is empty.

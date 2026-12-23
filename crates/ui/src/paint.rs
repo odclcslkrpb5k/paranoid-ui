@@ -96,7 +96,7 @@ pub(crate) fn paint<M: 'static>(
             }
             Kind::Button(button) => {
                 let face = Face { text: &button.text, letter: button.letter, icon: &button.icon };
-                push(canvas, fonts, theme, node.rect, face, false, look);
+                push(canvas, fonts, theme, node.rect, face, button.is_recording(), look);
             }
             Kind::Toggle(t) if t.style == ToggleStyle::Button => {
                 let face = Face { text: &t.text, letter: t.letter, icon: &t.icon };

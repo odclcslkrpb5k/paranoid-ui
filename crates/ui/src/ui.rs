@@ -19,6 +19,7 @@ use crate::layout::{arrange, measure};
 use crate::menu::{Open, menu_of};
 use crate::number::Spin;
 use crate::paint::{State, before, field_inside, paint, scroll};
+use crate::record::Recording;
 use crate::theme::{CLASSIC, Theme};
 use crate::tip::Tip;
 use crate::tree::{Id, Node, Raw, Tree, UiError};
@@ -142,6 +143,7 @@ pub struct Ui<M> {
     pub(crate) tip: Tip,
     /// The arrow of an entry for numbers that is held down.
     pub(crate) spin: Option<Spin>,
+    pub(crate) recording: Recording,
     /// The window has no frame, and closes at a press outside it.
     pub(crate) is_popup: bool,
     /// What may be dropped on which widget.
@@ -226,6 +228,7 @@ impl<M: Clone + 'static> Ui<M> {
             habits: Habits::default(),
             tip: Tip::default(),
             spin: None,
+            recording: Recording::default(),
             is_popup: false,
             rules: BTreeMap::new(),
             menus: BTreeMap::new(),
@@ -713,6 +716,13 @@ impl<M: Clone + 'static> Ui<M> {
 
     /// Takes one event from the window.
     pub fn event(&mut self, event: Event) {
+        if let Event::KeyDown(key) = event {
+            self.key_down(key);
+            return;
+        }
+        if matches!(event, Event::Key(..)) && self.is_deaf() {
+            return;
+        }
         self.menu_at = None;
         if matches!(event, Event::Pressed(..) | Event::Key(..) | Event::Wheel(..)) {
             self.hide_tip();
@@ -738,8 +748,8 @@ impl<M: Clone + 'static> Ui<M> {
                 self.hover();
             }
             Event::Wheel(at, amount, held) => self.wheel(at, amount, held),
-            // The next `layout` is given the new size.
-            Event::Resized(_) => {}
+            // The next `layout` is given the new size, and a key was seen to above.
+            Event::Resized(_) | Event::KeyDown(_) => {}
             Event::Key(key, held) => self.key(key, held),
             Event::Active(active) => {
                 self.active = active;
@@ -772,7 +782,7 @@ impl<M: Clone + 'static> Ui<M> {
             Event::Key(key, _) => self.menu_key(key),
             Event::PointerMoved(at) => (self.pointer, self.pointer_inside) = (at, true),
             Event::PointerLeft => self.pointer_inside = false,
-            Event::Released(..) | Event::Wheel(..) => {}
+            Event::Released(..) | Event::Wheel(..) | Event::KeyDown(_) => {}
             Event::Active(false) | Event::CloseRequested => {
                 self.dismiss_menu();
                 return false;
@@ -785,6 +795,7 @@ impl<M: Clone + 'static> Ui<M> {
     /// Ends whatever is held down in the window.
     pub(crate) fn end_presses(&mut self) {
         self.end_spin();
+        self.stop_recording();
         self.hide_tip();
         if let Some(raw) = self.pressed.take() {
             self.cancel_tabs(raw);
@@ -853,6 +864,10 @@ impl<M: Clone + 'static> Ui<M> {
             return;
         }
         let count = self.count_click(at, button, time);
+        // A click on the button that waits ends that, and does not begin it again.
+        if self.stop_recording().is_some_and(|raw| self.under(at) == Some(raw)) {
+            return;
+        }
         self.set_keyboard_used(false);
         if let Some(raw) = self.capture {
             self.press_view(raw, at, button, held, count);
@@ -1174,8 +1189,11 @@ impl<M: Clone + 'static> Ui<M> {
             return;
         };
         match &node.kind {
+            Kind::Button(Button { recorder: Some(_), .. }) => {
+                self.start_recording(raw);
+            }
             Kind::Button(Button { message, closes, .. }) => {
-                self.messages.push(message.clone());
+                self.messages.extend(message.clone());
                 self.closing |= closes;
             }
             Kind::Toggle(toggle) => {
@@ -1286,6 +1304,7 @@ impl<M: Clone + 'static> Ui<M> {
 
     fn move_focus(&mut self, to: Option<Raw>) {
         if self.focus != to {
+            self.stop_recording();
             let from = std::mem::replace(&mut self.focus, to);
             if let Some(raw) = from {
                 self.hide_secret(raw);
@@ -1305,6 +1324,7 @@ impl<M: Clone + 'static> Ui<M> {
         let lost = self.focus.filter(|&raw| !self.tree.usable(raw));
         if let Some(raw) = lost {
             self.focus = None;
+            self.stop_recording();
             self.hide_secret(raw);
         }
         self.pressed = self.pressed.filter(|&raw| self.tree.usable(raw));

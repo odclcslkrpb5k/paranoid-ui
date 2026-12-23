@@ -3,6 +3,7 @@
 use paranoid_ui_base::{Image, Rect, Size};
 
 use crate::fonts::Fonts;
+use crate::record::PROMPT;
 use crate::theme::Theme;
 use crate::tree::{Raw, Tree};
 use crate::widget::{Grid, Kind, Look, Panel, ToggleStyle};
@@ -31,7 +32,12 @@ pub(crate) fn measure<M>(tree: &mut Tree<M>, fonts: &mut Fonts, theme: &Theme, r
         }
         Kind::Picture(picture) => picture.image.size(),
         Kind::View(host) => host.min,
-        Kind::Button(button) => push(&button.text, button.icon.as_deref(), fonts, theme),
+        Kind::Button(button) => {
+            let size = push(&button.text, button.icon.as_deref(), fonts, theme);
+            // Nothing moves when it begins to wait for a hotkey.
+            let prompt = button.recorder.as_ref().map(|_| push(PROMPT, None, fonts, theme));
+            Size::new(size.w().max(prompt.unwrap_or_default().w()), size.h())
+        }
         Kind::Toggle(toggle) if toggle.style == ToggleStyle::Button => {
             push(&toggle.text, toggle.icon.as_deref(), fonts, theme)
         }

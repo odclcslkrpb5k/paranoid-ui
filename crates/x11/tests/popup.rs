@@ -6,7 +6,7 @@ use std::process::{Child, Command, Stdio};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-use paranoid_ui_base::{Event, Key, Point, Size};
+use paranoid_ui_base::{Event, Hotkey, Key, Point, Size};
 use paranoid_ui_x11::{Asked, Display, Incoming, Options, WindowId};
 use x11rb::connection::Connection;
 use x11rb::protocol::xproto::{
@@ -186,6 +186,48 @@ fn it_waits_for_the_keyboard_and_then_hears_every_key_and_press() {
     desk.display.close(id).unwrap();
     desk.display.desktop().unwrap();
     assert_eq!(desk.grab_keyboard(), GrabStatus::SUCCESS, "free again");
+}
+
+/// Each press is told as a possible hotkey, and then as what it types.
+#[test]
+fn keys_that_type_nothing_can_be_hotkeys() {
+    let mut desk = Desk::new();
+    desk.open(Size::new(100, 80));
+    let map = desk.other.get_keyboard_mapping(8, 248).unwrap().reply().unwrap();
+    let per_key = usize::from(map.keysyms_per_keycode);
+    let code = |symbol: u32| {
+        let is_it = |row: &[u32]| row.first() == Some(&symbol);
+        u8::try_from(map.keysyms.chunks(per_key).position(is_it).unwrap()).unwrap() + 8
+    };
+    let (ctrl, shift, alt, logo) = (code(0xffe3), code(0xffe1), code(0xffe9), code(0xffeb));
+    let mut tell = |held: &[u8], key: u8| {
+        for &code in held.iter().chain([&key]) {
+            desk.fake(KEY_PRESS_EVENT, code, 0, 0);
+        }
+        for &code in held.iter().chain([&key]) {
+            desk.fake(KEY_RELEASE_EVENT, code, 0, 0);
+        }
+        let is_key = |event: &Event| matches!(event, Event::Key(..) | Event::KeyDown(_));
+        for _ in held {
+            assert_eq!(desk.await_event(is_key), Event::KeyDown(None), "it is only held");
+        }
+        let Event::KeyDown(key) = desk.await_event(is_key) else {
+            panic!("it types before it is down");
+        };
+        let name = key.as_ref().map(Hotkey::to_string).unwrap_or_default();
+        // The next would be told of this one otherwise.
+        let start = Instant::now();
+        let mut typed = false;
+        while start.elapsed() < Duration::from_millis(100) {
+            let event = desk.display.next_incoming().unwrap();
+            typed |= matches!(event, Some(Incoming::Window(_, Event::Key(..))));
+        }
+        (name, typed)
+    };
+    assert_eq!(tell(&[ctrl, alt], A), (String::from("<Primary><Alt>a"), true));
+    assert_eq!(tell(&[logo], A), (String::from("<Super>a"), true));
+    assert_eq!(tell(&[ctrl, shift], code(0xff09)), (String::from("<Primary><Shift>Tab"), true));
+    assert_eq!(tell(&[ctrl], code(0xff61)), (String::from("<Primary>Print"), false));
 }
 
 #[test]

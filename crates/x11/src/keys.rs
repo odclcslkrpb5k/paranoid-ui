@@ -1,13 +1,13 @@
 //! From key codes to meanings, by the server's own table (the core protocol's keyboard mapping,
 //! which XKB fills in). Every number in it is checked: a key the table does not cover does nothing.
 
+use paranoid_ui_base::keysym::character_of;
 use paranoid_ui_base::{Key, Modifiers};
 use x11rb::connection::Connection;
 use x11rb::protocol::xproto::ConnectionExt;
 use x11rb::rust_connection::RustConnection;
 
 use crate::Error;
-use crate::compose::character_of;
 
 // Modifier bits of an event's state (X11 protocol, "SETofKEYBUTMASK").
 const SHIFT: u16 = 1;

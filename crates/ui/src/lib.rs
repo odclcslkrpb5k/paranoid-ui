@@ -16,6 +16,7 @@ mod menu;
 mod number;
 mod paint;
 mod program;
+mod record;
 mod remembered;
 mod scrollbar;
 mod secret;
@@ -41,7 +42,8 @@ pub use list::{List, ListRow};
 pub use menu::{Menu, MenuItem, PopupId, PopupPlan};
 pub use paranoid_ui_base::{
     Action, Button as MouseButton, Canvas, CanvasError, Color, Desktop, DragEnd, DragOver, Event,
-    Got, Image, Key, Modifiers, Offer, Point, Pointer, Rect, Selection, Size, TEXT, Want,
+    Got, Hotkey, Image, Key, Modifiers, NoHotkey, Offer, Point, Pointer, Rect, Selection, Size,
+    TEXT, Want,
 };
 pub use paranoid_ui_image::{
     Format as ImageFormat, ImageError, ImageFile, NoFonts, ReadImage, from_png,

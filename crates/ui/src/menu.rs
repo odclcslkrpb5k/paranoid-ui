@@ -447,6 +447,7 @@ impl<M: Clone + 'static> Ui<M> {
                 }
             }
             Event::Resized(size) => self.popup_resized(id, size),
+            Event::KeyDown(key) => self.key_down(key),
             Event::Key(key, _) => self.menu_key(key),
             Event::CloseRequested => self.dismiss_menu(),
         }

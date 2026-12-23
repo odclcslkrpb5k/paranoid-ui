@@ -1,6 +1,6 @@
 //! What a window tells the toolkit.
 
-use crate::{Point, Rect, Size};
+use crate::{Hotkey, Point, Rect, Size};
 
 /// A mouse button. The wheel arrives as `Event::Wheel`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -14,7 +14,7 @@ pub enum Button {
 }
 
 /// The modifiers held while a key or button went down.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[expect(clippy::struct_excessive_bools, reason = "four keys, each up or down")]
 pub struct Modifiers {
     pub shift: bool,
@@ -84,6 +84,9 @@ pub enum Event {
     /// A turn of either wheel, in 120ths of a step, positive for further down or right.
     Wheel(Point, i32, Modifiers),
     Key(Key, Modifiers),
+    /// A key went down: which one, if it can be a hotkey. What it types follows as `Key`, if it types
+    /// anything.
+    KeyDown(Option<Hotkey>),
     /// The window gained or lost the keyboard.
     Active(bool),
     /// The user asked the window manager to close the window.
