@@ -99,7 +99,7 @@ shift_is_a_hotkey|tests|FAIL .*keys_that_type_nothing_can_be_hotkeys
 popup_keys_go_astray|tests|FAIL .*a_popup_window_is_typed_in
 window_stays_too_small|tests|FAIL .*a_window_grows_when_its_widgets_need
 number_past_its_range|tests|FAIL .*(arrows_and_keys_step_a_number|no_typing_leads_out)
-font_panic_gets_out|panic sites|gone: .*Face>::outline -> 
+font_panic_gets_out|tests|FAIL .*a_panic_in_a_font_costs_its_letters
 theme_name_leads_away|tests|FAIL .*a_theme_is_a_folder
 nearer_menu_passed_over|tests|FAIL .*a_right_press_asks_for_the_nearest_menu
 ellipsis_cuts_the_copy|tests|FAIL .*(a_shortened_value_gives_what_it_left_out|whatever_is_selected)
