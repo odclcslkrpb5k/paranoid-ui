@@ -38,10 +38,11 @@ fn widths_and_heights_are_freetypes() {
 }
 
 /// Pixels per em, the widths, the ascent and the line height, all measured by `FreeType` 2 (through
-/// Pillow 13.0.0, the advance of each character rounded).
+/// Pillow 13.0.0, the advance of each character rounded). From "WAVE" the kerning was taken, as `HarfBuzz` has
+/// it: a pixel at 13, and two at 20.
 type Expected = (u16, [i32; 3], i32, i32);
-const WIDTHS_13: Expected = (13, [67, 30, 71], 12, 15);
-const WIDTHS_20: Expected = (20, [103, 45, 108], 19, 24);
+const WIDTHS_13: Expected = (13, [67, 30, 70], 12, 15);
+const WIDTHS_20: Expected = (20, [103, 45, 106], 19, 24);
 
 /// 10 points at 96 dots per inch, against Pango 1.52. A "w" is left out: the font's own hints, which
 /// Pango does not run by default, make it 9 wide and not 10.
@@ -257,7 +258,7 @@ fn damaged_fonts_never_panic() {
         let whole = Font::new(data.clone(), 0, size, ());
         let parts = Font::new(without_a(), 0, size, Offer(data, Arc::default()));
         for mut font in [whole, parts].into_iter().flatten() {
-            inked(&mut font, "Hamburgefonstiv \u{c5}\u{c9} \u{436} & 0123");
+            inked(&mut font, "Hamburgefonstiv AVATo, \u{c5}\u{c9}V \u{436}\u{413}\u{430} & 0123");
         }
         runs += 1;
     }

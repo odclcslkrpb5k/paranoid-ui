@@ -360,6 +360,16 @@ impl<M> Entry<M> {
         self.line.text()
     }
 
+    /// How far from its start a byte of the text is, as it is drawn.
+    pub(crate) fn x_of(&self, font: &mut Font, at: usize) -> i32 {
+        let text = self.line.text();
+        if self.is_legible() {
+            font.width_to(text, at)
+        } else {
+            font.width(&self.shown(text.get(..at).unwrap_or_default()))
+        }
+    }
+
     /// What is drawn: the text, or as many bullets as a secret has characters.
     pub(crate) fn shown(&self, text: &str) -> String {
         if self.is_legible() { text.to_owned() } else { "\u{2022}".repeat(text.chars().count()) }

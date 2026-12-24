@@ -39,6 +39,10 @@ fast, accurate.
   replaced at the first start.
 - **The least that works for text.** One glyph per character, whole-pixel advances, hinted. Widths
   equal FreeType's on the strings tested.
+- **Kerning in whole pixels,** as GTK has it with hinted text (owner, 2026-12-24). It was the same as HarfBuzz's for every
+  pair of 110 letters in 15 fonts. The width of a text is not the sum of its parts since: ask for all of it, or
+  `width_to` for a place in it. 100,000 names take 10 ms to measure where it was 7, and 1 MB of prose no more
+  than before.
 
 ## Wayland, some day
 
@@ -142,7 +146,8 @@ A program made with this toolkit, in a browser. To be explored once the projects
 - Xvfb has no device that scrolls in fractions of a step. Quoin's session tried a touchpad on the
   owner's desktop (2026-12-22): no step counted twice. A mouse wheel with fine steps is untried.
 - No input methods, as Chinese and Japanese need. What a dead key has begun is not shown.
-- No kerning, no right-to-left text.
+- No ligatures and no right-to-left text. Kerning is there between pairs of letters, by the script and not by the
+  language, and not in a font that only stands in for a missing character.
 - The desktop's choices for smoothing and hinting text are not followed. With light hinting, GTK's
   usual, a few letters are a pixel wider there.
 - No accessibility interface.

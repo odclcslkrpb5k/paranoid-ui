@@ -148,7 +148,7 @@ fn underline(
 ) {
     let is_it = |c: char| c.to_lowercase().eq(letter.to_lowercase());
     if let Some((start, found)) = text.char_indices().find(|&(_, c)| is_it(c)) {
-        let x = at.x.saturating_add(font.width(text.get(..start).unwrap_or_default()));
+        let x = at.x.saturating_add(font.width_to(text, start));
         let width = font.width(found.encode_utf8(&mut [0; 4]));
         let y = at.y.saturating_add(font.ascent()).saturating_add(1);
         canvas.fill(Rect::new(x, y, width, 1), color);
@@ -182,15 +182,15 @@ fn selected(canvas: &mut Canvas, font: &mut Font, theme: &Theme, rect: Rect, lab
 
 /// How wide a text is up to a place, drawn without the part that is left out.
 pub(crate) fn before(font: &mut Font, text: &str, out: Option<&Range<usize>>, at: usize) -> i32 {
-    let mut width = |part: Option<&str>| font.width(part.unwrap_or_default());
-    match out {
-        Some(out) if at >= out.end => {
-            let start = width(text.get(..out.start)).saturating_add(width(Some(ELLIPSIS)));
-            start.saturating_add(width(text.get(out.end..at)))
-        }
-        Some(out) if at > out.start => width(text.get(..out.start)),
-        Some(_) | None => width(text.get(..at)),
-    }
+    let Some(out) = out else {
+        return font.width_to(text, at);
+    };
+    let part = |part: Option<&str>| part.unwrap_or_default().to_owned();
+    let (start, end) = (part(text.get(..out.start)), part(text.get(out.end..)));
+    let shown = [&*start, ELLIPSIS, &end].concat();
+    let after = at.checked_sub(out.end);
+    let after = after.map(|by| out.start.saturating_add(ELLIPSIS.len()).saturating_add(by));
+    font.width_to(&shown, after.unwrap_or_else(|| at.min(out.start)))
 }
 
 /// Lines from the left, the block of them in the middle of the height.
@@ -337,10 +337,7 @@ fn field<M>(
         if !look.focused {
             return;
         }
-        let mut x_of = |at: usize| {
-            let before = entry.shown(text.get(..at).unwrap_or_default());
-            left.saturating_add(font.width(&before))
-        };
+        let mut x_of = |at: usize| left.saturating_add(entry.x_of(font, at));
         let selection = entry.line.selection();
         let (from, to) = (x_of(selection.start), x_of(selection.end));
         let height = font.line_height();
@@ -401,7 +398,7 @@ fn bar(canvas: &mut Canvas, theme: &Theme, rect: Rect, progress: Progress, phase
 /// Keeps the caret of a field in sight: how far its text is to be scrolled.
 pub(crate) fn scroll<M>(font: &mut Font, theme: &Theme, entry: &Entry<M>, rect: Rect) -> i32 {
     let text = entry.line.text();
-    let caret = font.width(&entry.shown(text.get(..entry.line.caret()).unwrap_or_default()));
+    let caret = entry.x_of(font, entry.line.caret());
     let room = field_inside(theme, rect, entry.beside(theme)).w();
     let most = font.width(&entry.shown(text)).saturating_sub(room).max(0);
     entry.scroll.min(caret).max(caret.saturating_sub(room)).clamp(0, most)

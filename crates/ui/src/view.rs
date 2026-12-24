@@ -311,6 +311,12 @@ impl<'a> Measure<'a> {
         self.fonts.style(style).width(text)
     }
 
+    /// How far from its start a byte of a text is. That is not the width of the text before it: a letter
+    /// may stand nearer to the one after it.
+    pub fn width_to(&mut self, style: TextStyle, text: &str, at: usize) -> i32 {
+        self.fonts.style(style).width_to(text, at)
+    }
+
     pub const fn line_height(&mut self, style: TextStyle) -> i32 {
         self.fonts.style(style).line_height()
     }

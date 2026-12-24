@@ -35,22 +35,35 @@ impl Font {
         let mut rest = text.graphemes(true);
         let (mut start_width, mut end_width) = (0_i32, 0_i32);
         let mut out = 0..text.len();
+        let (mut before, mut after) = (None, None);
+        // What the sign for what is left out takes beside the text on both sides.
+        let (mut at_start, mut at_end) = (0_i32, 0_i32);
         // From whichever side is narrower, until the next one from there does not fit.
         loop {
             let from_start = start_width <= end_width;
             let next = if from_start { rest.next() } else { rest.next_back() };
             let Some(next) = next else { break };
-            let width = self.width(next);
-            if width > left {
+            // With what is between it and its neighbour here, and beside the sign.
+            let (first, last) = (next.chars().next(), next.chars().next_back());
+            let pair = if from_start { before.zip(first) } else { last.zip(after) };
+            let sign = ELLIPSIS.chars().next();
+            let joint = if from_start { last.zip(sign) } else { sign.zip(first) };
+            let mut kern = |pair: Option<(char, char)>| pair.map_or(0, |(a, b)| self.kern(a, b));
+            let (between, beside) = (kern(pair), kern(joint).max(0));
+            let beside_both = beside.saturating_add(if from_start { at_end } else { at_start });
+            let width = self.width(next).saturating_add(between);
+            if width.saturating_add(beside_both) > left {
                 break;
             }
             left = left.saturating_sub(width);
             if from_start {
                 start_width = start_width.saturating_add(width);
                 out.start = out.start.saturating_add(next.len());
+                (before, at_start) = (last, beside);
             } else {
                 end_width = end_width.saturating_add(width);
                 out.end = out.end.saturating_sub(next.len());
+                (after, at_end) = (first, beside);
             }
         }
         Some(out)
@@ -81,8 +94,12 @@ impl Font {
     fn first_line<'a>(&mut self, text: &'a str, room: i32) -> &'a str {
         let mut width = 0_i32;
         let mut break_at = None;
+        let mut before = None;
         for (at, character) in text.grapheme_indices(true) {
-            width = width.saturating_add(self.width(character));
+            let pair = before.zip(character.chars().next());
+            let kern = pair.map_or(0, |(a, b)| self.kern(a, b));
+            before = character.chars().next_back();
+            width = width.saturating_add(self.width(character)).saturating_add(kern);
             let is_space = character == " ";
             // A space that ends a line needs no room.
             if width > room && at > 0 && !is_space {

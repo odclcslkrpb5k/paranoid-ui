@@ -1246,11 +1246,9 @@ impl<M: Clone + 'static> Ui<M> {
         let goal =
             at.x.saturating_sub(field_inside(&self.theme, *rect, entry.beside(&self.theme)).x())
                 .saturating_add(entry.scroll);
-        let text = entry.line.text();
         let (mut before, mut place) = (0_i32, 0);
         for stop in entry.line.stops() {
-            let shown = entry.shown(text.get(..stop).unwrap_or_default());
-            let here = self.fonts.get().regular.width(&shown);
+            let here = entry.x_of(&mut self.fonts.get().regular, stop);
             // Past the middle of a character is after it.
             if before.saturating_add(here.saturating_sub(before) / 2) > goal {
                 break;

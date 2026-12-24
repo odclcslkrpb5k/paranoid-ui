@@ -741,7 +741,8 @@ impl Layout {
         }
         if !run.is_whole {
             let text = self.text.get(run.bytes.clone()).unwrap_or_default();
-            font.draw(canvas, x, top, text, look.color);
+            let advances = self.advances.get(run.advances..).unwrap_or_default();
+            font.draw_spaced(canvas, Point::new(x, top), text, look.color, advances);
         }
         let rules = font.rules();
         let shown = [(look.underline, rules.underline), (look.strike, rules.strike)];

@@ -101,6 +101,8 @@ plant_link_tip_is_nowhere() { sed -i 's/let part = part.moved(self.inside.x(), s
 plant_secret_left_in_sight() { sed -i 's/                    if !active {/                    if !active \&\& self.is_popup {/' "$ui"; }
 plant_held_key_is_recorded() { sed -i 's/Some(held) == key \&\& self.clock <= until/Some(held) == key \&\& self.clock > until/' crates/ui/src/record.rs; }
 plant_shift_is_a_hotkey() { sed -i 's/matches!(symbol, 0xffe1..=0xffee/matches!(symbol, 0xffe3..=0xffee/' crates/base/src/hotkey.rs; }
+plant_kerning_of_another_pair() { sed -i 's/Some(advance(\&value))/Some(advance(\&value).saturating_neg())/' crates/text/src/kern.rs; }
+plant_layout_drawn_as_it_likes() { sed -i 's/let advances = self.advances.get(run.advances..).unwrap_or_default();/let advances = self.advances.get(..0).unwrap_or_default();/' crates/text/src/rich.rs; }
 plant_popup_keys_go_astray() { sed -i 's/let is_held = self.grab(id, Shared { mouse: true, keys: false })?;/let is_held = self.grab(id, Shared { mouse: true, keys: true })?;/' "$window"; }
 plant_window_stays_too_small() { sed -i 's/fixed.unwrap_or_else(|| now.max(min))/fixed.unwrap_or_else(|| now.max(now))/' "$window"; }
 plant_number_past_its_range() { sed -i 's/number.value = to.clamp(number.least, number.most);/number.value = to.clamp(number.least, number.most.max(9999));/' crates/ui/src/number.rs; }

@@ -11,6 +11,7 @@ use skrifa::{FontRef, GlyphId, MetadataProvider};
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::emoji::{AS_EMOJI, AS_TEXT, Emoji, Shown, is_presented};
+use crate::kern::Kerning;
 use crate::raster::{Drawn, Outline, signed};
 use crate::sparse::{Source, Sparse};
 
@@ -24,6 +25,12 @@ const MAX_PIXELS: u16 = 256;
 /// Glyphs kept. Beyond it the cache starts over, so text of ever new characters cannot grow
 /// it without end.
 const MAX_CACHED: usize = 4096;
+
+/// ASCII characters, whose pairs are kept in a table: nearly all text is made of these.
+const ASCII: usize = 128;
+
+/// In that table, a pair that was not looked up yet.
+const UNKNOWN: i16 = i16::MIN;
 
 /// How large text is, in 64ths of a pixel per em: 10 points at 96 dots per inch are 13 pixels and a
 /// third, and a line of whole pixels would be one too low.
@@ -154,6 +161,9 @@ struct Face {
     index: u32,
     size: Size,
     hinting: Option<HintingInstance>,
+    kerning: Kerning,
+    /// Units of the font in an em.
+    units: f32,
 }
 
 impl Face {
@@ -192,7 +202,18 @@ impl Face {
             strike: rule(metrics.strikeout, text.real() / 3.5),
         };
         let vertical = Vertical { ascent, descent, rules };
-        Ok((Self { is_broken: false, data, index, size, hinting }, vertical))
+        Ok((
+            Self {
+                is_broken: false,
+                data,
+                index,
+                size,
+                hinting,
+                kerning: Kerning::default(),
+                units: f32::from(metrics.units_per_em.max(1)),
+            },
+            vertical,
+        ))
     }
 
     fn id(&self, c: char) -> Option<GlyphId> {
@@ -204,6 +225,19 @@ impl Face {
             font.charmap().map(c).filter(|&id| id != GlyphId::NOTDEF)
         };
         contained(find).flatten()
+    }
+
+    /// How much more room there is between two glyphs than their advances give, in whole pixels as those
+    /// are. A fallback font read in parts has none: what it is for is mostly Chinese.
+    fn kern(&mut self, first: char, pair: (GlyphId, GlyphId)) -> i32 {
+        let Data::Whole(bytes) = &self.data else {
+            return 0;
+        };
+        let (kerning, index) = (&mut self.kerning, self.index);
+        let find = || Some(kerning.between(&FontRef::from_index(bytes, index).ok()?, first, pair));
+        let units = contained(find).flatten().unwrap_or(0);
+        let units = f32::from(i16::try_from(units).unwrap_or(0));
+        signed((units * self.size.ppem().unwrap_or(0.0) / self.units).round())
     }
 
     /// The glyph's advance and outline: a blank of no width if the font is damaged there.
@@ -267,6 +301,11 @@ fn is_plain(text: &str) -> bool {
     text.is_ascii() || text.chars().all(is_plain)
 }
 
+/// The first character of the next letter, if that is a character of its own and no emoji.
+fn first_of(letter: Option<&&str>) -> Option<char> {
+    letter.filter(|letter| is_plain(letter))?.chars().next()
+}
+
 /// Characters that only say how others are to be shown: what joins them, turns their direction or
 /// chooses their form (the usual ones of Unicode's `Default_Ignorable_Code_Point`).
 const fn is_silent(c: char) -> bool {
@@ -294,6 +333,10 @@ pub struct Font {
     /// The advance of each ASCII character once known: nearly all text is made of these.
     ascii: [Option<i32>; 128],
     glyphs: BTreeMap<char, Glyph>,
+    /// How far the pen moves from an ASCII character to the next, a row for each first one, once there was
+    /// any pair. And the kerning of other pairs.
+    ascii_steps: Vec<i16>,
+    pairs: BTreeMap<(char, char), i32>,
     /// The font with emoji in colour, once it was asked for: with the first emoji.
     emoji: Option<Emoji>,
     asked_for_emoji: bool,
@@ -330,6 +373,8 @@ impl Font {
             fallback: Box::new(fallback),
             ascii: [None; 128],
             glyphs: BTreeMap::new(),
+            ascii_steps: Vec::new(),
+            pairs: BTreeMap::new(),
             emoji: None,
             asked_for_emoji: false,
         })
@@ -353,33 +398,123 @@ impl Font {
 
     /// The width of a line. It draws nothing, and is cheap enough for every name in a large folder.
     pub fn width(&mut self, text: &str) -> i32 {
-        if is_plain(text) {
-            return text.chars().fold(0, |x, c| x.saturating_add(self.advance(c)));
-        }
         let mut width = 0_i32;
+        if text.is_ascii() {
+            let mut bytes = text.bytes();
+            let Some(mut c) = bytes.next() else {
+                return 0;
+            };
+            for next in bytes {
+                width = width.saturating_add(self.ascii_step(c, next));
+                c = next;
+            }
+            return width.saturating_add(self.step(c.into(), None));
+        }
         self.advances(text, |_, advance| width = width.saturating_add(advance));
         width
     }
 
-    /// The width of each character. Of an emoji of several, the first has all of it.
+    /// `step` for two ASCII characters, which is a look in a table once they were seen.
+    fn ascii_step(&mut self, c: u8, next: u8) -> i32 {
+        let at = usize::from(c).saturating_mul(ASCII).saturating_add(next.into());
+        if let Some(&known) = self.ascii_steps.get(at).filter(|&&known| known != UNKNOWN) {
+            return known.into();
+        }
+        let (first, second) = (char::from(c), char::from(next));
+        let kern = self.find_kern(first, second);
+        let step = self.advance(first).saturating_add(kern).max(0);
+        if self.ascii_steps.is_empty() {
+            self.ascii_steps = vec![UNKNOWN; ASCII.saturating_mul(ASCII)];
+        }
+        if let (Some(known), Ok(step)) = (self.ascii_steps.get_mut(at), i16::try_from(step)) {
+            *known = step;
+        }
+        step
+    }
+
+    /// How far from the start of a line a byte of it is. The width of the text before it is not the same
+    /// thing: a letter may stand nearer to the one after it.
+    pub fn width_to(&mut self, text: &str, at: usize) -> i32 {
+        let (mut width, mut place) = (0_i32, 0_usize);
+        self.advances(text, |c, advance| {
+            if place < at {
+                width = width.saturating_add(advance);
+            }
+            place = place.saturating_add(c.len_utf8());
+        });
+        width
+    }
+
+    /// How far each character moves the pen. Of an emoji of several, the first has all of it.
     pub(crate) fn advances(&mut self, text: &str, mut each: impl FnMut(char, i32)) {
         if is_plain(text) {
-            for c in text.chars() {
-                each(c, self.advance(c));
-            }
+            self.steps(text, None, each);
             return;
         }
-        for letter in text.graphemes(true) {
+        let mut letters = text.graphemes(true).peekable();
+        while let Some(letter) = letters.next() {
             if let Some(mut advance) = self.emoji(letter).map(|shown| shown.advance) {
                 for c in letter.chars() {
                     each(c, std::mem::take(&mut advance));
                 }
             } else {
-                for c in letter.chars() {
-                    each(c, self.advance(c));
-                }
+                self.steps(letter, first_of(letters.peek()), &mut each);
             }
         }
+    }
+
+    /// The same for characters that are no emoji, with `then` after them.
+    fn steps(&mut self, text: &str, then: Option<char>, mut each: impl FnMut(char, i32)) {
+        let mut chars = text.chars();
+        let Some(mut c) = chars.next() else {
+            return;
+        };
+        for next in chars.chain(then) {
+            each(c, self.step(c, Some(next)));
+            c = next;
+        }
+        if then.is_none() {
+            each(c, self.step(c, None));
+        }
+    }
+
+    /// How far the pen moves from a character to the next. Whatever measures or draws goes by this alone.
+    fn step(&mut self, c: char, next: Option<char>) -> i32 {
+        let Some(next) = next else {
+            return self.advance(c);
+        };
+        if let (Ok(c), Ok(next)) = (u8::try_from(c), u8::try_from(next))
+            && c.is_ascii()
+            && next.is_ascii()
+        {
+            return self.ascii_step(c, next);
+        }
+        self.advance(c).saturating_add(self.kern(c, next)).max(0)
+    }
+
+    /// How much more room there is between two characters.
+    pub(crate) fn kern(&mut self, first: char, second: char) -> i32 {
+        if first.is_ascii() && second.is_ascii() {
+            return self.step(first, Some(second)).saturating_sub(self.advance(first));
+        }
+        if let Some(known) = self.pairs.get(&(first, second)) {
+            return *known;
+        }
+        if self.pairs.len() >= MAX_CACHED {
+            self.pairs.clear();
+        }
+        let kern = self.find_kern(first, second);
+        self.pairs.insert((first, second), kern);
+        kern
+    }
+
+    /// Only between glyphs of the font itself: two fonts know nothing of each other.
+    fn find_kern(&mut self, first: char, second: char) -> i32 {
+        let mut own = |c| self.glyph(c).filter(|glyph| glyph.face == 0).map(|glyph| glyph.id);
+        let Some(pair) = own(first).zip(own(second)) else {
+            return 0;
+        };
+        self.faces.first_mut().map_or(0, |face| face.kern(first, pair))
     }
 
     /// The picture for a letter that is an emoji, or that no other font has.
@@ -420,13 +555,28 @@ impl Font {
 
     /// Draws one line with its top left corner at `x`, `y`.
     pub fn draw(&mut self, canvas: &mut Canvas, x: i32, y: i32, text: &str, color: Color) {
-        let baseline = y.saturating_add(self.vertical.ascent);
-        let mut pen = Point::new(x, baseline);
+        self.draw_spaced(canvas, Point::new(x, y), text, color, &[]);
+    }
+
+    /// The same with the pen moved as `advances` says for each character, where it does: a part of a
+    /// layout stands as it was measured, whatever comes after it here.
+    pub(crate) fn draw_spaced(
+        &mut self,
+        canvas: &mut Canvas,
+        at: Point,
+        text: &str,
+        color: Color,
+        advances: &[u16],
+    ) {
+        let baseline = at.y.saturating_add(self.vertical.ascent);
+        let mut pen = Point::new(at.x, baseline);
+        let mut advances = advances.iter().copied();
         if is_plain(text) {
-            self.draw_letters(canvas, &mut pen, text, color);
+            self.draw_letters(canvas, &mut pen, (text, None), color, &mut advances);
             return;
         }
-        for letter in text.graphemes(true) {
+        let mut letters = text.graphemes(true).peekable();
+        while let Some(letter) = letters.next() {
             if pen.x >= canvas.clip().right() {
                 break;
             }
@@ -436,19 +586,33 @@ impl Font {
                     canvas.image(at.0, at.1, image, u8::MAX);
                 }
                 pen.x = pen.x.saturating_add(shown.advance);
+                for _ in letter.chars() {
+                    advances.next();
+                }
             } else {
-                self.draw_letters(canvas, &mut pen, letter, color);
+                let then = first_of(letters.peek());
+                self.draw_letters(canvas, &mut pen, (letter, then), color, &mut advances);
             }
         }
     }
 
     /// Draws characters from the pen on, and moves it.
-    fn draw_letters(&mut self, canvas: &mut Canvas, pen: &mut Point, text: &str, color: Color) {
-        for c in text.chars() {
-            if pen.x >= canvas.clip().right() {
+    fn draw_letters(
+        &mut self,
+        canvas: &mut Canvas,
+        pen: &mut Point,
+        (text, then): (&str, Option<char>),
+        color: Color,
+        advances: &mut impl Iterator<Item = u16>,
+    ) {
+        let mut chars = text.chars().chain(then).peekable();
+        for _ in text.chars() {
+            let Some(c) = chars.next().filter(|_| pen.x < canvas.clip().right()) else {
                 break;
-            }
-            let next = pen.x.saturating_add(self.advance(c));
+            };
+            let step = advances.next().map(i32::from);
+            let step = step.unwrap_or_else(|| self.step(c, chars.peek().copied()));
+            let next = pen.x.saturating_add(step);
             // An em is room enough for what a glyph shows outside its own advance.
             let reach = next.saturating_add(self.size.0.div_ceil(64).into());
             if reach > canvas.clip().x()

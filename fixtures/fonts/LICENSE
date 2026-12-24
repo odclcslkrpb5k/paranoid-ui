@@ -1,4 +1,5 @@
-no-capital-a.ttf is a subset of Liberation Sans, renamed as its licence asks. cjk-subset.otf is a
+no-capital-a.ttf, kern-classes.ttf and kern-old.ttf are subsets of Liberation Sans, renamed as its licence asks,
+and the last two with kerning made up for the tests. cjk-subset.otf is a
 subset of Noto Sans CJK, (c) 2014-2021 Adobe, under the same licence, the SIL Open Font License 1.1.
 emoji-subset.ttf is a subset of Noto Color Emoji 2.047, Copyright 2022 Google Inc., under that licence
 too.
