@@ -1,6 +1,13 @@
 # One planted bug per check, and what must catch it: `name|gate step|reason` (TS-5). A new check in
 # the gate gets a line here and a function in tools/plants.sh.
 ceiling-seconds: 900
+uncounted: Cargo.lock
+quick-step: format > *.rs rustfmt.toml > cargo fmt --all --check
+named-in: tests > *.rs
+places: frame_never_given_back > 2
+places: private_leaves_a_trace > 2
+places: ends_before_it_is_remembered > 2
+places: hover_after_a_scroll_is_old > 2
 
 unreviewed_tool|tool reviews|docs/tool-reviews.md has no "## 0{40}"
 inexact_pin|structure|not an exact pin: proptest
@@ -86,7 +93,6 @@ damaged_list_written|tests|FAIL .*files_used_are_added_to_the_list
 unreadable_file_replaced|tests|FAIL .*a_bookmark_comes_and_goes
 hover_after_a_scroll_is_old|tests|FAIL .*a_view_that_moves_under_the_pointer
 link_tip_is_nowhere|tests|FAIL .*a_part_of_a_view_has_a_tip
-test_renamed|planted tests|theme_name_leads_away: there is no test
 secret_left_in_sight|tests|FAIL .*an_eye_shows_a_secret_until
 held_key_is_recorded|tests|FAIL .*a_key_that_is_held_does_nothing_twice
 shift_is_a_hotkey|tests|FAIL .*keys_that_type_nothing_can_be_hotkeys

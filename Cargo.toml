@@ -80,6 +80,8 @@ print_stderr = "deny"
 # The tests draw whole windows thousands of times.
 [profile.dev]
 opt-level = 1
+# Files and lines for a crash, and no more: a test build after a change takes half as long, and the disk holds half.
+debug = "line-tables-only"
 
 # Read only here: cargo ignores a member's profile.
 [profile.release]

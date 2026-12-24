@@ -11,25 +11,60 @@ on:
 permissions:
   contents: read
 
+# A push makes the run of the one before it pointless: the new tree holds both.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  check:
+  # The image takes six minutes to build, and every job below needs it. The Dockerfile pins all that goes in, so
+  # its text is the key. A run for a pull request cannot write what a run for main reads.
+  image:
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - id: cache
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ${{ runner.temp }}/image.tar.zst
+          key: image-${{ hashFiles('Dockerfile') }}
+          lookup-only: true
+      - name: Build and pack
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          docker compose build shell
+          docker save paranoid-ui-tools:local | zstd -T0 -3 -o "$RUNNER_TEMP/image.tar.zst"
+
+  check:
+    needs: image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ${{ runner.temp }}/image.tar.zst
+          key: image-${{ hashFiles('Dockerfile') }}
+          fail-on-cache-miss: true
+      - name: Unpack the image
+        run: zstd -dc "$RUNNER_TEMP/image.tar.zst" | docker load
       # The services a workstation runs (TC-9).
       - name: Gate, advisories
         run: |
           export HOST_UID=$(id -u) HOST_GID=$(id -g)
-          docker compose run --build --rm check
+          docker compose run --rm check
           docker compose run --rm supply-chain
 
-  # Each planted bug is a build of its own: one after another they take most of an hour.
+  # Each planted bug is a build of its own: one after another they take hours.
   plants:
+    needs: image
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -38,9 +73,16 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ${{ runner.temp }}/image.tar.zst
+          key: image-${{ hashFiles('Dockerfile') }}
+          fail-on-cache-miss: true
+      - name: Unpack the image
+        run: zstd -dc "$RUNNER_TEMP/image.tar.zst" | docker load
       - name: Planted bugs
         env:
           SHARD: ${{ matrix.shard }}/6
         run: |
           export HOST_UID=$(id -u) HOST_GID=$(id -g)
-          docker compose run --build --rm prove-checks prove-checks --shard "$SHARD"
+          docker compose run --rm prove-checks prove-checks --shard "$SHARD"

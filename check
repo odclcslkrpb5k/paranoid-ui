@@ -41,12 +41,13 @@ step "plants still apply" prove-checks --applies-only
 step "format" cargo fmt --all --check
 step "clippy" clippy
 step "dependencies" tools/deny
-step "release build" cargo build --workspace --release --locked
-step "panic sites" panic-sites --check
-step "planted tests" tools/plants-named
 step "tests" cargo nextest run --workspace --locked --no-fail-fast
 step "documentation" cargo test --doc --workspace --locked
 step "test floor" rust-checks test-floor --workspace
+# After the tests: most planted bugs are for those, and need not wait for these two builds. Many also add
+# or remove a panic, and would stop here before their test.
+step "release build" cargo build --workspace --release --locked
+step "panic sites" panic-sites --check
 printf '\n== all checks passed\n'
 if [[ -n "$tree" && "$(committable_tree || true)" == "$tree" ]]; then
   mkdir -p .cache/gate

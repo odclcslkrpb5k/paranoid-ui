@@ -63,7 +63,7 @@ Message::Hotkey(key) => {
 
 ## What the toolkit writes to disk
 
-You found that it wrote which characters had needed another font (2026-12-24). That was a flaw and is gone, with no switch to
+You found that it wrote which characters had needed another font (2026-12-23). That was a flaw and is gone, with no switch to
 set: a test holds that what is remembered does not depend on what is shown. The old file is replaced at the first
 start of a program with this version. What there is:
 

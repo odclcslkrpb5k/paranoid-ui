@@ -27,7 +27,8 @@ plant_unwrap() { sed -i 's/^    usize::try_from(value).unwrap_or(0)$/    usize::
 plant_refused_licence() { sed -i 's/^allow = \["MIT", /allow = [/' deny.toml; }
 plant_banned_crate() { sed -i 's/{ crate = "image" }/{ crate = "bitflags" }/' deny.toml; }
 plant_debug_only() { printf '\n#[cfg(not(debug_assertions))]\ncompile_error!("planted: not in release");\n' >> "$canvas"; }
-plant_new_panic() { sed -i 's/^    let below = 255_u32/    assert_ne!(alpha, 77);\n&/' "$canvas"; }
+# Only where the tests do not look: they would find it first.
+plant_new_panic() { sed -i 's/^    let below = 255_u32/    assert!(cfg!(debug_assertions) || alpha != 77);\n&/' "$canvas"; }
 plant_bevel_lit_from_below() { sed -i "s/w, h.min(1)), edges.top_left/w, h.min(1)), edges.bottom_right/" "$canvas"; }
 plant_clip_ignored() { sed -i 's/^        let rect = rect.intersect(self.clip);/        let rect = rect.intersect(Rect::of(self.size));/' "$canvas"; }
 plant_click_anywhere() { sed -i 's/^        self.pressed.filter(over)$/        self.pressed.filter(over).or(self.pressed)/' "$ui"; }
@@ -97,7 +98,6 @@ plant_damaged_list_written() { sed -i 's/            Err(_) => return (all, None
 plant_unreadable_file_replaced() { sed -i 's/        Err(why) if why.kind() == ErrorKind::NotFound => Ok(None),/        Err(why) if why.kind() != ErrorKind::PermissionDenied => Ok(None),/' crates/ui/src/files/records.rs; }
 plant_hover_after_a_scroll_is_old() { sed -i 's/^            self.hover_stale = true;$/            self.hover_stale = false;/' crates/ui/src/host.rs; }
 plant_link_tip_is_nowhere() { sed -i 's/let part = part.moved(self.inside.x(), self.inside.y()).intersect/let part = part.intersect/' crates/ui/src/host.rs; }
-plant_test_renamed() { sed -i 's/fn a_theme_is_a_folder_and_leads/fn themes_are_folders_and_lead/' crates/x11/src/settings.rs; }
 plant_secret_left_in_sight() { sed -i 's/                    if !active {/                    if !active \&\& self.is_popup {/' "$ui"; }
 plant_held_key_is_recorded() { sed -i 's/Some(held) == key \&\& self.clock <= until/Some(held) == key \&\& self.clock > until/' crates/ui/src/record.rs; }
 plant_shift_is_a_hotkey() { sed -i 's/matches!(symbol, 0xffe1..=0xffee/matches!(symbol, 0xffe3..=0xffee/' crates/base/src/hotkey.rs; }

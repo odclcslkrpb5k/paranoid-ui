@@ -11,6 +11,10 @@ was traced, by the line numbers in the compiler's output, to where the panic is.
 entries, and 163 pairs of a line of ours and a panic. Those were all read, with some 70 lines of
 `x11rb` and `unicode-segmentation` that ours reach.
 
+On 2026-12-24 the tool changed: it names the function whose source makes the call, whatever was inlined, and what
+it calls there. The same code then had 5,772 entries. They were sorted by what panics and by what is called (35 and
+125 of each in our crates), and compared with the kinds below; the lines were not all traced again. No new kind.
+
 ## What was found
 
 No line of ours was found that outside data can make panic. By kind:
@@ -66,6 +70,5 @@ of the program, and how work can outlive it.
 
 ## Reviewing a new entry
 
-Find the line it comes from: build with `-Cdebuginfo=line-tables-only` and follow the call's
-location in the LLVM IR. Remove the panic if it can be removed. Otherwise it belongs to a kind above,
+The entry says in which function of ours it is, and through what. Remove the panic if it can be removed. Otherwise it belongs to a kind above,
 or this page needs another.
