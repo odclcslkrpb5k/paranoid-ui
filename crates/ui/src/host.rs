@@ -24,7 +24,7 @@ const REPEAT_EVERY: Duration = Duration::from_millis(50);
 pub struct Host<M> {
     view: Box<dyn View<M>>,
     /// The least room it asks for.
-    pub(crate) min: Size,
+    min: Size,
     /// What the view has, without its edge and scrollbar.
     pub(crate) inside: Rect,
     pub(crate) bar: Option<Bar>,
@@ -35,6 +35,12 @@ pub struct Host<M> {
 }
 
 impl<M: 'static> Host<M> {
+    /// The least room it takes.
+    pub(crate) fn measure(&self, fonts: &mut Fonts, theme: &Theme) -> Size {
+        let height = self.view.height(theme, &mut Measure { fonts });
+        Size::new(self.min.w(), self.min.h().max(height))
+    }
+
     /// Where the pointer is in a view that wants to know.
     fn hover(&self, at: Point) -> Option<Point> {
         (self.inside.contains(at) && self.view.hovers()).then(|| self.local(at))
@@ -245,7 +251,11 @@ impl<M: Clone + 'static> Ui<M> {
                 self.timers.push(Timer { raw, tag, due });
             }
         }
-        response.used
+        let used = response.used;
+        if let Some((by, menu)) = response.menu {
+            self.show_menu(menu, by.moved(inside.x(), inside.y()).intersect(inside));
+        }
+        used
     }
 
     pub(crate) fn tell(&mut self, raw: Raw, event: ViewEvent) -> bool {

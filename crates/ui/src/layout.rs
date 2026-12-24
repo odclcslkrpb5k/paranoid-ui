@@ -9,7 +9,12 @@ use crate::tree::{Raw, Tree};
 use crate::widget::{Grid, Kind, Look, Panel, ToggleStyle};
 
 /// Asks each node below `raw` how much room it wants. A hidden one wants none.
-pub(crate) fn measure<M>(tree: &mut Tree<M>, fonts: &mut Fonts, theme: &Theme, raw: Raw) -> Size {
+pub(crate) fn measure<M: 'static>(
+    tree: &mut Tree<M>,
+    fonts: &mut Fonts,
+    theme: &Theme,
+    raw: Raw,
+) -> Size {
     let children = visible(tree, raw);
     let Some(node) = tree.get_mut(raw).filter(|node| node.visible) else {
         return Size::default();
@@ -31,7 +36,7 @@ pub(crate) fn measure<M>(tree: &mut Tree<M>, fonts: &mut Fonts, theme: &Theme, r
             )
         }
         Kind::Picture(picture) => picture.image.size(),
-        Kind::View(host) => host.min,
+        Kind::View(host) => host.measure(fonts, theme),
         Kind::Button(button) => {
             let size = push(&button.text, button.icon.as_deref(), fonts, theme);
             // Nothing moves when it begins to wait for a hotkey.
@@ -195,7 +200,7 @@ fn arrange_grid<M>(
     damage
 }
 
-fn stack<M>(
+fn stack<M: 'static>(
     tree: &mut Tree<M>,
     fonts: &mut Fonts,
     theme: &Theme,

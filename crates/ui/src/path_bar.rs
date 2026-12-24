@@ -1,43 +1,22 @@
-//! The folders that lead to the one shown, each a button. What has no room is behind "…". It is the path
-//! bar of Quoin, without its menus and drops.
+//! A path as a row of buttons. It began as the path bar of Quoin.
 
+use std::fmt;
 use std::ops::Range;
-use std::path::{Path, PathBuf};
 
-use paranoid_ui_base::{Button as MouseButton, Edges, Key, Modifiers, Point, Rect};
+use paranoid_ui_base::{Button as MouseButton, DragOver, Edges, Key, Modifiers, Point, Rect};
 
-use super::text_of;
+use crate::drag::{Taking, Verdict};
+use crate::menu::{Menu, MenuItem};
 use crate::theme::Theme;
 use crate::view::{Context, Measure, Painter, Response, TextStyle, View, ViewEvent};
 
-/// For folders that there is no room for.
+/// For parts of the path that there is no room for.
 const MORE: &str = "\u{2026}";
 
-/// What the root is called, here and among the places.
-pub(super) const ROOT: &str = "File System";
-
-/// One folder of the bar.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct Crumb {
-    /// `None` for what is no folder: a click on it does nothing.
-    pub(super) path: Option<PathBuf>,
-    pub(super) label: String,
-}
-
-/// The folders down to `deep`: from home if it is in there, else from the root.
-pub(super) fn crumbs(deep: &Path, home: Option<&Path>) -> Vec<Crumb> {
-    let home = home.filter(|home| home.parent().is_some() && deep.starts_with(home));
-    let mut crumbs = Vec::new();
-    for path in deep.ancestors() {
-        let label = path.file_name().map_or_else(|| ROOT.to_owned(), text_of);
-        crumbs.push(Crumb { path: Some(path.to_owned()), label });
-        if Some(path) == home {
-            break;
-        }
-    }
-    crumbs.reverse();
-    crumbs
-}
+type OnChoose<V, M> = Box<dyn Fn(&V) -> M>;
+type OnMenu<V, M> = Box<dyn Fn(&V, Rect) -> M>;
+type Judge<V> = Box<dyn Fn(&V, &DragOver) -> Verdict>;
+type Take<V, M> = Box<dyn Fn(&V, &DragOver) -> Taking<M>>;
 
 /// Which of the buttons there is room for: `current` always, and then those nearest to it, first the
 /// folders that it is in. `more` is the width of a button for the rest, at either end.
@@ -63,17 +42,9 @@ fn fold(widths: &[i32], current: usize, room: i32, more: i32) -> Range<usize> {
     shown
 }
 
-/// What a click on a button asks for.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) enum PathDid {
-    Go(PathBuf),
-    /// Show these, which had no room, by this part of the bar.
-    More(Vec<Crumb>, Rect),
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Part {
-    Folder(usize),
+    Crumb(usize),
     /// Those that there is no room for.
     More(Range<usize>),
 }
@@ -85,46 +56,120 @@ struct Placed {
     rect: Rect,
 }
 
-pub(super) struct PathBar<M> {
-    crumbs: Vec<Crumb>,
-    /// Which of them is the folder shown.
+/// The way to a place, folders mostly, each a button with a value of the application's own. One of them is
+/// shown in the window, which need not be the last: leave those below it there after a step up, and
+/// the way back down is a click.
+///
+/// If there is no room for all, the one shown stays with those nearest to it, and a button "\u{2026}" at either end
+/// has a menu of the others.
+///
+/// ```ignore
+/// let path = PathBar::new()
+///     .on_choose(|place: &Place| Message::Go(place.clone()))
+///     .on_menu(|place, part| Message::Menu(place.clone(), part));
+/// let path = ui.add_view(row, path, Size::new(100, 0))?;
+/// // Whenever another place is shown:
+/// ui.update_view(path, |path| path.show(crumbs, current))?;
+/// // For `Message::Menu`:
+/// ui.open_menu_by(path, Some(part), menu)?;
+/// ```
+///
+/// Labels are shown as they are given. Characters in a file's name that do not show, or turn the rest around, are
+/// the application's to replace.
+pub struct PathBar<V, M> {
+    crumbs: Vec<(String, V)>,
+    /// Which of them is shown in the window.
     current: usize,
     placed: Vec<Placed>,
     /// The button that is held down.
     pressed: Option<usize>,
     /// The one that the keyboard is at.
     cursor: usize,
-    did: Box<dyn Fn(PathDid) -> M>,
+    /// The one that something is dragged over, and may be dropped on.
+    drop_on: Option<usize>,
+    on_choose: Option<OnChoose<V, M>>,
+    on_menu: Option<OnMenu<V, M>>,
+    drops: Option<(Judge<V>, Take<V, M>)>,
 }
 
-impl<M> PathBar<M> {
-    pub(super) fn new(did: impl Fn(PathDid) -> M + 'static) -> Self {
-        let did = Box::new(did);
-        Self { crumbs: Vec::new(), current: 0, placed: Vec::new(), pressed: None, cursor: 0, did }
+impl<V, M> fmt::Debug for PathBar<V, M> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PathBar").field("placed", &self.placed).finish_non_exhaustive()
+    }
+}
+
+impl<V, M> Default for PathBar<V, M> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<V, M> PathBar<V, M> {
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            crumbs: Vec::new(),
+            current: 0,
+            placed: Vec::new(),
+            pressed: None,
+            cursor: 0,
+            drop_on: None,
+            on_choose: None,
+            on_menu: None,
+            drops: None,
+        }
     }
 
-    /// Shows other folders.
-    pub(super) fn show(&mut self, crumbs: Vec<Crumb>, current: &Path) -> Response<M> {
-        let is_it = |crumb: &Crumb| crumb.path.as_deref() == Some(current);
-        self.current = crumbs.iter().position(is_it).unwrap_or(0);
+    /// The message when a part is clicked, chosen by the keyboard or in the menu of those without room.
+    #[must_use]
+    pub fn on_choose(mut self, message: impl Fn(&V) -> M + 'static) -> Self {
+        self.on_choose = Some(Box::new(message));
+        self
+    }
+
+    /// The message that asks for the menu of a part, by the right button or the menu key, with where its
+    /// button is: for `Ui::open_menu_by`.
+    #[must_use]
+    pub fn on_menu(mut self, message: impl Fn(&V, Rect) -> M + 'static) -> Self {
+        self.on_menu = Some(Box::new(message));
+        self
+    }
+
+    /// Takes drops on the parts. `judge` and `take` are `View::drag_over` and `View::dropped` for the part
+    /// that the pointer is over.
+    #[must_use]
+    pub fn takes(
+        mut self,
+        judge: impl Fn(&V, &DragOver) -> Verdict + 'static,
+        take: impl Fn(&V, &DragOver) -> Taking<M> + 'static,
+    ) -> Self {
+        self.drops = Some((Box::new(judge), Box::new(take)));
+        self
+    }
+
+    /// Shows another path: labels with their values, from the top down, and which of them is shown in the
+    /// window.
+    pub fn show(&mut self, crumbs: Vec<(String, V)>, current: usize) -> Response<M> {
+        self.current = current.min(crumbs.len().saturating_sub(1));
         self.crumbs = crumbs;
         self.pressed = None;
+        self.drop_on = None;
         Response::none().layout()
     }
 
-    /// The buttons' texts, with "[]" around the one of the folder that is shown.
-    #[cfg(test)]
-    pub(super) fn labels(&self) -> String {
+    /// The buttons' texts as they were laid out last, with "[]" around that of the part that is shown: for tests.
+    #[must_use]
+    pub fn labels(&self) -> Vec<String> {
         let label = |placed: &Placed| {
-            let is_current = placed.part == Part::Folder(self.current);
+            let is_current = placed.part == Part::Crumb(self.current);
             if is_current { format!("[{}]", placed.label) } else { placed.label.clone() }
         };
-        self.placed.iter().map(label).collect::<Vec<_>>().join(" ")
+        self.placed.iter().map(label).collect()
     }
 
-    /// Where a button is, by its text.
-    #[cfg(test)]
-    pub(super) fn place_of(&self, label: &str) -> Option<Rect> {
+    /// Where the button with this text is in the view: for tests.
+    #[must_use]
+    pub fn place_of(&self, label: &str) -> Option<Rect> {
         self.placed.iter().find(|placed| placed.label == label).map(|placed| placed.rect)
     }
 
@@ -132,19 +177,41 @@ impl<M> PathBar<M> {
         self.placed.iter().position(|placed| placed.rect.contains(at))
     }
 
+    /// The value of a button, if it is no `MORE`.
+    fn value(&self, at: usize) -> Option<&V> {
+        match self.placed.get(at)?.part {
+            Part::Crumb(crumb) => self.crumbs.get(crumb).map(|(_, value)| value),
+            Part::More(_) => None,
+        }
+    }
+
     /// Does what a click on a button does.
     fn choose(&self, at: usize) -> Response<M> {
-        let did = self.placed.get(at).and_then(|placed| match &placed.part {
-            Part::Folder(folder) => self.crumbs.get(*folder)?.path.clone().map(PathDid::Go),
-            Part::More(hidden) => {
-                let hidden = self.crumbs.get(hidden.clone())?;
-                Some(PathDid::More(hidden.to_vec(), placed.rect))
-            }
-        });
         let answer = Response::none().redraw();
-        match did {
-            Some(did) => answer.message((self.did)(did)),
-            None => answer,
+        let (Some(placed), Some(on_choose)) = (self.placed.get(at), &self.on_choose) else {
+            return answer;
+        };
+        match &placed.part {
+            Part::Crumb(crumb) => match self.crumbs.get(*crumb) {
+                Some((_, value)) => answer.message(on_choose(value)),
+                None => answer,
+            },
+            Part::More(hidden) => {
+                let hidden = self.crumbs.get(hidden.clone()).unwrap_or_default();
+                let items =
+                    hidden.iter().map(|(label, value)| MenuItem::new(&**label, on_choose(value)));
+                answer.menu(placed.rect, items.fold(Menu::new(), Menu::item))
+            }
+        }
+    }
+
+    fn menu(&self, at: usize) -> Response<M> {
+        let asked = self.placed.get(at).zip(self.value(at)).zip(self.on_menu.as_ref());
+        match asked {
+            Some(((placed, value), message)) => {
+                Response::none().message(message(value, placed.rect))
+            }
+            None => Response::none(),
         }
     }
 
@@ -157,6 +224,8 @@ impl<M> PathBar<M> {
             Key::Left => self.cursor = self.cursor.saturating_sub(1),
             Key::Right => self.cursor = self.cursor.saturating_add(1).min(last),
             Key::Enter | Key::Char(' ') => return self.choose(self.cursor),
+            Key::Menu if self.on_menu.is_some() => return self.menu(self.cursor),
+            Key::F(10) if held.shift && self.on_menu.is_some() => return self.menu(self.cursor),
             Key::Tab
             | Key::Escape
             | Key::Backspace
@@ -180,18 +249,18 @@ fn edge(theme: &Theme) -> i32 {
     i32::from(theme.padding).saturating_add(theme.bevel.into())
 }
 
-impl<M: 'static> View<M> for PathBar<M> {
+impl<V: 'static, M: 'static> View<M> for PathBar<V, M> {
     fn layout(&mut self, cx: &Context<'_>, text: &mut Measure<'_>) -> Response<M> {
         let around = edge(cx.theme).saturating_mul(2);
         let mut width = |label: &str| text.width(TextStyle::Bold, label).saturating_add(around);
         let more = width(MORE);
-        let widths: Vec<i32> = self.crumbs.iter().map(|crumb| width(&crumb.label)).collect();
+        let widths: Vec<i32> = self.crumbs.iter().map(|(label, _)| width(label)).collect();
         let shown = fold(&widths, self.current, cx.size.w(), more);
         let mut parts = Vec::new();
         if shown.start > 0 {
             parts.push(Part::More(0..shown.start));
         }
-        parts.extend(shown.clone().map(Part::Folder));
+        parts.extend(shown.clone().map(Part::Crumb));
         if shown.end < widths.len() {
             parts.push(Part::More(shown.end..widths.len()));
         }
@@ -203,8 +272,8 @@ impl<M: 'static> View<M> for PathBar<M> {
         for part in parts {
             let (label, wants) = match &part {
                 Part::More(_) => (MORE.to_owned(), more),
-                Part::Folder(at) => {
-                    let label = self.crumbs.get(*at).map_or("", |crumb| &crumb.label);
+                Part::Crumb(at) => {
+                    let label = self.crumbs.get(*at).map_or("", |(label, _)| label);
                     let wants = widths.get(*at).copied().unwrap_or(0).min(most);
                     let room = wants.saturating_sub(around);
                     (text.shorten(TextStyle::Bold, label, room), wants)
@@ -213,7 +282,7 @@ impl<M: 'static> View<M> for PathBar<M> {
             self.placed.push(Placed { part, label, rect: Rect::new(left, 0, wants, cx.size.h()) });
             left = left.saturating_add(wants);
         }
-        let current = |placed: &Placed| placed.part == Part::Folder(self.current);
+        let current = |placed: &Placed| placed.part == Part::Crumb(self.current);
         self.cursor = self.placed.iter().position(current).unwrap_or(0);
         Response::none()
     }
@@ -224,6 +293,9 @@ impl<M: 'static> View<M> for PathBar<M> {
                 self.pressed = self.at(at);
                 self.cursor = self.pressed.unwrap_or(self.cursor);
                 Response::none().redraw()
+            }
+            ViewEvent::Pressed { at, button: MouseButton::Right, .. } => {
+                self.at(at).map_or_else(Response::none, |at| self.menu(at))
             }
             ViewEvent::Released { at, button: MouseButton::Left } => {
                 let pressed = self.pressed.take();
@@ -247,14 +319,49 @@ impl<M: 'static> View<M> for PathBar<M> {
         }
     }
 
+    fn height(&self, theme: &Theme, text: &mut Measure<'_>) -> i32 {
+        text.line_height(TextStyle::Bold).saturating_add(edge(theme).saturating_mul(2))
+    }
+
+    /// All of a label that had to be shortened.
+    fn tip(&self, at: Point) -> Option<(Rect, String)> {
+        let placed = self.placed.get(self.at(at)?)?;
+        let Part::Crumb(crumb) = placed.part else {
+            return None;
+        };
+        let (label, _) = self.crumbs.get(crumb)?;
+        (*label != placed.label).then(|| (placed.rect, label.clone()))
+    }
+
+    fn drag_over(&mut self, _cx: &Context<'_>, over: Option<&DragOver>) -> (Verdict, Response<M>) {
+        let at = over.and_then(|over| self.at(over.at));
+        let judged = over
+            .zip(at)
+            .zip(self.drops.as_ref())
+            .and_then(|((over, at), (judge, _))| self.value(at).map(|value| judge(value, over)));
+        let verdict = judged.unwrap_or(Verdict::No);
+        self.drop_on = at.filter(|_| verdict != Verdict::No);
+        (verdict, Response::none().redraw())
+    }
+
+    fn dropped(&mut self, _cx: &Context<'_>, over: &DragOver) -> Taking<M> {
+        let value = self.at(over.at).and_then(|at| self.value(at));
+        match value.zip(self.drops.as_ref()) {
+            Some((value, (_, take))) => take(value, over),
+            None => Taking::none(),
+        }
+    }
+
     fn paint(&self, cx: &Context<'_>, painter: &mut Painter<'_>) {
         let theme = cx.theme;
         painter.fill(Rect::of(cx.size), theme.face);
         for (at, placed) in self.placed.iter().enumerate() {
             let is_held = self.pressed == Some(at)
                 && cx.pointer.is_some_and(|pointer| placed.rect.contains(pointer));
-            let is_current = placed.part == Part::Folder(self.current);
-            let (fill, ink) = if is_held {
+            let is_current = placed.part == Part::Crumb(self.current);
+            let (fill, ink) = if self.drop_on == Some(at) {
+                (theme.drop_target, theme.text_on_drop_target)
+            } else if is_held {
                 (theme.active, theme.text_on_active)
             } else if is_current {
                 (theme.field, theme.text_on_field)
@@ -282,19 +389,6 @@ impl<M: 'static> View<M> for PathBar<M> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn it_starts_at_home_or_at_the_root() {
-        let labels = |deep: &str, home: &str| {
-            let crumbs = crumbs(Path::new(deep), Some(Path::new(home)));
-            crumbs.into_iter().map(|crumb| crumb.label).collect::<Vec<_>>().join("|")
-        };
-        assert_eq!(labels("/home/me/a/b", "/home/me"), "me|a|b");
-        assert_eq!(labels("/home/me", "/home/me"), "me");
-        assert_eq!(labels("/home/me2/a", "/home/me"), "File System|home|me2|a");
-        assert_eq!(labels("/home/me", "/"), "File System|home|me");
-        assert_eq!(labels("/", "/home/me"), "File System");
-    }
 
     #[test]
     fn it_keeps_what_is_nearest_to_the_current_folder() {

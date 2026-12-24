@@ -106,6 +106,8 @@ plant_layout_drawn_as_it_likes() { sed -i 's/let advances = self.advances.get(ru
 plant_places_listed_twice() { sed -i 's/            if !places.iter().any(is_it) {/            if places.is_empty() || !places.iter().all(is_it) {/' crates/ui/src/files/records.rs; }
 plant_path_forgets_the_way_back() { sed -i 's/        if !self.deep.starts_with(folder) {/        if self.deep != *folder {/' crates/ui/src/files.rs; }
 plant_telltale_stays() { sed -i 's/    if read.is_ok() \&\& start == HEAD_OF_TELLTALE {/    if read.is_err() \&\& start == HEAD_OF_TELLTALE {/' crates/ui/src/remembered.rs; }
+plant_path_drops_on_what_it_may_not() { sed -i 's/        self.drop_on = at.filter(|_| verdict != Verdict::No);/        self.drop_on = at.filter(|_| over.is_some());/' crates/ui/src/path_bar.rs; }
+plant_view_height_ignored() { sed -i 's/self.min.h().max(height)/self.min.h().min(height)/' crates/ui/src/host.rs; }
 plant_popup_keys_go_astray() { sed -i 's/let is_held = self.grab(id, Shared { mouse: true, keys: false })?;/let is_held = self.grab(id, Shared { mouse: true, keys: true })?;/' "$window"; }
 plant_window_stays_too_small() { sed -i 's/fixed.unwrap_or_else(|| now.max(min))/fixed.unwrap_or_else(|| now.max(now))/' "$window"; }
 plant_number_past_its_range() { sed -i 's/number.value = to.clamp(number.least, number.most);/number.value = to.clamp(number.least, number.most.max(9999));/' crates/ui/src/number.rs; }

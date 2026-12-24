@@ -30,6 +30,7 @@ paranoid-ui::forms 11
 paranoid-ui::hotkey 4
 paranoid-ui::launch 3
 paranoid-ui::menu 16
+paranoid-ui::path 6
 paranoid-ui::program 16
 paranoid-ui::rich 2
 paranoid-ui::select 8

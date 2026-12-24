@@ -11,8 +11,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use paranoid_xml::{Kind, Options, Reader};
 
-use super::path_bar::ROOT;
-use super::text_of;
+use super::{ROOT, text_of};
 use crate::store;
 
 /// Bounds on what is read. Thousands of recent files take some 2 MB.

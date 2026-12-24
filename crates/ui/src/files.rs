@@ -13,21 +13,19 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use paranoid_ui_base::{Image, Key, Modifiers, Rect, Size};
+use paranoid_ui_base::{Image, Key, Modifiers, Size};
 use paranoid_ui_image::ImageFile;
 
-use self::path_bar::{Crumb, PathBar, PathDid, crumbs};
 use self::records::{By, Habit, Place, Records};
 use crate::dialog::Dialog;
 use crate::drawings::DrawingFonts;
 use crate::list::{List, ListRow};
-use crate::menu::{Menu, MenuItem};
+use crate::path_bar::PathBar;
 use crate::program::{KeepAlive, Program, Window, WindowId};
 use crate::tree::{Id, UiError};
 use crate::ui::Ui;
 use crate::widget::{Button, Column, Entry, Label, Panel, Picture, Row, Toggle};
 
-mod path_bar;
 mod records;
 
 /// The most files of one folder that are listed. No person looks through more, and memory is finite.
@@ -37,7 +35,7 @@ const MAX_ENTRIES: usize = 100_000;
 const SIZE: Size = Size::new(760, 480);
 const LIST: Size = Size::new(340, 160);
 const PLACES: Size = Size::new(140, 160);
-const PATH: Size = Size::new(100, 1);
+const PATH: Size = Size::new(100, 0);
 const PREVIEW: Size = Size::new(180, 180);
 
 /// A larger file gets no preview: it would only be read for that.
@@ -152,7 +150,7 @@ enum Step {
     /// Sort by the next thing.
     Sort,
     /// Something in the path was clicked.
-    Path(PathDid),
+    Path(Option<PathBuf>),
     /// A place was clicked.
     Go(usize),
     /// Add this folder to the bookmarks, or take it away.
@@ -237,7 +235,7 @@ enum Found {
 }
 
 struct Handles<M> {
-    path: Id<PathBar<M>>,
+    path: Id<PathBar<Option<PathBuf>, M>>,
     list: Id<List<M>>,
     name: Id<Entry<M>>,
     hidden: Id<Toggle<M>>,
@@ -374,7 +372,11 @@ impl FileRequest {
         let root = ui.root();
         let row = ui.add(root, Row::new())?;
         let did = event.clone();
-        let path = ui.add_view(row, PathBar::new(move |what| did(Step::Path(what))), PATH)?;
+        let path = ui.add_view(
+            row,
+            PathBar::new().on_choose(move |to| did(Step::Path(Option::clone(to)))),
+            PATH,
+        )?;
         if matches!(self.purpose, Purpose::Save | Purpose::Folder) {
             ui.add(row, Button::new("New Folder", event(Step::NewFolder)).letter('w'))?;
         }
@@ -542,12 +544,11 @@ impl<M: Clone + Send + 'static> FileDialog<M> {
                 self.sift(ui)?;
                 self.keep_habit(program, None);
             }
-            Step::Path(PathDid::Go(folder)) => {
+            Step::Path(Some(folder)) => {
                 // The next Enter is for a file, and not for this button again.
                 ui.focus(self.handles.list)?;
                 self.read(program, folder)?;
             }
-            Step::Path(PathDid::More(hidden, by)) => self.show_hidden(ui, hidden, by)?,
             Step::Go(place) => self.go(program, place)?,
             Step::Bookmark => self.bookmark(program)?,
             Step::NewFolder => self.ask_for_name(program)?,
@@ -595,7 +596,8 @@ impl<M: Clone + Send + 'static> FileDialog<M> {
                     return Ok(self.save(program, path, true));
                 }
             }
-            Step::Read(..) | Step::Looked(..) | Step::Closed => {}
+            // The files used lately are in no folder.
+            Step::Path(None) | Step::Read(..) | Step::Looked(..) | Step::Closed => {}
         }
         Ok(FileAnswer::Waiting)
     }
@@ -606,17 +608,6 @@ impl<M: Clone + Send + 'static> FileDialog<M> {
         ui.set_tip(self.handles.sort, tip)
     }
 
-    /// A menu of the folders that the path has no room for.
-    fn show_hidden(&self, ui: &mut Ui<M>, hidden: Vec<Crumb>, by: Rect) -> Result<(), UiError> {
-        let item = |crumb: Crumb| {
-            let step = Step::Path(PathDid::Go(crumb.path?));
-            let message = (self.wrap)(FileEvent { dialog: self.number, step });
-            Some(MenuItem::new(crumb.label, message))
-        };
-        let menu = hidden.into_iter().filter_map(item).fold(Menu::new(), Menu::item);
-        ui.open_menu_by(self.handles.path, Some(by), menu)
-    }
-
     /// The path to the folder shown, and on to where the user was.
     fn show_path(&mut self, ui: &mut Ui<M>) -> Result<(), UiError> {
         let folder = &self.listing.folder;
@@ -624,11 +615,13 @@ impl<M: Clone + Send + 'static> FileDialog<M> {
             self.deep.clone_from(folder);
         }
         let shown = if self.listing.is_recent {
-            vec![Crumb { path: None, label: RECENT.to_owned() }]
+            vec![(RECENT.to_owned(), None)]
         } else {
             crumbs(&self.deep, self.records.home.as_deref())
         };
-        ui.update_view(self.handles.path, |path| path.show(shown, folder))
+        let is_it = |(_, path): &(String, Option<PathBuf>)| path.as_ref() == Some(folder);
+        let current = shown.iter().position(is_it).unwrap_or(0);
+        ui.update_view(self.handles.path, |path| path.show(shown, current))
     }
 
     /// Has a thread do something, and send what comes of it. Only the last thing asked counts.
@@ -1088,6 +1081,24 @@ impl<M: Clone + Send + 'static> FileDialog<M> {
         program.close(self.window);
         FileAnswer::Save { path, replaces }
     }
+}
+
+/// What the root is called, in the path and among the places.
+const ROOT: &str = "File System";
+
+/// The folders down to `deep`: from home if it is in there, else from the root.
+fn crumbs(deep: &Path, home: Option<&Path>) -> Vec<(String, Option<PathBuf>)> {
+    let home = home.filter(|home| home.parent().is_some() && deep.starts_with(home));
+    let mut crumbs = Vec::new();
+    for path in deep.ancestors() {
+        let label = path.file_name().map_or_else(|| ROOT.to_owned(), text_of);
+        crumbs.push((label, Some(path.to_owned())));
+        if Some(path) == home {
+            break;
+        }
+    }
+    crumbs.reverse();
+    crumbs
 }
 
 /// What the files used lately are called.

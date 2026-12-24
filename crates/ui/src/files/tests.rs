@@ -438,7 +438,7 @@ fn path(desk: &mut Desk, width: i32) -> String {
     let dialog = desk.app.dialog.as_ref().unwrap();
     let ui = desk.program.window(dialog.window).unwrap();
     ui.layout(Size::new(width, SIZE.h()));
-    ui.view(dialog.handles.path).unwrap().labels()
+    ui.view(dialog.handles.path).unwrap().labels().join(" ")
 }
 
 /// Clicks a button of the path, as it was laid out last.
@@ -456,6 +456,19 @@ fn click_path(desk: &mut Desk, label: &str) {
     {
         desk.program.event(&mut desk.app, window, event, None).unwrap();
     }
+}
+
+#[test]
+fn the_path_starts_at_home_or_at_the_root() {
+    let labels = |deep: &str, home: &str| {
+        let crumbs = crumbs(Path::new(deep), Some(Path::new(home)));
+        crumbs.into_iter().map(|(label, _)| label).collect::<Vec<_>>().join("|")
+    };
+    assert_eq!(labels("/home/me/a/b", "/home/me"), "me|a|b");
+    assert_eq!(labels("/home/me", "/home/me"), "me");
+    assert_eq!(labels("/home/me2/a", "/home/me"), "File System|home|me2|a");
+    assert_eq!(labels("/home/me", "/"), "File System|home|me");
+    assert_eq!(labels("/", "/home/me"), "File System");
 }
 
 #[test]

@@ -23,7 +23,14 @@ to draw again, everything to draw again, a new layout, timers, a bell.
   all of them before the next event is given to anyone.
 - **`ui.update_view(id, |view| ...)`** does only what its response says. An icon that arrived is
   `Response::none().redraw_only(cell)`: nothing is measured or laid out.
+- **`menu(part, menu)`** opens a menu by a part of the view, without a message to ask for it.
 - **`unused()`** passes a key on to the application's `on_key`.
+
+## The path bar
+
+`PathBar` is such a view, ready made: the way to a place as a row of buttons, as in Quoin and in the file dialogs. The
+values behind the buttons are the application's own, and labels are shown as they are given. Its documentation
+has an example.
 
 ## Layout and scrolling
 
@@ -36,6 +43,7 @@ to draw again, everything to draw again, a new layout, timers, a bell.
 - **Do not write down a new scroll position in `layout`.** The first call may see more room than there
   will be. Keep what the position means (an item, and how far into it), work out the number in
   `scroll`, and change it only in `event`.
+- **`height`** may say the least height, if that follows from the fonts, for a view that is a single line.
 - **Widths may be kept** as long as `text.generation()` stays the same.
 - **The view owns the position.** The scrollbar is a picture of `scroll()`, and moving it sends
   `ScrollTo`. Its lengths are `i64`. The axis may change while running, and the bar moves with it.

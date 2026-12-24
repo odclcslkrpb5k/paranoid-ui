@@ -15,6 +15,7 @@ mod list;
 mod menu;
 mod number;
 mod paint;
+mod path_bar;
 mod program;
 mod record;
 mod remembered;
@@ -49,6 +50,7 @@ pub use paranoid_ui_image::{
     Format as ImageFormat, ImageError, ImageFile, NoFonts, ReadImage, from_png,
 };
 pub use paranoid_ui_text::{Align, Family, Layout, Mark, RichText, TextFace, TextSize};
+pub use path_bar::PathBar;
 pub use program::{
     App, Ended, KeepAlive, Moment, Opening, Order, Program, Proxy, Window, WindowId,
 };

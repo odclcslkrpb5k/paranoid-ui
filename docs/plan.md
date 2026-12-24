@@ -135,11 +135,16 @@ A program made with this toolkit, in a browser. To be explored once the projects
   calls. `Program` can be driven from outside already, as the tests do.
 - **Differently there:** fonts come with the page (`Fonts::from_files`), windows and popups are parts of it, nothing works on
   a thread, and the file dialogs, the tray, drops of other programs and hotkeys have no meaning or are the browser's.
-- **Missing first:** the output's scale, which Wayland needs as well.
+- **Missing first:** the output's scale, as below.
 - **Costs:** the glue to JavaScript is generated `unsafe` code, to be kept in that one crate. A panic in the font parser is
   contained here, and most likely ends the program there. To a browser the page is a picture: no screen reader, no
   search, no keyboard of a telephone.
 - **First step:** the gallery in a browser, to see how it feels and measure a frame.
+
+## Scaling the output, a stretch goal
+
+Everything is drawn in the pixels of the screen, for some 100 to the inch. The owner has no screen that needs more
+(four of 27 inches, 2560x1440 each) and finds the controls right as they are (2026-12-24). Wayland and a browser will need it.
 
 ## Known gaps
 

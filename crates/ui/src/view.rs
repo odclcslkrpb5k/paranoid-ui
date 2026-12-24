@@ -12,6 +12,7 @@ use paranoid_ui_text::{Font, Layout, RichText};
 
 use crate::drag::{Drag, Taking, Verdict};
 use crate::fonts::{Fonts, Typefaces};
+use crate::menu::Menu;
 use crate::theme::Theme;
 
 /// What an application draws itself. It is given all it may use, so a test needs no display.
@@ -20,6 +21,12 @@ pub trait View<M>: Any {
     /// everything is. It may be called twice in a row, the second time with less room beside a
     /// scrollbar, so it must not write down a new scroll position.
     fn layout(&mut self, cx: &Context<'_>, text: &mut Measure<'_>) -> Response<M>;
+
+    /// The least height of the whole view, with its edge, if that follows from the fonts. What `add_view` was
+    /// told counts where it is more.
+    fn height(&self, _theme: &Theme, _text: &mut Measure<'_>) -> i32 {
+        0
+    }
 
     /// What the scrollbar shows. Asked after each call to `layout` and `event`.
     fn scroll(&self) -> Scroll {
@@ -193,6 +200,7 @@ pub struct Response<M> {
     pub(crate) timers: Vec<(u32, Option<Duration>)>,
     pub(crate) bell: bool,
     pub(crate) drag: Option<Drag<M>>,
+    pub(crate) menu: Option<(Rect, Menu<M>)>,
 }
 
 impl<M> fmt::Debug for Response<M> {
@@ -214,6 +222,7 @@ impl<M> Response<M> {
             timers: Vec::new(),
             bell: false,
             drag: None,
+            menu: None,
         }
     }
 
@@ -228,6 +237,12 @@ impl<M> Response<M> {
     /// press is over then. The messages of this response are handled before anything moves.
     pub fn drag(mut self, drag: Drag<M>) -> Self {
         self.drag = Some(drag);
+        self
+    }
+
+    /// Opens a menu by a part of the view, after this event.
+    pub fn menu(mut self, by: Rect, menu: Menu<M>) -> Self {
+        self.menu = Some((by, menu));
         self
     }
 
