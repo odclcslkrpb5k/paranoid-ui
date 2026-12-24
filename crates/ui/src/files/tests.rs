@@ -6,7 +6,7 @@ use std::os::unix::net::UnixListener;
 use std::sync::atomic::AtomicU32;
 use std::time::{Duration, Instant};
 
-use paranoid_ui_base::{Button as MouseButton, Event, Point};
+use paranoid_ui_base::{Button as MouseButton, Canvas, Event, Point};
 use paranoid_ui_text::TextSize;
 
 use super::*;
@@ -433,6 +433,114 @@ fn send(desk: &Desk, step: Step) {
     desk.program.proxy().send(FileEvent { dialog, step }).unwrap();
 }
 
+/// Lays the dialog out as wide as this, and says what its path shows.
+fn path(desk: &mut Desk, width: i32) -> String {
+    let dialog = desk.app.dialog.as_ref().unwrap();
+    let ui = desk.program.window(dialog.window).unwrap();
+    ui.layout(Size::new(width, SIZE.h()));
+    ui.view(dialog.handles.path).unwrap().labels()
+}
+
+/// Clicks a button of the path, as it was laid out last.
+fn click_path(desk: &mut Desk, label: &str) {
+    let dialog = desk.app.dialog.as_ref().unwrap();
+    let window = dialog.window;
+    let ui = desk.program.window(window).unwrap();
+    let bar = ui.rect(dialog.handles.path).unwrap();
+    let part = ui.view(dialog.handles.path).unwrap().place_of(label).unwrap();
+    let part = part.moved(bar.x(), bar.y());
+    assert!(part.h() > 15, "as high as the buttons beside it");
+    let at = Point::new(part.center(0), part.middle(0));
+    for event in
+        [Event::Pressed(at, MouseButton::Left, PLAIN, 0), Event::Released(at, MouseButton::Left)]
+    {
+        desk.program.event(&mut desk.app, window, event, None).unwrap();
+    }
+}
+
+#[test]
+fn the_path_goes_up_and_down_again() {
+    let home = folder();
+    let name = home.0.file_name().unwrap().to_str().unwrap().to_owned();
+    let deep = home.0.join("sub/deep");
+    let mut desk = Desk::of(FileRequest::open().folder(&deep), user(&home));
+    assert_eq!(path(&mut desk, 900), format!("{name} sub [deep]"));
+    click_path(&mut desk, "sub");
+    desk.wait_to_see("deep/* inner.md||");
+    assert_eq!(path(&mut desk, 900), format!("{name} [sub] deep"), "the way back stays");
+    click_path(&mut desk, "deep");
+    desk.wait_to_see("||");
+    // Elsewhere it is another path.
+    click_path(&mut desk, &name);
+    desk.wait_to_see("sub/* Zoo/ A.MD b.md c.txt||");
+    desk.key(Key::Down, PLAIN);
+    desk.keys("\n");
+    desk.wait_to_see("||");
+    assert_eq!(path(&mut desk, 900), format!("{name} [Zoo]"));
+    // The files used lately are in no folder.
+    go(&desk, 0);
+    desk.wait_for(|desk| desk.app.dialog.as_ref().unwrap().listing.is_recent);
+    assert_eq!(path(&mut desk, 900), "[Recent Files]");
+    click_path(&mut desk, "Recent Files");
+    assert_eq!(path(&mut desk, 900), "[Recent Files]");
+}
+
+#[test]
+fn folders_that_the_path_has_no_room_for_are_in_a_menu() {
+    let home = folder();
+    let deep = home.0.join("sub/deep");
+    let mut desk = Desk::of(FileRequest::open().folder(&deep), user(&home));
+    let widths = (300..900).rev().step_by(10);
+    let mut paths = widths.map(|width| path(&mut desk, width));
+    let cut = paths.find(|path| path.starts_with('\u{2026}')).unwrap();
+    assert!(cut.ends_with("[deep]"), "{cut}");
+    click_path(&mut desk, "\u{2026}");
+    // The first in it is home.
+    desk.key(Key::Down, PLAIN);
+    desk.keys("\n");
+    desk.wait_to_see("sub/* Zoo/ A.MD b.md c.txt||");
+}
+
+#[test]
+fn a_place_that_is_there_anyway_needs_no_bookmark() {
+    let home = folder();
+    let can = |desk: &mut Desk| {
+        let dialog = desk.app.dialog.as_ref().unwrap();
+        let ui = desk.program.window(dialog.window).unwrap();
+        ui.tree.get(dialog.handles.bookmark.raw).unwrap().enabled
+    };
+    let mut desk = Desk::of(FileRequest::open().folder(&home.0), user(&home));
+    assert!(!can(&mut desk), "home");
+    desk.keys("\n");
+    desk.wait_to_see("deep/* inner.md||");
+    assert!(can(&mut desk));
+}
+
+#[test]
+fn a_place_is_lit_only_while_it_is_the_one_shown() {
+    let home = folder();
+    let mut desk = Desk::of(FileRequest::choose_folder().folder(&home.0), user(&home));
+    let is_lit = |desk: &mut Desk| {
+        let places = desk.app.dialog.as_ref().unwrap().handles.places;
+        let top = desk.top();
+        let ui = desk.program.window(top).unwrap();
+        ui.layout(SIZE);
+        let first = ui.rect(places).unwrap();
+        let mut canvas = Canvas::new(SIZE).unwrap();
+        ui.paint(&mut canvas);
+        let color = canvas.pixel(first.right() - 8, first.y() + 8).unwrap();
+        assert!([CLASSIC.view, CLASSIC.selected_inactive].contains(&color), "{color:?}");
+        color == CLASSIC.selected_inactive
+    };
+    assert!(is_lit(&mut desk), "home");
+    desk.keys("\n");
+    desk.wait_to_see("deep/*||");
+    assert!(!is_lit(&mut desk));
+    desk.key(Key::Backspace, PLAIN);
+    desk.wait_to_see("sub/* Zoo/||");
+    assert!(is_lit(&mut desk));
+}
+
 /// Goes to a place by its number, as a click does.
 fn go(desk: &Desk, place: usize) {
     send(desk, Step::Go(place));
@@ -456,22 +564,28 @@ fn files_are_sorted_as_wished_and_folders_stay_first() {
     let mut desk = Desk::of(request(), user(&home));
     desk.key(Key::End, PLAIN);
     assert_eq!(desk.rows(), "sub/ Zoo/ A.MD b.md c.txt*||");
-    click(&mut desk, |handles| handles.by[1]);
-    assert_eq!(desk.rows(), "sub/ Zoo/ A.MD b.md c.txt*||", "the largest first");
-    click(&mut desk, |handles| handles.by[2]);
+    click(&mut desk, |handles| handles.sort);
     assert!(desk.rows().ends_with("b.md c.txt* A.MD||"), "the newest first, and the same selected");
     let date = |desk: &Desk| {
         let dialog = desk.app.dialog.as_ref().unwrap();
         dialog.item(4).unwrap().date.clone()
     };
     assert!(date(&desk).starts_with("1970-01-0"), "{}", date(&desk));
-    click(&mut desk, |handles| handles.reversed);
-    assert!(desk.rows().ends_with("A.MD c.txt* b.md||"));
+    click(&mut desk, |handles| handles.sort);
+    assert_eq!(desk.rows(), "sub/ Zoo/ A.MD b.md c.txt*||", "the largest first");
+    let label = |desk: &mut Desk| {
+        let dialog = desk.app.dialog.as_ref().unwrap();
+        let ui = desk.program.window(dialog.window).unwrap();
+        ui.get(dialog.handles.sort).unwrap().text.clone()
+    };
+    assert_eq!(label(&mut desk), "\u{2193}Size");
     // The next dialog of this program is as this one was left.
     let user = desk.user.clone();
-    desk.wait_for(|_| user.habit().is_reversed);
+    desk.wait_for(|_| user.habit().by == By::Size);
     let mut desk = Desk::of(request(), user);
-    assert!(desk.rows().ends_with("A.MD c.txt b.md||"), "{}", desk.rows());
+    assert_eq!(label(&mut desk), "\u{2193}Size");
+    click(&mut desk, |handles| handles.sort);
+    assert_eq!(label(&mut desk), "\u{2191}Name");
 }
 
 #[test]
@@ -510,7 +624,7 @@ fn a_private_request_leaves_nothing_behind() {
     let folder = folder();
     let home = Folder::new();
     let mut desk = Desk::of(opening(&folder).private(), user(&home));
-    click(&mut desk, |handles| handles.reversed);
+    click(&mut desk, |handles| handles.sort);
     desk.keys("b.md\n");
     assert_eq!(desk.answer(), FileAnswer::Open(vec![folder.0.join("b.md")]));
     // Far longer than writing takes.

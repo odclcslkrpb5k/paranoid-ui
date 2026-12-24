@@ -11,6 +11,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use paranoid_xml::{Kind, Options, Reader};
 
+use super::path_bar::ROOT;
 use super::text_of;
 use crate::store;
 
@@ -50,12 +51,21 @@ pub(super) enum Place {
 pub(super) enum By {
     #[default]
     Name,
-    Size,
     Changed,
+    Size,
 }
 
 impl By {
-    pub(super) const ALL: [Self; 3] = [Self::Name, Self::Size, Self::Changed];
+    pub(super) const ALL: [Self; 3] = [Self::Name, Self::Changed, Self::Size];
+
+    /// What a click on the button makes of it: the next, and after the last the first.
+    pub(super) const fn next(self) -> Self {
+        match self {
+            Self::Name => Self::Changed,
+            Self::Changed => Self::Size,
+            Self::Size => Self::Name,
+        }
+    }
 
     const fn word(self) -> &'static str {
         match self {
@@ -71,7 +81,6 @@ impl By {
 pub(super) struct Habit {
     pub(super) folder: Option<PathBuf>,
     pub(super) by: By,
-    pub(super) is_reversed: bool,
 }
 
 /// Where the files are that all this is kept in.
@@ -111,8 +120,8 @@ impl Records {
         }
     }
 
-    /// Everything to go to: files used lately, home and the folders in it, the disks, and the bookmarks.
-    /// None of them is looked at: one on a network could take minutes.
+    /// Everything to go to: files used lately, home and the folders in it, the disks, and the bookmarks,
+    /// each once. None of them is looked at: one on a network could take minutes.
     pub(super) fn places(&self, with_recent: bool) -> Vec<Place> {
         let mut places = Vec::new();
         if with_recent {
@@ -128,15 +137,23 @@ impl Records {
         };
         places.extend(self.home.clone().map(|home| folder("Home", home, false)));
         places.extend(self.standard().into_iter().map(|path| folder("", path, false)));
-        places.push(folder("File System", PathBuf::from("/"), false));
+        places.push(folder(ROOT, PathBuf::from("/"), false));
         let mounts = store::read(&self.mounts, MAX_BOOKMARKS).unwrap_or_default();
         places.extend(disks(&mounts).into_iter().map(|path| folder("", path, false)));
         let bookmarks = self.bookmarks().and_then(|file| store::read(&file, MAX_BOOKMARKS).ok());
         let bookmarks = bookmarks.unwrap_or_default();
-        places.extend(bookmarks.lines().filter_map(|line| {
+        // Many desktops write the standard folders there too.
+        for line in bookmarks.lines() {
             let (uri, label) = line.split_once(' ').unwrap_or((line, ""));
-            Some(folder(label.trim(), path_of(uri)?, true))
-        }));
+            let Some(path) = path_of(uri) else {
+                continue;
+            };
+            let is_it =
+                |place: &Place| matches!(place, Place::Folder { path: old, .. } if *old == path);
+            if !places.iter().any(is_it) {
+                places.push(folder(label.trim(), path, true));
+            }
+        }
         places
     }
 
@@ -254,7 +271,6 @@ impl Records {
                     habit.by =
                         By::ALL.into_iter().find(|by| by.word() == value).unwrap_or_default();
                 }
-                "reversed" => habit.is_reversed = value == "true",
                 _ => {}
             }
         }
@@ -263,7 +279,7 @@ impl Records {
 
     pub(super) fn keep_habit(&self, habit: &Habit) -> std::io::Result<()> {
         let file = self.habits().ok_or(ErrorKind::NotFound)?;
-        let mut text = format!("sort={}\nreversed={}\n", habit.by.word(), habit.is_reversed);
+        let mut text = format!("sort={}\n", habit.by.word());
         if let Some(folder) = &habit.folder {
             text.extend(["folder=", &uri_of(folder), "\n"]);
         }

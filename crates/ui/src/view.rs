@@ -367,7 +367,7 @@ impl Painter<'_> {
         self.canvas.clip().moved(back.x, back.y)
     }
 
-    const fn placed(&self, rect: Rect) -> Rect {
+    pub(crate) const fn placed(&self, rect: Rect) -> Rect {
         rect.moved(self.origin.x, self.origin.y)
     }
 

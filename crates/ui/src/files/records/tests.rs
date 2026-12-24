@@ -40,7 +40,8 @@ fn places_are_those_of_the_desktop() {
                 XDG_VIDEOS_DIR=\"$HOME/\"\nXDG_DOWNLOAD_DIR=Downloads\n";
     fs::write(config.join("user-dirs.dirs"), dirs).unwrap();
     fs::create_dir(config.join("gtk-3.0")).unwrap();
-    let bookmarks = "file:///srv/a%20b\nfile:///srv/c My c\nsftp://host/d\nnonsense\nfile:///%zz\n";
+    let bookmarks = "file:///srv/a%20b\nfile:///srv/c My c\nsftp://host/d\nnonsense\nfile:///%zz\n\
+                     file:///srv/music/ Songs\nfile:///srv/c Again\nfile:///mnt\n";
     fs::write(config.join("gtk-3.0/bookmarks"), bookmarks).unwrap();
     let mounts = "22 28 0:21 / /proc rw - proc proc rw\n30 28 8:1 / /media/me/USB\\040STICK rw - vfat x rw\n\
                   31 28 8:2 / /mnt rw - ext4 x rw\n32 28 8:2 / /mntx rw - ext4 x rw\nshort\n";
@@ -158,7 +159,7 @@ fn a_program_finds_its_dialog_as_it_left_it() {
     let records = records(&folder);
     assert_eq!(records.habit(), Habit::default());
     let path = PathBuf::from(OsString::from_vec(b"/x/\xff\n=y".to_vec()));
-    let habit = Habit { folder: Some(path), by: By::Changed, is_reversed: true };
+    let habit = Habit { folder: Some(path), by: By::Changed };
     records.keep_habit(&habit).unwrap();
     assert_eq!(records.habit(), habit);
     let state = records.state.clone().unwrap().join("paranoid-ui");

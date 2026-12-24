@@ -13,18 +13,21 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use paranoid_ui_base::{Image, Key, Modifiers, Size};
+use paranoid_ui_base::{Image, Key, Modifiers, Rect, Size};
 use paranoid_ui_image::ImageFile;
 
+use self::path_bar::{Crumb, PathBar, PathDid, crumbs};
 use self::records::{By, Habit, Place, Records};
 use crate::dialog::Dialog;
 use crate::drawings::DrawingFonts;
 use crate::list::{List, ListRow};
+use crate::menu::{Menu, MenuItem};
 use crate::program::{KeepAlive, Program, Window, WindowId};
 use crate::tree::{Id, UiError};
 use crate::ui::Ui;
 use crate::widget::{Button, Column, Entry, Label, Panel, Picture, Row, Toggle};
 
+mod path_bar;
 mod records;
 
 /// The most files of one folder that are listed. No person looks through more, and memory is finite.
@@ -34,6 +37,7 @@ const MAX_ENTRIES: usize = 100_000;
 const SIZE: Size = Size::new(760, 480);
 const LIST: Size = Size::new(340, 160);
 const PLACES: Size = Size::new(140, 160);
+const PATH: Size = Size::new(100, 1);
 const PREVIEW: Size = Size::new(180, 180);
 
 /// A larger file gets no preview: it would only be read for that.
@@ -143,8 +147,12 @@ pub struct FileEvent {
 enum Step {
     Up,
     Home,
-    /// The filters or the order were changed.
+    /// The filters were changed.
     Sift,
+    /// Sort by the next thing.
+    Sort,
+    /// Something in the path was clicked.
+    Path(PathDid),
     /// A place was clicked.
     Go(usize),
     /// Add this folder to the bookmarks, or take it away.
@@ -229,7 +237,7 @@ enum Found {
 }
 
 struct Handles<M> {
-    place: Id<Label>,
+    path: Id<PathBar<M>>,
     list: Id<List<M>>,
     name: Id<Entry<M>>,
     hidden: Id<Toggle<M>>,
@@ -237,8 +245,7 @@ struct Handles<M> {
     status: Id<Label>,
     places: Id<List<M>>,
     bookmark: Id<Button<M>>,
-    by: [Id<Toggle<M>>; 3],
-    reversed: Id<Toggle<M>>,
+    sort: Id<Button<M>>,
     preview: Id<Panel>,
     picture: Id<Picture>,
     about: Id<Label>,
@@ -267,6 +274,8 @@ pub struct FileDialog<M> {
     purpose: Purpose,
     only: Option<(String, Vec<String>)>,
     listing: Arc<Listing>,
+    /// The deepest folder that was gone to on the way here: the path still leads there after a step up.
+    deep: PathBuf,
     /// The items listed, by their numbers.
     rows: Vec<usize>,
     /// The number of the last thing asked of a thread. Older answers come too late.
@@ -338,6 +347,7 @@ impl FileRequest {
             purpose: self.purpose,
             only: self.only,
             listing: Arc::default(),
+            deep: PathBuf::new(),
             rows: Vec::new(),
             asked: 0,
             replacing: None,
@@ -363,33 +373,20 @@ impl FileRequest {
     ) -> Result<Handles<M>, UiError> {
         let root = ui.root();
         let row = ui.add(root, Row::new())?;
-        ui.add(row, Label::new("Folder:"))?;
-        let place = ui.add_expanding(row, Label::new("").shortened(200))?;
-        ui.add(row, Button::new("Up", event(Step::Up)).letter('u'))?;
+        let did = event.clone();
+        let path = ui.add_view(row, PathBar::new(move |what| did(Step::Path(what))), PATH)?;
         if matches!(self.purpose, Purpose::Save | Purpose::Folder) {
             ui.add(row, Button::new("New Folder", event(Step::NewFolder)).letter('w'))?;
         }
+
+        let bookmark = ui.add(row, Button::new(ADD, event(Step::Bookmark)).letter('b'))?;
 
         let middle = ui.add_expanding(root, Row::new())?;
         let side = ui.add(middle, Column::new())?;
         let go = event.clone();
         let places = List::new().at_one_click().on_activate(move |row| go(Step::Go(row)));
         let places = ui.add_view(side, places, PLACES)?;
-        let bookmark = ui.add(side, Button::new(ADD, event(Step::Bookmark)).letter('b'))?;
-
         let files = ui.add_expanding(middle, Column::new())?;
-        let row = ui.add(files, Row::new())?;
-        ui.add(row, Label::new("Sort by:"))?;
-        let toggle = |toggle: Toggle<M>| {
-            let sift = event.clone();
-            toggle.on_change(move |_| sift(Step::Sift))
-        };
-        let by = [
-            ui.add(row, toggle(Toggle::radio("Name").on(true)))?,
-            ui.add(row, toggle(Toggle::radio("Size")))?,
-            ui.add(row, toggle(Toggle::radio("Date")))?,
-        ];
-        let reversed = ui.add(row, toggle(Toggle::check("Reversed")))?;
         let (selected, opened) = (event.clone(), event.clone());
         let list = List::new()
             .empty_text("Nothing here.")
@@ -410,6 +407,10 @@ impl FileRequest {
         let name = ui.add_expanding(row, name)?;
         ui.set_label_for(label, name)?;
         let row = ui.add(root, Row::new())?;
+        let toggle = |toggle: Toggle<M>| {
+            let sift = event.clone();
+            toggle.on_change(move |_| sift(Step::Sift))
+        };
         let hidden = ui.add(row, toggle(Toggle::check("Hidden files").letter('i')))?;
         let only = match &self.only {
             Some((kind, _)) if self.purpose != Purpose::Folder => {
@@ -417,6 +418,10 @@ impl FileRequest {
             }
             _ => None,
         };
+        ui.add_expanding(row, Label::default())?;
+        let (label, tip) = sort_texts(By::Name);
+        let sort = ui.add(row, Button::new(label, event(Step::Sort)))?;
+        ui.set_tip(sort, tip)?;
         let row = ui.add(root, Row::new())?;
         let status = ui.add_expanding(row, Label::new("").shortened(200))?;
         // Closing sends `Closed`, whoever does it: this message says nothing more.
@@ -437,7 +442,7 @@ impl FileRequest {
         }
         ui.on_key(move |key, held| key_step(key, held).map(&event));
         Ok(Handles {
-            place,
+            path,
             list,
             name,
             hidden,
@@ -445,8 +450,7 @@ impl FileRequest {
             status,
             places,
             bookmark,
-            by,
-            reversed,
+            sort,
             preview,
             picture,
             about,
@@ -457,6 +461,17 @@ impl FileRequest {
 /// What the button for bookmarks says.
 const ADD: &str = "Add Bookmark";
 const REMOVE: &str = "Remove Bookmark";
+
+/// What the button for the order says, and what it says about itself.
+const fn sort_texts(by: By) -> (&'static str, &'static str) {
+    match by {
+        By::Name => ("\u{2191}Name", "Sorted by name. Click to sort by date modified."),
+        By::Changed => {
+            ("\u{2193}Modified", "Sorted by date modified, newest first. Click to sort by size.")
+        }
+        By::Size => ("\u{2193}Size", "Sorted by size, largest first. Click to sort by name."),
+    }
+}
 
 /// What a key does that neither the list nor the name has a use for.
 fn key_step(key: Key, held: Modifiers) -> Option<Step> {
@@ -520,10 +535,19 @@ impl<M: Clone + Send + 'static> FileDialog<M> {
                     self.read(program, folder)?;
                 }
             }
-            Step::Sift => {
+            Step::Sift => self.sift(ui)?,
+            Step::Sort => {
+                self.habit.by = self.habit.by.next();
+                self.show_order(ui)?;
                 self.sift(ui)?;
                 self.keep_habit(program, None);
             }
+            Step::Path(PathDid::Go(folder)) => {
+                // The next Enter is for a file, and not for this button again.
+                ui.focus(self.handles.list)?;
+                self.read(program, folder)?;
+            }
+            Step::Path(PathDid::More(hidden, by)) => self.show_hidden(ui, hidden, by)?,
             Step::Go(place) => self.go(program, place)?,
             Step::Bookmark => self.bookmark(program)?,
             Step::NewFolder => self.ask_for_name(program)?,
@@ -542,12 +566,8 @@ impl<M: Clone + Send + 'static> FileDialog<M> {
             }
             Step::Move(by) => ui.update_view(self.handles.list, |list| list.step(by))?,
             Step::Begun(asked, listing, places, habit) => {
-                let by = By::ALL.iter().position(|&by| by == habit.by).unwrap_or(0);
-                if let Some(&by) = self.handles.by.get(by) {
-                    ui.set_on(by, true)?;
-                }
-                ui.set_on(self.handles.reversed, habit.is_reversed)?;
                 self.habit = habit;
+                self.show_order(ui)?;
                 self.show_places(ui, places)?;
                 if asked == self.asked {
                     self.show(ui, listing)?;
@@ -578,6 +598,37 @@ impl<M: Clone + Send + 'static> FileDialog<M> {
             Step::Read(..) | Step::Looked(..) | Step::Closed => {}
         }
         Ok(FileAnswer::Waiting)
+    }
+
+    fn show_order(&self, ui: &mut Ui<M>) -> Result<(), UiError> {
+        let (label, tip) = sort_texts(self.habit.by);
+        ui.set_text(self.handles.sort, label)?;
+        ui.set_tip(self.handles.sort, tip)
+    }
+
+    /// A menu of the folders that the path has no room for.
+    fn show_hidden(&self, ui: &mut Ui<M>, hidden: Vec<Crumb>, by: Rect) -> Result<(), UiError> {
+        let item = |crumb: Crumb| {
+            let step = Step::Path(PathDid::Go(crumb.path?));
+            let message = (self.wrap)(FileEvent { dialog: self.number, step });
+            Some(MenuItem::new(crumb.label, message))
+        };
+        let menu = hidden.into_iter().filter_map(item).fold(Menu::new(), Menu::item);
+        ui.open_menu_by(self.handles.path, Some(by), menu)
+    }
+
+    /// The path to the folder shown, and on to where the user was.
+    fn show_path(&mut self, ui: &mut Ui<M>) -> Result<(), UiError> {
+        let folder = &self.listing.folder;
+        if !self.deep.starts_with(folder) {
+            self.deep.clone_from(folder);
+        }
+        let shown = if self.listing.is_recent {
+            vec![Crumb { path: None, label: RECENT.to_owned() }]
+        } else {
+            crumbs(&self.deep, self.records.home.as_deref())
+        };
+        ui.update_view(self.handles.path, |path| path.show(shown, folder))
     }
 
     /// Has a thread do something, and send what comes of it. Only the last thing asked counts.
@@ -664,11 +715,12 @@ impl<M: Clone + Send + 'static> FileDialog<M> {
             Place::Recent => self.listing.is_recent,
             Place::Folder { path, .. } => !self.listing.is_recent && *path == self.listing.folder,
         };
-        if let Some(place) = self.places.iter().position(here) {
-            ui.update_view(self.handles.places, |list| list.select(place))?;
-        }
-        ui.set_text(self.handles.bookmark, if self.is_bookmark() { REMOVE } else { ADD })?;
-        ui.set_enabled(self.handles.bookmark, !self.listing.is_recent)
+        let place = self.places.iter().position(here);
+        ui.update_view(self.handles.places, |list| list.stand_for(place))?;
+        let is_bookmark = self.is_bookmark();
+        ui.set_text(self.handles.bookmark, if is_bookmark { REMOVE } else { ADD })?;
+        // One that is among the places anyway needs none.
+        ui.set_enabled(self.handles.bookmark, is_bookmark || place.is_none())
     }
 
     fn is_bookmark(&self) -> bool {
@@ -805,13 +857,10 @@ impl<M: Clone + Send + 'static> FileDialog<M> {
         }
         let cut = format!("Only {MAX_ENTRIES} of its files are listed.");
         ui.set_text(self.handles.status, if listing.is_cut { &cut } else { "" })?;
-        let place = text_of(listing.folder.as_os_str());
-        ui.set_text(self.handles.place, if listing.is_recent { RECENT } else { &place })?;
-        for toggle in self.handles.by.into_iter().chain([self.handles.reversed]) {
-            // They are in the order of use.
-            ui.set_enabled(toggle, !listing.is_recent)?;
-        }
+        // Those used lately are in the order of use.
+        ui.set_enabled(self.handles.sort, !listing.is_recent)?;
         self.listing = listing;
+        self.show_path(ui)?;
         self.show_place(ui)?;
         self.sift(ui)?;
         ui.update_view(self.handles.list, |list| list.select(0))
@@ -827,12 +876,6 @@ impl<M: Clone + Send + 'static> FileDialog<M> {
         let before =
             ui.view(self.handles.list)?.selected().and_then(|row| self.rows.get(row)).copied();
         let wants_files = self.purpose != Purpose::Folder;
-        for (by, toggle) in By::ALL.into_iter().zip(self.handles.by) {
-            if ui.get(toggle)?.is_on() {
-                self.habit.by = by;
-            }
-        }
-        self.habit.is_reversed = ui.get(self.handles.reversed)?.is_on();
         let passes = |item: &Item| {
             let is_kind = only.is_none_or(|(_, ends)| item.is_folder || ends_in(&item.name, ends));
             is_kind && (wants_files || item.is_folder) && (hidden || !item.shown.starts_with('.'))
@@ -851,9 +894,6 @@ impl<M: Clone + Send + 'static> FileDialog<M> {
                 By::Changed => {
                     rows.sort_by_key(|number| of(number).map(|item| Reverse(item.changed)));
                 }
-            }
-            if self.habit.is_reversed {
-                rows.reverse();
             }
             rows.sort_by_key(|number| of(number).is_some_and(|item| !item.is_folder));
         }

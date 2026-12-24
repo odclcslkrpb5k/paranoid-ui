@@ -65,6 +65,12 @@ itself. `private()` keeps them out of the desktop's list of recent files, where 
   it is false, create the file with `create_new`.
 - **Names that are no text** are opened as they are. Signs in them that would not show, or would turn
   the rest around, are shown as a sign for that.
+- **The path** is a row of buttons as in Quoin, from home or the root down. After a step up it still leads to
+  where the user was. What has no room is in a menu behind "…".
+- **One button sorts:** by name, by date with the newest first, or by size with the largest first. A click goes to
+  the next of these.
+- **Each place is listed once.** Bookmarks to the standard folders, which many desktops write, are left alone in
+  the file and not shown again.
 - **A name typed** selects the first that starts so. `~`, `..` and whole paths work too.
 
 ## Messages

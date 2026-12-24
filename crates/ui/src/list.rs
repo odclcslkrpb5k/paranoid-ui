@@ -98,6 +98,9 @@ pub struct List<M> {
     on_activate: Option<OnRow<M>>,
     at_one_click: bool,
     is_driven: bool,
+    /// None of the rows is what is shown elsewhere: the selected one looks like the others, until the list
+    /// has the keyboard.
+    is_elsewhere: bool,
 }
 
 impl<M> fmt::Debug for List<M> {
@@ -130,6 +133,7 @@ impl<M: 'static> List<M> {
             on_activate: None,
             at_one_click: false,
             is_driven: false,
+            is_elsewhere: false,
         }
     }
 
@@ -175,6 +179,12 @@ impl<M: 'static> List<M> {
     pub const fn driven(mut self) -> Self {
         self.is_driven = true;
         self
+    }
+
+    /// Selects the row that stands for what is shown beside the list, or says that none does.
+    pub(crate) fn stand_for(&mut self, row: Option<usize>) -> Response<M> {
+        self.is_elsewhere = row.is_none();
+        self.select(row.unwrap_or(self.selected))
     }
 
     /// Replaces the rows. The same row number stays selected, or the last there is.
@@ -399,7 +409,8 @@ impl<M: 'static> View<M> for List<M> {
             }
             let place = self.place(at);
             let is_at = at == self.selected;
-            let is_selected = self.chosen.as_ref().map_or(is_at, |(rows, _)| rows.contains(&at));
+            let is_chosen = self.chosen.as_ref().map_or(is_at, |(rows, _)| rows.contains(&at));
+            let is_selected = is_chosen && (cx.focused || !self.is_elsewhere);
             let mut ink = theme.text_on_view;
             let mut behind = theme.view;
             if is_selected {
