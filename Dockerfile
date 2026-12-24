@@ -5,13 +5,20 @@ FROM ubuntu:26.04@sha256:c098726dd9b9733f3e885f8de0ef375206a311b0a317eadc40d347b
 
 # The snapshot service is HTTPS only and the base has no CA certificates, so those come from the
 # live archive first. --error-on=any: apt-get update otherwise exits 0 on a failed index.
+# Which versions there are, and their checksums, the snapshot alone says. The packages themselves come from the live
+# archive while it still has them, and from the snapshot otherwise: that service took six seconds for each of 250, and
+# answered 503 to some (2026-12-24). A file with another checksum is refused, wherever it is from.
 # xvfb, fontconfig and fonts-liberation are for the tests of a real window; xclip and GTK 3 (from
 # Python) are the other side of the clipboard's.
 ARG APT_SNAPSHOT=20261020T000000Z
 RUN apt-get update --error-on=any \
  && apt-get install -y --no-install-recommends ca-certificates \
- && apt-get update --error-on=any --snapshot "$APT_SNAPSHOT" \
- && apt-get install -y --no-install-recommends --snapshot "$APT_SNAPSHOT" \
+ && printf '%s\t%s\n' http://archive.ubuntu.com/ubuntu/ "$(printf 'priority:1\ttype:deb')" \
+      "https://snapshot.ubuntu.com/ubuntu/$APT_SNAPSHOT/" priority:2 > /etc/apt/mirrors \
+ && sed -i 's|^URIs:.*|URIs: mirror+file:/etc/apt/mirrors|' /etc/apt/sources.list.d/ubuntu.sources \
+ && printf 'Acquire::Retries "8";\n' > /etc/apt/apt.conf.d/80retries \
+ && apt-get update --error-on=any \
+ && apt-get install -y --no-install-recommends \
       build-essential curl git shellcheck xvfb fontconfig fonts-liberation \
       xclip python3-gi gir1.2-gtk-3.0 \
  && rm -rf /var/lib/apt/lists/*

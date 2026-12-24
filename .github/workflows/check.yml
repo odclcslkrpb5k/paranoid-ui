@@ -17,11 +17,11 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # The image takes six minutes to build, and every job below needs it. The Dockerfile pins all that goes in, so
+  # The image takes minutes to build, or an hour when Ubuntu's snapshots are slow, and every job below needs it. The Dockerfile pins all that goes in, so
   # its text is the key. A run for a pull request cannot write what a run for main reads.
   image:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
