@@ -46,11 +46,11 @@ impl Cache {
     }
 
     fn file(&self) -> PathBuf {
-        self.0.join("paranoid-ui/fonts")
+        self.0.join("paranoid-ui/fonts-2")
     }
 
     fn lists(&self) -> PathBuf {
-        self.0.join("paranoid-ui/fallbacks")
+        self.0.join("paranoid-ui/fallbacks-1")
     }
 }
 
@@ -763,9 +763,11 @@ fn what_is_remembered_does_not_tell_what_was_shown() {
     };
     // What an earlier version wrote is gone after the first start.
     std::fs::create_dir(one.0.join("paranoid-ui")).unwrap();
-    std::fs::write(one.file(), "paranoid-ui fonts 1\nSans:charset=5bc6;\t0\t/secret\n").unwrap();
+    let old = one.0.join("paranoid-ui/fonts");
+    std::fs::write(&old, "paranoid-ui fonts 1\nSans:charset=5bc6;\t0\t/secret\n").unwrap();
     let screen = Screen::start_with(&[], &[("XDG_CACHE_HOME", one.0.as_os_str())]);
     wait_for("the first", || is_there(&one));
+    assert!(!old.exists());
     let mut plain = latecomer_with(&screen, &[("XDG_CACHE_HOME", other.0.as_os_str())]);
     wait_for("the second", || is_there(&other));
     plain.kill().unwrap();

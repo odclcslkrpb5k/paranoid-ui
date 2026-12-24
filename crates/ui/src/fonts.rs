@@ -492,6 +492,7 @@ impl Typefaces {
 
     /// Compares what was used with fontconfig's answers, and writes those down. True if one differs.
     fn compare(&self, place: &Path) -> bool {
+        remembered::remove_telltale(place);
         let unchecked = {
             let mut unchecked = self.0.unchecked.lock().unwrap_or_else(PoisonError::into_inner);
             std::mem::take(&mut *unchecked)

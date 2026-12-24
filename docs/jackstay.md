@@ -64,10 +64,10 @@ Message::Hotkey(key) => {
 ## What the toolkit writes to disk
 
 You found that it wrote which characters had needed another font (2026-12-23). That was a flaw and is gone, with no switch to
-set: a test holds that what is remembered does not depend on what is shown. The old file is replaced at the first
-start of a program with this version. What there is:
+set: a test holds that what is remembered does not depend on what is shown. The old file is removed at the first
+start of a program with this version, and made again by one that was built before. What there is:
 
-- `~/.cache/paranoid-ui/fonts` and `fallbacks`: the fonts of this computer, for the styles in use.
+- `~/.cache/paranoid-ui/fonts-2` and `fallbacks-1`: the fonts of this computer, for the styles in use.
 - **Only with a `FileDialog`:** `~/.local/state/paranoid-ui/files-PROGRAM`, its last folder and order, and the desktop's lists of
   recent files and bookmarks. `FileRequest::private` leaves the first two alone.
 

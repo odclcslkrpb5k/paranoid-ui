@@ -100,6 +100,7 @@ kerning_of_another_pair|tests|FAIL .*pairs_stand_as_harfbuzz_has_them
 layout_drawn_as_it_likes|tests|FAIL .*what_is_measured_in_parts_is_drawn_so
 places_listed_twice|tests|FAIL .*places_are_those_of_the_desktop
 path_forgets_the_way_back|tests|FAIL .*the_path_goes_up_and_down_again
+telltale_stays|tests|FAIL .*a_file_that_tells_what_was_shown_is_removed_and_no_other
 popup_keys_go_astray|tests|FAIL .*a_popup_window_is_typed_in
 window_stays_too_small|tests|FAIL .*a_window_grows_when_its_widgets_need
 number_past_its_range|tests|FAIL .*(arrows_and_keys_step_a_number|no_typing_leads_out)

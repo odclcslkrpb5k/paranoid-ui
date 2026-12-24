@@ -26,7 +26,7 @@ fast, accurate.
   first, with a small built-in set where a theme has none; the SVG codec later (owner, 2026-12-22).
 - **Fonts are remembered, and always checked.** Asking fontconfig takes a process, and 15 to 45 ms before
   the first window. So a program starts with the fonts that were named last time
-  (`~/.cache/paranoid-ui/fonts`), and a second later a thread asks again. If the answer is another, the
+  (`~/.cache/paranoid-ui/fonts-2`), and a second later a thread asks again. If the answer is another, the
   program takes the right fonts at once and remembers them. Nothing tries to notice that fonts were
   installed or settings changed: whatever the reason, a wrong font is there for a second, once. From
   the start of a program to its first line of text, on Xvfb (2026-12-23): 27 ms before and 7.5 now, and
@@ -36,7 +36,8 @@ fast, accurate.
 - **What is shown is never written down.** For a day (809304c to b879f57) the file named each character that had needed
   another font, and so told what a program had shown: a flaw that Jackstay's session found. Now it depends on
   the fonts there are and the styles in use alone, and a test compares the files of two programs. The old file is
-  replaced at the first start.
+  removed at each start. The names of the files have their format's version in them, so that programs with different
+  versions of the toolkit leave each other's alone.
 - **The least that works for text.** One glyph per character, whole-pixel advances, hinted. Widths
   equal FreeType's on the strings tested.
 - **Kerning in whole pixels,** as GTK has it with hinted text (owner, 2026-12-24). It was the same as HarfBuzz's for every

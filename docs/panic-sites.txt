@@ -668,10 +668,13 @@ paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::fonts::Typefaces>::ch
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::fonts::Typefaces>::check_soon -> std::process::abort (through std::thread::spawnhook::run_spawn_hooks)
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::fonts::Typefaces>::check_soon -> std::sys::thread_local::destructors::list::register::{closure#0} (through std::thread::spawnhook::run_spawn_hooks)
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::fonts::Typefaces>::check_soon -> std::sys::thread_local::key::unix::fail (through std::thread::spawnhook::run_spawn_hooks)
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::fonts::Typefaces>::compare -> alloc::raw_vec::capacity_overflow (through <std::fs::OpenOptions>::_open)
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::fonts::Typefaces>::compare -> alloc::raw_vec::capacity_overflow (through alloc::fmt::format::format_inner)
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::fonts::Typefaces>::compare -> alloc::raw_vec::capacity_overflow (through alloc::str::join_generic_copy)
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::fonts::Typefaces>::compare -> alloc::raw_vec::capacity_overflow (through core::slice::sort::stable::driftsort_main)
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::fonts::Typefaces>::compare -> alloc::raw_vec::capacity_overflow (through paranoid_ui::store::replace)
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::fonts::Typefaces>::compare -> alloc::raw_vec::capacity_overflow (through std::sys::fs::metadata)
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::fonts::Typefaces>::compare -> alloc::raw_vec::capacity_overflow (through std::sys::fs::remove_file)
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::fonts::Typefaces>::compare -> core::option::expect_failed (through alloc::str::join_generic_copy)
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::fonts::Typefaces>::compare -> core::option::unwrap_failed
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::fonts::Typefaces>::compare -> core::option::unwrap_failed (through <alloc::collections::btree::map::BTreeMap as core::clone::Clone>::clone::clone_subtree)
@@ -696,6 +699,7 @@ paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::fonts::Typefaces>::co
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::fonts::Typefaces>::compare -> core::panicking::panic_fmt (through paranoid_ui::remembered::key)
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::fonts::Typefaces>::compare -> core::result::unwrap_failed
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::fonts::Typefaces>::compare -> core::result::unwrap_failed (through alloc::fmt::format::format_inner)
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::fonts::Typefaces>::compare -> core::slice::index::slice_index_fail
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::fonts::Typefaces>::compare -> core::slice::index::slice_index_fail (through <alloc::collections::btree::map::BTreeMap>::insert)
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::fonts::Typefaces>::compare -> core::slice::index::slice_index_fail (through <core::iter::adapters::map::Map as core::iter::traits::iterator::Iterator>::next)
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::fonts::Typefaces>::compare -> core::slice::index::slice_index_fail (through <std::path::Components as core::cmp::PartialEq>::eq)
@@ -3672,6 +3676,7 @@ paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui::store::replace -> allo
 paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui::store::replace -> alloc::raw_vec::capacity_overflow (through alloc::fmt::format::format_inner)
 paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui::store::replace -> alloc::raw_vec::capacity_overflow (through std::sys::fs::canonicalize)
 paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui::store::replace -> alloc::raw_vec::capacity_overflow (through std::sys::fs::metadata)
+paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui::store::replace -> alloc::raw_vec::capacity_overflow (through std::sys::fs::remove_file)
 paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui::store::replace -> core::panicking::panic (through <std::fs::DirBuilder>::_create)
 paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui::store::replace -> core::result::unwrap_failed (through alloc::fmt::format::format_inner)
 paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui::store::replace -> core::slice::index::slice_index_fail
@@ -5860,6 +5865,7 @@ paranoid-ui: paranoid_ui::paint::before -> core::option::expect_failed (through 
 paranoid-ui: paranoid_ui::paint::before -> core::panicking::panic_fmt (through <[&str]>::concat)
 paranoid-ui: paranoid_ui::remembered::key -> core::option::expect_failed (through <[alloc::string::String]>::join)
 paranoid-ui: paranoid_ui::remembered::key -> core::panicking::panic_fmt (through <[alloc::string::String]>::join)
+paranoid-ui: paranoid_ui::remembered::remove_telltale::{closure#1} -> core::slice::index::slice_index_fail (through <std::fs::File as alloc::io::read::Read>::read_exact)
 paranoid-ui: paranoid_ui::store::read -> core::panicking::panic_fmt (through <core::io::util::Take as alloc::io::read::Read>::read_to_string)
 paranoid-ui: paranoid_ui::store::read -> core::slice::index::slice_index_fail (through <core::io::util::Take as alloc::io::read::Read>::read_to_string)
 paranoid-ui: paranoid_ui::store::replace::{closure#1} -> core::slice::index::slice_index_fail (through <std::fs::File as core::io::write::Write>::write_all)

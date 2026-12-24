@@ -7,15 +7,23 @@
 //! that fontconfig would use is written down, never what was needed.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::fonts::Choice;
 use crate::store;
 
-/// The first line. Another version of this format gets another.
+/// The first line. Another version of this format gets another, and another file name: programs of both versions
+/// may be in use, and would write over each other's file at every start.
 const HEAD: &str = "paranoid-ui fonts 2";
+const NAME: &str = "paranoid-ui/fonts-2";
 const HEAD_OF_LISTS: &str = "paranoid-ui fallbacks 1";
+const NAME_OF_LISTS: &str = "fallbacks-1";
+
+/// The file of the first version, and how it begins. It named characters that a program had shown.
+const TELLTALE: &str = "fonts";
+const HEAD_OF_TELLTALE: &[u8] = b"paranoid-ui fonts 1\n";
 
 /// Bounds on the files. Each family has four entries of some 100 bytes. A font with Chinese lists its
 /// characters in some 20 kB, and there may be hundreds of fonts.
@@ -62,7 +70,22 @@ fn is_plain(path: &Path) -> bool {
 pub(crate) fn place() -> Option<PathBuf> {
     let get = |name| std::env::var_os(name).filter(|value| !value.is_empty()).map(PathBuf::from);
     let folder = get("XDG_CACHE_HOME").or_else(|| Some(get("HOME")?.join(".cache")))?;
-    folder.is_absolute().then(|| folder.join("paranoid-ui/fonts"))
+    folder.is_absolute().then(|| folder.join(NAME))
+}
+
+/// Removes the file beside this one that tells what was shown, if there is one. A program that was built with
+/// that version makes it again. One of the same name with nothing of that in it stays.
+pub(crate) fn remove_telltale(fonts: &Path) {
+    let old = fonts.with_file_name(TELLTALE);
+    // Opening a pipe would wait for its other end.
+    if !std::fs::metadata(&old).is_ok_and(|meta| meta.is_file()) {
+        return;
+    }
+    let mut start = [0; HEAD_OF_TELLTALE.len()];
+    let read = std::fs::File::open(&old).and_then(|mut file| file.read_exact(&mut start));
+    if read.is_ok() && start == HEAD_OF_TELLTALE {
+        drop(std::fs::remove_file(old));
+    }
 }
 
 impl Remembered {
@@ -116,7 +139,7 @@ pub(crate) struct Lists(BTreeMap<String, Vec<Arc<Choice>>>);
 impl Lists {
     /// Beside the other file.
     pub(crate) fn place(fonts: &Path) -> PathBuf {
-        fonts.with_file_name("fallbacks")
+        fonts.with_file_name(NAME_OF_LISTS)
     }
 
     pub(crate) fn get(&self, pattern: &str) -> Vec<Choice> {
@@ -184,6 +207,24 @@ mod tests {
     use std::fs;
 
     use super::*;
+
+    #[test]
+    fn a_file_that_tells_what_was_shown_is_removed_and_no_other() {
+        let folder = std::env::temp_dir().join(format!("paranoid-ui-old-{}", std::process::id()));
+        fs::create_dir(&folder).unwrap();
+        let (now, old) = (folder.join("fonts-2"), folder.join("fonts"));
+        remove_telltale(&now);
+        for text in ["paranoid-ui fonts 2\na\t0\t/a\n", "paranoid-ui fonts 1", ""] {
+            fs::write(&old, text).unwrap();
+            remove_telltale(&now);
+            assert_eq!(fs::read_to_string(&old).unwrap(), text);
+        }
+        // However much is in it.
+        fs::write(&old, ["paranoid-ui fonts 1\n", &"x".repeat(1 << 20)].concat()).unwrap();
+        remove_telltale(&now);
+        assert!(!old.exists());
+        fs::remove_dir_all(folder).unwrap();
+    }
 
     #[test]
     fn what_is_written_is_read_and_nonsense_is_nothing() {
