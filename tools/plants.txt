@@ -125,6 +125,7 @@ picture_past_the_end_of_its_file|tests|FAIL .*what_cannot_be_shown_is_refused_an
 picture_too_soon|tests|FAIL .*a_picture_waits_for_its_time_and_one_that_stands_still_costs_nothing
 room_told_again_and_again|tests|FAIL .*another_size_of_its_room_is_told_once
 panel_covers_what_should_fit|tests|FAIL .*a_window_too_large_for_its_monitor
+controls_take_the_keyboard|tests|FAIL .*controls_kept_from_the_keyboard_work
 popup_keys_go_astray|tests|FAIL .*a_popup_window_is_typed_in
 window_stays_too_small|tests|FAIL .*a_window_grows_when_its_widgets_need
 number_past_its_range|tests|FAIL .*(arrows_and_keys_step_a_number|no_typing_leads_out)

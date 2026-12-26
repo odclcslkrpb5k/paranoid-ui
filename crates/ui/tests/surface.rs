@@ -3,7 +3,7 @@
 
 use paranoid_ui::theme::CLASSIC;
 use paranoid_ui::{
-    Buffer, Buffers, Button, Canvas, Color, Event, FilmNews, FontFiles, Fonts, Id, Modifiers,
+    Buffer, Buffers, Button, Canvas, Color, Event, FilmNews, FontFiles, Fonts, Id, Key, Modifiers,
     MouseButton, Point, Rect, Room, Showing, Size, Surface, TextSize, Ui, UiError,
 };
 
@@ -21,6 +21,7 @@ enum Message {
     Film(FilmNews),
     Press(MouseButton, u8),
     Control,
+    Key(Key),
 }
 
 struct Desk {
@@ -103,6 +104,38 @@ fn another_size_of_its_room_is_told_once_and_not_what_lies_over_it() {
     assert_eq!(room(&mut desk, large), []);
     desk.ui.set_visible(desk.surface, true).unwrap();
     assert_eq!(room(&mut desk, large), [], "as before");
+}
+
+#[test]
+fn controls_kept_from_the_keyboard_work_and_leave_every_key_to_the_program() {
+    let mut desk = Desk::new();
+    let other =
+        desk.ui.add(desk.surface, Button::new("Other", Message::Control).letter('o')).unwrap();
+    desk.ui.on_key(|key, _| Some(Message::Key(key)));
+    desk.room();
+    let middle = |desk: &Desk, id| {
+        let rect = desk.ui.rect(id).unwrap();
+        Point::new(rect.x() + rect.w() / 2, rect.y() + rect.h() / 2)
+    };
+    let space = Event::Key(Key::Char(' '), PLAIN);
+    let (first, second) = (middle(&desk, desk.control), middle(&desk, other));
+    assert_eq!(desk.click(first), [Message::Control]);
+    desk.ui.event(space);
+    assert_eq!(desk.ui.take_messages(), [Message::Control], "as everywhere");
+
+    // One of them has the keyboard at that moment.
+    desk.ui.keep_from_keyboard(desk.surface).unwrap();
+    for at in [first, second] {
+        desk.ui.event(space);
+        assert_eq!(desk.ui.take_messages(), [Message::Key(Key::Char(' '))]);
+        assert_eq!(desk.click(at), [Message::Control]);
+    }
+    desk.ui.event(Event::Key(Key::Tab, PLAIN));
+    desk.ui.focus(other).unwrap();
+    desk.ui.event(space);
+    assert_eq!(desk.ui.take_messages(), [Message::Key(Key::Char(' '))]);
+    desk.ui.event(Event::Key(Key::Char('o'), Modifiers { alt: true, ..PLAIN }));
+    assert_eq!(desk.ui.take_messages(), [Message::Control], "its letter");
 }
 
 #[test]

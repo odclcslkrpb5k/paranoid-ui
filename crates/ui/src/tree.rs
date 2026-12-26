@@ -82,6 +82,7 @@ impl fmt::Display for UiError {
 impl std::error::Error for UiError {}
 
 #[derive(Debug)]
+#[expect(clippy::struct_excessive_bools, reason = "independent facts, not one state")]
 pub(crate) struct Node<M> {
     pub(crate) kind: Kind<M>,
     pub(crate) parent: Option<Raw>,
@@ -89,6 +90,8 @@ pub(crate) struct Node<M> {
     pub(crate) depth: u8,
     pub(crate) enabled: bool,
     pub(crate) visible: bool,
+    /// Neither it nor what it holds takes the keyboard.
+    pub(crate) has_no_keyboard: bool,
     /// Takes a share of the room its container has left.
     pub(crate) expand: bool,
     pub(crate) natural: Size,
@@ -145,6 +148,7 @@ impl<M> Tree<M> {
             depth,
             enabled: true,
             visible: true,
+            has_no_keyboard: false,
             expand,
             natural: Size::default(),
             rect: Rect::default(),
@@ -194,6 +198,18 @@ impl<M> Tree<M> {
             }
         }
         true
+    }
+
+    /// It, or what holds it, is kept from the keyboard.
+    pub(crate) fn has_no_keyboard(&self, raw: Raw) -> bool {
+        let mut at = self.get(raw);
+        while let Some(node) = at {
+            if node.has_no_keyboard {
+                return true;
+            }
+            at = node.parent.and_then(|parent| self.get(parent));
+        }
+        false
     }
 
     /// The nodes below and including `raw` in reading order, without what is hidden.

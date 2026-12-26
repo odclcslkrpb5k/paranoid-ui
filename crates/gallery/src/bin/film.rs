@@ -183,6 +183,7 @@ fn start(program: &mut Program<Message>, buffers: &Buffers) -> Result<Player, Ui
         let shuttle = Shuttle::new(LENGTH).on_move(Message::Shuttle);
         let shuttle = ui.add_view(row, shuttle, Size::new(100, 0))?;
         ui.add(row, Label::new("No film"))?;
+        ui.keep_from_keyboard(controls)?;
         ui.on_key(|key, _| {
             let is_pause = (key == Key::Char(' ')).then_some(Message::Pause);
             is_pause.or_else(|| (key == Key::Char('f')).then_some(Message::Fullscreen))

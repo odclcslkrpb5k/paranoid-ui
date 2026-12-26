@@ -537,6 +537,20 @@ impl<M: Clone + 'static> Ui<M> {
         Ok(())
     }
 
+    /// A widget and all it holds never take the keyboard, by a click or by Tab: it stays where it is, and with nobody
+    /// every key goes to `on_key`. For the controls of a player, where Space is to pause whatever was clicked last.
+    /// Their letters with Alt still work. Whoever uses no mouse needs a key of the program's own for each.
+    ///
+    /// # Errors
+    /// When the widget was removed.
+    pub fn keep_from_keyboard<W>(&mut self, id: Id<W>) -> Result<(), UiError> {
+        self.tree.get_mut(id.raw).ok_or(UiError::Gone)?.has_no_keyboard = true;
+        if self.focus.is_some_and(|raw| self.tree.has_no_keyboard(raw)) {
+            self.move_focus(None);
+        }
+        Ok(())
+    }
+
     /// Gives a widget the keyboard, if it can have it now.
     ///
     /// # Errors
@@ -1410,7 +1424,9 @@ impl<M: Clone + 'static> Ui<M> {
             all.reverse();
         }
         let is_stop = |&&raw: &&Raw| {
-            self.tree.usable(raw) && self.tree.get(raw).is_some_and(|n| n.kind.takes_focus())
+            self.tree.usable(raw)
+                && self.tree.get(raw).is_some_and(|n| n.kind.takes_focus())
+                && !self.tree.has_no_keyboard(raw)
         };
         // The keyboard may be at a label, which is no stop but has its place among them.
         let after = all.iter().skip_while(|&&raw| Some(raw) != self.focus).skip(1);
@@ -1419,7 +1435,7 @@ impl<M: Clone + 'static> Ui<M> {
     }
 
     fn move_focus(&mut self, to: Option<Raw>) {
-        if self.focus != to {
+        if self.focus != to && !to.is_some_and(|raw| self.tree.has_no_keyboard(raw)) {
             self.stop_recording();
             let from = std::mem::replace(&mut self.focus, to);
             if let Some(raw) = from {

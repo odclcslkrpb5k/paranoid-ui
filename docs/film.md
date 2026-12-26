@@ -28,6 +28,8 @@ ui.show_film(surface, Showing { buffer, size, not_before: None })?;
 - **`FilmNews::Shown`** says when the picture came, by the X server's word, and how long it is from one refresh to the next. A
   compositor may take one more.
 - **What lies in the surface lies over the picture,** at its lower edge. It is not transparent. A menu or a tip is a window of its own.
+- **`ui.keep_from_keyboard(controls)`** has Space reach the program, whichever button was clicked last. Give each control a key of its
+  own then: Tab no longer finds them.
 - **`ui.set_margin(0)`** lets a film reach the edges of the window, and `ui.set_fullscreen` those of the monitor
   ([windows.md](windows.md)).
 - **Without shared memory, as on a remote display, every picture is refused.** Sending 60 a second there would show nothing useful.
