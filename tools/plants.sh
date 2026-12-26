@@ -122,6 +122,7 @@ plant_click_on_rows_not_drawn_yet() { sed -i 's/        self.seen = Some(self.se
 plant_repeat_is_a_new_press() { sed -i 's/                let is_repeat = self.key_up.take() == Some((e.detail, e.time));/                let is_repeat = self.key_up.take() == Some((e.detail, 0));/' crates/x11/src/display.rs; }
 plant_held_key_answers_again() { sed -i 's/        if self.is_repeat \&\& self.is_once(key, held) {/        if self.is_repeat \&\& !self.is_once(key, held) {/' crates/ui/src/ui.rs; }
 plant_unknown_modifier_left_out() { sed -i 's/        const ALL: u16 = 0xff;/        const ALL: u16 = 0x5f;/' crates/x11/src/keys.rs; }
+plant_revealed_by_the_old_heights() { sed -i 's/        self.is_to_reveal = self.seen.is_some();/        self.is_to_reveal = self.seen.is_none();/' crates/ui/src/list.rs; }
 plant_popup_keys_go_astray() { sed -i 's/let is_held = self.grab(id, Shared { mouse: true, keys: false })?;/let is_held = self.grab(id, Shared { mouse: true, keys: true })?;/' "$window"; }
 plant_window_stays_too_small() { sed -i 's/fixed.unwrap_or_else(|| now.max(min))/fixed.unwrap_or_else(|| now.max(now))/' "$window"; }
 plant_number_past_its_range() { sed -i 's/number.value = to.clamp(number.least, number.most);/number.value = to.clamp(number.least, number.most.max(9999));/' crates/ui/src/number.rs; }

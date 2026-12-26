@@ -27,15 +27,19 @@ pub struct ListRow {
     last: String,
     bold: bool,
     is_cut_at_end: bool,
+    key: Option<u64>,
     picture: Option<Arc<Image>>,
     /// Kept free for the picture, whether it is there or not.
     room: Size,
 }
 
 impl ListRow {
-    /// Whether both look like one and the same thing to the user. A picture may have come since, and how long
-    /// ago something was may have changed.
+    /// Whether both are one and the same thing: by their keys, or else by what the user sees. A picture may have
+    /// come since, and how long ago something was may have changed.
     fn stands_for(&self, other: &Self) -> bool {
+        if let (Some(key), Some(other)) = (self.key, other.key) {
+            return key == other;
+        }
         let is_same_picture = match (&self.picture, &other.picture) {
             (Some(picture), Some(other)) => picture == other,
             (None, _) | (_, None) => true,
@@ -65,6 +69,15 @@ impl ListRow {
     #[must_use]
     pub const fn bold(mut self) -> Self {
         self.bold = true;
+        self
+    }
+
+    /// Says what the row stands for. When rows are replaced while the user clicks on one, the click counts if the same
+    /// thing is there still. Without a key that is judged by the look of the row, which goes wrong where that
+    /// changes, or where two things look alike.
+    #[must_use]
+    pub const fn key(mut self, key: u64) -> Self {
+        self.key = Some(key);
         self
     }
 
@@ -99,6 +112,7 @@ impl ListRow {
 }
 
 /// Rows, the first of them selected.
+#[expect(clippy::struct_excessive_bools, reason = "independent facts, not one state")]
 pub struct List<M> {
     rows: Vec<ListRow>,
     /// Where each row ends, from the top of the first.
@@ -120,6 +134,8 @@ pub struct List<M> {
     pressed: Option<(usize, Modifiers)>,
     /// Other rows were set since they were drawn: only this many of the first are what the user sees.
     seen: Option<usize>,
+    /// The selected row is to be brought in sight once it is known where the rows are.
+    is_to_reveal: bool,
     at_one_click: bool,
     is_driven: bool,
     /// None of the rows is what is shown elsewhere: the selected one looks like the others, until the list
@@ -157,6 +173,7 @@ impl<M: 'static> List<M> {
             on_activate: None,
             pressed: None,
             seen: None,
+            is_to_reveal: false,
             at_one_click: false,
             is_driven: false,
             is_elsewhere: false,
@@ -323,7 +340,8 @@ impl<M: 'static> List<M> {
         self.selected = row.min(self.rows.len().saturating_sub(1));
         self.only(self.selected);
         self.reveal();
-        Response::none().redraw()
+        // Of rows that were just set, that has to come first.
+        if self.is_to_reveal { Response::none().layout() } else { Response::none().redraw() }
     }
 
     /// Selects the row this many further down, or up for a negative number, but none past the ends.
@@ -333,6 +351,10 @@ impl<M: 'static> List<M> {
     }
 
     fn reveal(&mut self) {
+        self.is_to_reveal = self.seen.is_some();
+        if self.is_to_reveal {
+            return;
+        }
         let (start, end) = self.span(self.selected);
         let page = i64::from(self.room.h());
         self.position = self.position.max(end.saturating_sub(page)).min(start);
@@ -382,6 +404,9 @@ impl<M: 'static> View<M> for List<M> {
             end = end.saturating_add(inside.saturating_add(PADDING.saturating_mul(2)).into());
             end
         }));
+        if self.is_to_reveal {
+            self.reveal();
+        }
         Response::none()
     }
 

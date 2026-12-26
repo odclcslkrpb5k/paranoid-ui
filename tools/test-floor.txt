@@ -27,7 +27,7 @@ paranoid-ui-x11::startup 3
 paranoid-ui-x11::tray 2
 paranoid-ui::buttons 7
 paranoid-ui::drag 9
-paranoid-ui::forms 15
+paranoid-ui::forms 17
 paranoid-ui::hotkey 4
 paranoid-ui::launch 3
 paranoid-ui::menu 16

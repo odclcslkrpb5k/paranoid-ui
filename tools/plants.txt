@@ -117,6 +117,7 @@ click_on_rows_not_drawn_yet|tests|FAIL .*a_click_before_new_rows_are_drawn_is_fo
 repeat_is_a_new_press|tests|FAIL .*a_key_that_is_held_says_that_it_repeats
 held_key_answers_again|tests|FAIL .*what_is_meant_once_is_not_done_again_while_the_key_is_held
 unknown_modifier_left_out|tests|FAIL .*what_has_no_name_here_is_noticed_and_locks_are_not
+revealed_by_the_old_heights|tests|FAIL .*a_row_selected_with_new_rows_comes_in_sight_by_their_heights
 popup_keys_go_astray|tests|FAIL .*a_popup_window_is_typed_in
 window_stays_too_small|tests|FAIL .*a_window_grows_when_its_widgets_need
 number_past_its_range|tests|FAIL .*(arrows_and_keys_step_a_number|no_typing_leads_out)

@@ -378,6 +378,59 @@ fn a_click_says_what_was_held_when_the_button_went_down() {
     assert_eq!(desk.ui.take_messages(), [Message::ActivatedWith(0, shift)]);
 }
 
+/// Enter must not act on what is out of sight.
+#[test]
+fn a_row_selected_with_new_rows_comes_in_sight_by_their_heights() {
+    let mut desk = Desk::new();
+    let list = desk.list(List::new());
+    let tall = |count: usize| {
+        let row = |n: usize| ListRow::new(format!("Tall {n}")).picture_room(Size::new(40, 70));
+        (0..count).map(row).collect::<Vec<_>>()
+    };
+    let rect = desk.rect(list);
+    let bright = |desk: &Desk| {
+        let inside = rect.inset(CLASSIC.bevel.into());
+        let color = |y: i32| desk.pixel(Point::new(inside.x() + 1, y));
+        let is_lit = |&y: &i32| [CLASSIC.selected, CLASSIC.selected_inactive].contains(&color(y));
+        (inside.y()..inside.bottom()).filter(is_lit).count()
+    };
+    // Within the old rows, and past them.
+    for (row, count) in [(15, 20), (45, 50), (0, 50)] {
+        let change = |list: &mut List<Message>| {
+            drop(list.set_rows(tall(count)));
+            list.select(row)
+        };
+        desk.ui.update_view(list, change).unwrap();
+        desk.show();
+        assert_eq!(desk.selected(list), Some(row));
+        // All of its 70 pixels and what is around them.
+        assert!(bright(&desk) >= 70, "row {row}: {}", bright(&desk));
+        desk.ui.update_view(list, |list| list.set_rows(rows())).unwrap();
+        desk.show();
+    }
+}
+
+#[test]
+fn a_key_says_what_a_row_stands_for_whatever_it_looks_like() {
+    let mut desk = Desk::new();
+    let list = desk.list(List::new().at_one_click());
+    let rect = desk.rect(list);
+    let at = Point::new(rect.x() + 20, rect.y() + 6);
+    let row = |text: &str, key: u64| vec![ListRow::new(text).key(key)];
+    for (before, after, counts) in [
+        (row("Image", 1), row("Image 1920x1080", 1), true),
+        (row("Image", 1), row("Image", 2), false),
+        (row("Image", 1), vec![ListRow::new("Image")], true),
+    ] {
+        desk.ui.update_view(list, |list| list.set_rows(before)).unwrap();
+        desk.show();
+        desk.press(at);
+        desk.ui.update_view(list, |list| list.set_rows(after)).unwrap();
+        let wanted: &[Message] = if counts { &[Message::Activated(0)] } else { &[] };
+        assert_eq!(desk.release(at), wanted);
+    }
+}
+
 /// Until the next frame the user sees the old rows.
 #[test]
 fn a_click_before_new_rows_are_drawn_is_for_those_that_are_still_the_same() {
