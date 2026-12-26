@@ -13,6 +13,7 @@ use crate::ui::Ui;
 pub struct Tray<M> {
     pub(crate) title: String,
     pub(crate) icons: Vec<Arc<Image>>,
+    pub(crate) shapes: Vec<Arc<Image>>,
     pub(crate) tip: String,
     on_click: Option<M>,
     menu: Menu<M>,
@@ -30,7 +31,7 @@ impl<M> Tray<M> {
     pub fn new(title: impl Into<String>, icon: impl Into<Arc<Image>>) -> Self {
         let title = title.into();
         let (tip, icons) = (title.clone(), vec![icon.into()]);
-        Self { title, icons, tip, on_click: None, menu: Menu::new() }
+        Self { title, icons, shapes: Vec::new(), tip, on_click: None, menu: Menu::new() }
     }
 
     /// The same picture in another size. The panel decides how large the icon is, some 16 to 48
@@ -38,6 +39,15 @@ impl<M> Tray<M> {
     #[must_use]
     pub fn icon(mut self, icon: impl Into<Arc<Image>>) -> Self {
         self.icons.push(icon.into());
+        self
+    }
+
+    /// The picture as a shape in one colour, as symbolic icons are, in one or more sizes. Only its opacity counts: the
+    /// panel says which colour its icons have, and it changes with the panel's. A panel that names none, or
+    /// nonsense, gets the pictures in their own colours.
+    #[must_use]
+    pub fn symbolic(mut self, shape: impl Into<Arc<Image>>) -> Self {
+        self.shapes.push(shape.into());
         self
     }
 
@@ -68,6 +78,8 @@ impl<M> Tray<M> {
 pub struct TrayPlan {
     pub title: String,
     pub icons: Vec<Arc<Image>>,
+    /// The same as shapes for the panel to colour.
+    pub shapes: Vec<Arc<Image>>,
 }
 
 /// The icon of a program, with the menu and tip that belong to it.

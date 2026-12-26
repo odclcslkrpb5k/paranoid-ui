@@ -132,6 +132,8 @@ locked_drive_waits_for_ever|tests|FAIL .*an_encrypted_drive_asks_for_its_passwor
 mounted_drive_takes_the_user_along|tests|FAIL .*a_drive_that_is_clicked_is_mounted
 drive_twice_among_places|tests|FAIL .*drives_are_among_the_places
 only_inside_the_pointer_rests|tests|FAIL .*outside_the_window_it_rests_as_well
+shape_in_another_colour|tests|FAIL .*a_shape_has_the_colour_of_the_panel
+panel_changes_colour_unheard|tests|FAIL .*a_shape_has_the_colour_of_the_panel
 popup_keys_go_astray|tests|FAIL .*a_popup_window_is_typed_in
 window_stays_too_small|tests|FAIL .*a_window_grows_when_its_widgets_need
 number_past_its_range|tests|FAIL .*(arrows_and_keys_step_a_number|no_typing_leads_out)

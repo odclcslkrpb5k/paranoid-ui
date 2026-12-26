@@ -27,7 +27,7 @@ use x11rb::protocol::xproto::{
     Atom, AtomEnum, ChangeWindowAttributesAux, ClientMessageEvent, ConfigureWindowAux,
     ConnectionExt as _, CreateGCAux, CreateWindowAux, EventMask, Gcontext, GrabMode, GrabStatus,
     Gravity, ImageOrder, KEY_PRESS_EVENT, KeyButMask, NotifyDetail, NotifyMode, PropMode,
-    Rectangle, Screen, StackMode, Timestamp, VisualClass, WindowClass,
+    PropertyNotifyEvent, Rectangle, Screen, StackMode, Timestamp, VisualClass, WindowClass,
 };
 use x11rb::rust_connection::RustConnection;
 use x11rb::wrapper::ConnectionExt as _;
@@ -1327,13 +1327,21 @@ impl Display {
                 (e.window, self.state_changed(e.window)?)
             }
             X::PropertyNotify(e) => {
-                self.selections.property_changed(&self.connection, &e)?;
+                self.foreign_property(&e)?;
                 return Ok(None);
             }
             X::LeaveNotify(e) => (e.event, Some(Event::PointerLeft)),
             other => return self.translate_input(other),
         };
         Ok(self.of_open_window(window, event))
+    }
+
+    /// A window of another program says something new: the panel, or whoever takes data.
+    fn foreign_property(&mut self, e: &PropertyNotifyEvent) -> Result<(), Error> {
+        if self.tray.recoloured(&self.connection, e.window, e.atom)? {
+            return Ok(());
+        }
+        self.selections.property_changed(&self.connection, e)
     }
 
     /// Which key went down. What it types follows.

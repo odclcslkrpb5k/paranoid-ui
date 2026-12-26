@@ -47,6 +47,11 @@ program.set_tray(Some(tray))?;
 - **Its messages** have no window as their source.
 - **To change it,** its menu or its tip, set it again. `None` takes it away.
 - **It keeps nothing running:** hold a `KeepAlive`, for the panel may start later, or never.
+- **In the panel's own colour:** `.symbolic(shape_48).symbolic(shape_22)` gives the picture as a shape too. Only its opacity
+  counts, and the panel says the colour (`_NET_SYSTEM_TRAY_COLORS`), also when that changes. With a panel that says none, the
+  others are shown as they are.
+  Xfce's panel (4.18 and 4.20, by its source) says it when it starts and when it is turned, and not at a change of theme: the
+  icon has the new colour once the panel was restarted.
 - **The panel** decides on the size. Give the picture in a few sizes: one is scaled down if it must
   be, and never up. If the panel ends, the icon is back when another starts.
 

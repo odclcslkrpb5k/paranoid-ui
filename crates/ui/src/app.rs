@@ -183,7 +183,10 @@ impl Screen {
                 {
                     popups.close(&mut self.display)?;
                 }
-                let look = plan.map(|TrayPlan { title, icons }| TrayLook { title, class, icons });
+                let look = plan.map(|plan| {
+                    let TrayPlan { title, icons, shapes } = plan;
+                    TrayLook { title, class, icons, shapes }
+                });
                 self.display.set_tray(look)?;
             }
             Order::Launch(number, Launch { starting, announced, moment }) => {

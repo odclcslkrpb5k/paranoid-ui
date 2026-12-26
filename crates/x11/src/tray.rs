@@ -25,6 +25,7 @@ const MAX_SIDE: i32 = 1024;
 
 x11rb::atom_manager! {
     Atoms: AtomsCookie {
+        _NET_SYSTEM_TRAY_COLORS,
         _NET_SYSTEM_TRAY_OPCODE,
         _NET_SYSTEM_TRAY_VISUAL,
         _NET_WM_NAME,
@@ -42,6 +43,8 @@ pub struct TrayLook {
     pub class: String,
     /// The same picture in one or more sizes.
     pub icons: Vec<Arc<Image>>,
+    /// The same as shapes, of which only the opacity counts: drawn in the colour that the panel names, if it does.
+    pub shapes: Vec<Arc<Image>>,
 }
 
 /// Our window in the panel.
@@ -62,6 +65,8 @@ pub(crate) struct Tray {
     selection: Atom,
     look: Option<TrayLook>,
     host: u32,
+    /// What the panel wants shapes to be drawn in.
+    ink: Option<[u8; 3]>,
     icon: Option<Icon>,
 }
 
@@ -74,7 +79,7 @@ impl Tray {
         let atoms = Atoms::new(connection)?.reply()?;
         let name = format!("_NET_SYSTEM_TRAY_S{screen}");
         let selection = connection.intern_atom(false, name.as_bytes())?.reply()?.atom;
-        Ok(Self { atoms, root, selection, look: None, host: NONE, icon: None })
+        Ok(Self { atoms, root, selection, look: None, host: NONE, ink: None, icon: None })
     }
 
     pub(crate) const fn is_tray(&self, selection: Atom) -> bool {
@@ -128,6 +133,8 @@ impl Tray {
         }
         let watch = ChangeWindowAttributesAux::new().event_mask(crate::selection::foreign_events());
         connection.change_window_attributes(self.host, &watch)?.ignore_error();
+        // After asking to hear of changes: none is missed.
+        self.ink = self.read_ink(connection)?;
         let (window, class) = (connection.generate_id()?, WindowClass::INPUT_OUTPUT);
         let events = EventMask::EXPOSURE | EventMask::STRUCTURE_NOTIFY;
         let (w, h) = (22, 22);
@@ -182,6 +189,38 @@ impl Tray {
         let (name, string) = (AtomEnum::WM_CLASS, AtomEnum::STRING);
         connection.change_property8(replace, window, name, string, class.as_bytes())?;
         Ok(())
+    }
+
+    /// The colour that the panel has for shapes: the first of its four, each of red, green and blue in 16 bits.
+    fn read_ink(&self, connection: &RustConnection) -> Result<Option<[u8; 3]>, Error> {
+        /// Foreground, error, warning and success.
+        const PARTS: usize = 12;
+        let (name, kind) = (self.atoms._NET_SYSTEM_TRAY_COLORS, AtomEnum::CARDINAL);
+        // One more than there are, to see that there are no more.
+        let reply = connection.get_property(false, self.host, name, kind, 0, 13)?.reply();
+        let Ok(reply) = reply else {
+            return Ok(None);
+        };
+        let parts: Vec<u32> = reply.value32().map_or_else(Vec::new, Iterator::collect);
+        Ok(if parts.len() == PARTS { ink(&parts) } else { None })
+    }
+
+    /// True for the panel's own word on its colours. The icon has them then.
+    pub(crate) fn recoloured(
+        &mut self,
+        connection: &RustConnection,
+        window: u32,
+        name: Atom,
+    ) -> Result<bool, Error> {
+        if window == NONE || window != self.host || name != self.atoms._NET_SYSTEM_TRAY_COLORS {
+            return Ok(false);
+        }
+        let ink = self.read_ink(connection)?;
+        if ink != self.ink {
+            self.ink = ink;
+            self.draw(connection)?;
+        }
+        Ok(true)
     }
 
     /// The visual the panel wants, if that is one with opacity: 32 bits, colours as everywhere here.
@@ -278,10 +317,14 @@ impl Tray {
             return Ok(());
         }
         connection.clear_area(false, window, 0, 0, 0, 0)?.ignore_error();
-        let Some(image) = best(&look.icons, icon.size) else {
-            return Ok(());
+        let shape = self.ink.and_then(|ink| Some((best(&look.shapes, icon.size)?, ink)));
+        let image = match shape {
+            Some((shape, ink)) => inked(&shape.fitted(icon.size), ink),
+            None => match best(&look.icons, icon.size) {
+                Some(image) => image.fitted(icon.size),
+                None => return Ok(()),
+            },
         };
-        let image = image.fitted(icon.size);
         let small = |n: i32| u16::try_from(n).unwrap_or(0);
         let (w, h) = (small(image.size().w()), small(image.size().h()));
         let place = |n: i32| i16::try_from(n).unwrap_or(0);
@@ -313,6 +356,22 @@ fn best(icons: &[Arc<Image>], room: Size) -> Option<&Arc<Image>> {
     let room = room.w().min(room.h());
     let enough = icons.iter().filter(|icon| side(icon) >= room).min_by_key(side);
     enough.or_else(|| icons.iter().max_by_key(side))
+}
+
+/// A colour of three parts with 16 bits each, or none if they have more.
+fn ink(parts: &[u32]) -> Option<[u8; 3]> {
+    let part = |at: usize| {
+        let part = u16::try_from(*parts.get(at)?).ok()?;
+        // 65535 is 255 times this, so half of it rounds.
+        u8::try_from(u32::from(part).saturating_add(128) / 257).ok()
+    };
+    Some([part(0)?, part(1)?, part(2)?])
+}
+
+/// A shape in one colour.
+fn inked(shape: &Image, [r, g, b]: [u8; 3]) -> Image {
+    let pixels = shape.pixels().iter().map(|&[.., a]| [r, g, b, a]).collect();
+    Image::new(shape.size(), pixels).unwrap_or_default()
 }
 
 /// Blue, green, red and opacity for each pixel: over what is behind it, or where that is not given
@@ -348,6 +407,14 @@ mod tests {
         let taken = |room: i32| best(&icons, Size::new(room, room + 9)).unwrap().size().w();
         assert_eq!([16, 17, 24, 25, 99].map(taken), [16, 24, 24, 48, 48]);
         assert!(best(&[], FIRST).is_none());
+    }
+
+    #[test]
+    fn a_colour_has_16_bits_a_part() {
+        assert_eq!(ink(&[0, 65535, 0x8080, 1]), Some([0, 255, 128]));
+        assert_eq!(ink(&[128, 129, 65406]), Some([0, 1, 254]));
+        assert_eq!(ink(&[65536, 0, 0]), None);
+        assert_eq!(ink(&[0, 0]), None);
     }
 
     #[test]

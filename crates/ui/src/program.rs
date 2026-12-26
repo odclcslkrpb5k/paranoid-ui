@@ -501,8 +501,8 @@ impl<M: Clone + 'static> Program<M> {
     /// Never in practice.
     pub fn set_tray(&mut self, tray: Option<Tray<M>>) -> Result<(), UiError> {
         let plan = tray.as_ref().map(|tray| {
-            let (title, icons) = (tray.title.clone(), tray.icons.clone());
-            TrayPlan { title, icons }
+            let (icons, shapes) = (tray.icons.clone(), tray.shapes.clone());
+            TrayPlan { title: tray.title.clone(), icons, shapes }
         });
         match (tray, &mut self.tray) {
             (Some(tray), Some(hung)) => hung.change(tray),

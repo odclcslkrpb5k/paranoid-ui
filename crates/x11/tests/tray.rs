@@ -147,6 +147,19 @@ impl Panel {
         self.x.sync().unwrap();
     }
 
+    /// Says which colours its icons have, in so many bits a number.
+    fn colours(&self, colours: &[u32], bits: u8) {
+        let (name, window) = (self.atom("_NET_SYSTEM_TRAY_COLORS"), self.window);
+        let (replace, kind) = (PropMode::REPLACE, AtomEnum::CARDINAL);
+        if bits == 32 {
+            self.x.change_property32(replace, window, name, kind, colours).unwrap();
+        } else {
+            let bytes: Vec<u8> = colours.iter().flat_map(|c| c.to_ne_bytes()).collect();
+            self.x.change_property8(replace, window, name, kind, &bytes).unwrap();
+        }
+        self.x.sync().unwrap();
+    }
+
     /// Lets the icon's program and the server do everything there is to do.
     fn settle(&self, ours: &mut Display) -> Vec<Event> {
         let mut events = Vec::new();
@@ -193,7 +206,8 @@ fn look() -> TrayLook {
         _ => [0, 0, 255, 128],
     });
     let icon = Image::new(Size::new(20, 20), pixels.collect()).unwrap();
-    TrayLook { title: "Icon".into(), class: "test".into(), icons: vec![Arc::new(icon)] }
+    let icons = vec![Arc::new(icon)];
+    TrayLook { title: "Icon".into(), class: "test".into(), icons, shapes: Vec::new() }
 }
 
 #[test]
@@ -233,6 +247,47 @@ fn the_icon_shows_the_panel_through_and_hears_the_mouse() {
         panel.settle(&mut ours);
         assert_eq!(ours.tray(), None);
         assert!(panel.x.get_geometry(icon).unwrap().reply().is_err(), "it is gone");
+    }
+}
+
+#[test]
+fn a_shape_has_the_colour_of_the_panel_and_changes_with_it() {
+    /// The other three of the panel's colours, which are not used.
+    const OTHERS: [u32; 9] = [0xffff; 9];
+    let colours = |first: [u32; 3]| [&first[..], &OTHERS].concat();
+    for clear in [false, true] {
+        let server = start();
+        let panel = Panel::new(&server, clear);
+        panel.colours(&colours([0xffff, 0x8080, 0]), 32);
+        let mut ours = Display::connect(Some(&server.1)).unwrap();
+        // Green as it is drawn, which does not count.
+        let shape = Image::new(Size::new(24, 24), vec![[0, 255, 0, 255]; 576]).unwrap();
+        ours.set_tray(Some(TrayLook { shapes: vec![Arc::new(shape)], ..look() })).unwrap();
+        let icon = panel.take(&mut ours, 24);
+        assert_eq!(panel.pixel(icon, 12, 12), [0, 128, 255]);
+        panel.colours(&colours([0, 0, 0]), 32);
+        panel.settle(&mut ours);
+        assert_eq!(panel.pixel(icon, 12, 12), [0, 0, 0], "another theme");
+        // Whatever is no such list has it drawn as it is.
+        for (list, bits) in [
+            (colours([0x1_0000, 0, 0]), 32),
+            (vec![0; 11], 32),
+            (vec![0; 13], 32),
+            (vec![], 32),
+            (vec![0; 12], 8),
+        ] {
+            panel.colours(&colours([0, 0, 0]), 32);
+            panel.settle(&mut ours);
+            assert_eq!(panel.pixel(icon, 12, 12), [0, 0, 0]);
+            panel.colours(&list, bits);
+            panel.settle(&mut ours);
+            assert_eq!(panel.pixel(icon, 12, 12), [255, 0, 0], "{list:?}");
+        }
+        panel.colours(&colours([0, 0, 0]), 32);
+        let name = panel.atom("_NET_SYSTEM_TRAY_COLORS");
+        panel.x.delete_property(panel.window, name).unwrap();
+        panel.settle(&mut ours);
+        assert_eq!(panel.pixel(icon, 12, 12), [255, 0, 0], "it names none any more");
     }
 }
 

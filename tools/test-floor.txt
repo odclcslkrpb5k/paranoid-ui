@@ -18,7 +18,7 @@ paranoid-ui-text::fit 6
 paranoid-ui-text::font 10
 paranoid-ui-text::kerning 5
 paranoid-ui-text::rich 14
-paranoid-ui-x11 46
+paranoid-ui-x11 47
 paranoid-ui-x11::clipboard 8
 paranoid-ui-x11::drag 11
 paranoid-ui-x11::film 7
@@ -26,7 +26,7 @@ paranoid-ui-x11::fullscreen 2
 paranoid-ui-x11::hotkeys 1
 paranoid-ui-x11::popup 6
 paranoid-ui-x11::startup 3
-paranoid-ui-x11::tray 2
+paranoid-ui-x11::tray 3
 paranoid-ui::buttons 7
 paranoid-ui::drag 9
 paranoid-ui::forms 17
