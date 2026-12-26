@@ -9,7 +9,7 @@ FROM ubuntu:26.04@sha256:c098726dd9b9733f3e885f8de0ef375206a311b0a317eadc40d347b
 # archive while it still has them, and from the snapshot otherwise: that service took six seconds for each of 250, and
 # answered 503 to some (2026-12-24). A file with another checksum is refused, wherever it is from.
 # xvfb, fontconfig and fonts-liberation are for the tests of a real window; xclip and GTK 3 (from
-# Python) are the other side of the clipboard's.
+# Python) are the other side of the clipboard's. dbus-daemon is the bus of the tests.
 ARG APT_SNAPSHOT=20261020T000000Z
 RUN apt-get update --error-on=any \
  && apt-get install -y --no-install-recommends ca-certificates \
@@ -20,8 +20,14 @@ RUN apt-get update --error-on=any \
  && apt-get update --error-on=any \
  && apt-get install -y --no-install-recommends \
       build-essential curl git shellcheck xvfb fontconfig fonts-liberation \
-      xclip python3-gi gir1.2-gtk-3.0 \
+      xclip python3-gi gir1.2-gtk-3.0 dbus-daemon \
  && rm -rf /var/lib/apt/lists/*
+
+# dbus-daemon does not start for a user without a name, and the container runs as whoever has the tree: 1000 has one in the
+# base, and GitHub's runner is 1001.
+RUN for id in $(seq 1001 1999); do \
+      printf 'user%s:x:%s:%s::/tmp:/usr/sbin/nologin\n' "$id" "$id" "$id" >> /etc/passwd || exit 1; \
+    done
 
 ENV RUSTUP_HOME=/opt/rustup CARGO_HOME=/opt/cargo PATH=/opt/cargo/bin:$PATH
 ARG RUSTUP=1.29.2 RUSTUP_SHA256=5be191e8c70a5007074254cb74d78dbfdd25cd5a61c27de7b8e5410122ec24f4

@@ -126,6 +126,12 @@ picture_too_soon|tests|FAIL .*a_picture_waits_for_its_time_and_one_that_stands_s
 room_told_again_and_again|tests|FAIL .*another_size_of_its_room_is_told_once
 panel_covers_what_should_fit|tests|FAIL .*a_window_too_large_for_its_monitor
 controls_take_the_keyboard|tests|FAIL .*controls_kept_from_the_keyboard_work
+anybody_asks_for_passwords|tests|FAIL .*a_question_from_another_program_is_not_asked
+password_has_no_end|tests|FAIL .*an_encrypted_drive_asks_for_its_password
+locked_drive_waits_for_ever|tests|FAIL .*an_encrypted_drive_asks_for_its_password
+mounted_drive_takes_the_user_along|tests|FAIL .*a_drive_that_is_clicked_is_mounted
+drive_twice_among_places|tests|FAIL .*drives_are_among_the_places
+only_inside_the_pointer_rests|tests|FAIL .*outside_the_window_it_rests_as_well
 popup_keys_go_astray|tests|FAIL .*a_popup_window_is_typed_in
 window_stays_too_small|tests|FAIL .*a_window_grows_when_its_widgets_need
 number_past_its_range|tests|FAIL .*(arrows_and_keys_step_a_number|no_typing_leads_out)

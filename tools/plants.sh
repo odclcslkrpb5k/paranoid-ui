@@ -3,6 +3,7 @@
 # shellcheck disable=SC2329 # prove-checks calls each function by its name
 
 canvas=crates/base/src/canvas.rs
+drives=crates/ui/src/files/drives.rs
 gallery=crates/gallery/src/main.rs
 host=crates/ui/src/host.rs
 menu=crates/ui/src/menu.rs
@@ -131,6 +132,12 @@ plant_picture_too_soon() { sed -i 's/number.saturating_add(count))/number.satura
 plant_room_told_again_and_again() { sed -i 's/std::mem::replace(\&mut surface.told, size) != size/std::mem::replace(\&mut surface.told, size) == size/' crates/ui/src/surface.rs; }
 plant_panel_covers_what_should_fit() { sed -i 's/        let room = self.room_at(self.pointer_place()?)?;/        let room = self.monitor(Rect::default())?;/' crates/x11/src/display.rs; }
 plant_controls_take_the_keyboard() { sed -i 's/if self.focus != to \&\& !to.is_some_and(|raw| self.tree.has_no_keyboard(raw)) {/if self.focus != to \&\& to.is_none_or(|raw| self.tree.usable(raw)) {/' "$ui"; }
+plant_anybody_asks_for_passwords() { sed -i 's/Rule::new().sender(SERVICE).interface(INTERFACE)/Rule::new().interface(INTERFACE)/' "$drives"; }
+plant_password_has_no_end() { sed -i 's/^        secret.push(0);$/        secret.extend(None::<u8>);/' "$drives"; }
+plant_locked_drive_waits_for_ever() { sed -i 's/if self.mounts.asking.take_if(|asking| asking.mounting == mounting).is_some() {/if self.mounts.asking.take_if(|asking| asking.mounting != mounting).is_some() {/' crates/ui/src/files/mounting.rs; }
+plant_mounted_drive_takes_the_user_along() { sed -i 's/let is_wanted = done.asked == self.asked;/let is_wanted = done.asked <= self.asked;/' crates/ui/src/files/mounting.rs; }
+plant_drive_twice_among_places() { sed -i 's/                if all.iter().any(is_it) {/                if all.iter().all(is_it) {/' crates/ui/src/files/mounting.rs; }
+plant_only_inside_the_pointer_rests() { sed -i 's/let due = Some(self.clock.saturating_add(after));/let due = self.pointer_inside.then(|| self.clock.saturating_add(after));/' crates/ui/src/rest.rs; }
 plant_popup_keys_go_astray() { sed -i 's/let is_held = self.grab(id, Shared { mouse: true, keys: false })?;/let is_held = self.grab(id, Shared { mouse: true, keys: true })?;/' "$window"; }
 plant_window_stays_too_small() { sed -i 's/fixed.unwrap_or_else(|| now.max(min))/fixed.unwrap_or_else(|| now.max(now))/' "$window"; }
 plant_number_past_its_range() { sed -i 's/number.value = to.clamp(number.least, number.most);/number.value = to.clamp(number.least, number.most.max(9999));/' crates/ui/src/number.rs; }

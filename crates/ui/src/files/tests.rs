@@ -14,6 +14,8 @@ use crate::fonts::{FontFiles, Fonts};
 use crate::program::App;
 use crate::theme::CLASSIC;
 
+mod drives;
+
 const FILES: FontFiles<'static> = FontFiles {
     regular: include_bytes!("../../../../fixtures/fonts/LiberationSans-Regular.ttf"),
     bold: include_bytes!("../../../../fixtures/fonts/LiberationSans-Bold.ttf"),

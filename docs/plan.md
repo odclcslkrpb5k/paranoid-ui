@@ -165,7 +165,7 @@ Everything is drawn in the pixels of the screen, for some 100 to the inch. The o
 - The desktop's choices for smoothing and hinting text are not followed. With light hinting, GTK's
   usual, a few letters are a pixel wider there.
 - No accessibility interface.
-- The file dialogs show disks that are mounted, and cannot mount one: that takes D-Bus. Bookmarks to
+- The file dialogs mount drives (gvfs's service on the session's bus) and cannot let them go again. Phones are not among them. Bookmarks to
   other computers (`sftp://`) are kept and not shown. GNOME's switch for recent files, which it does not
   keep in `settings.ini`, is not followed. Previews are of pictures only.
 - Pictures can be made smaller (`Image::fitted`), and no widget does it by itself.

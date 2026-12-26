@@ -15,6 +15,9 @@ On 2026-12-24 the tool changed: it names the function whose source makes the cal
 it calls there. The same code then had 5,772 entries. They were sorted by what panics and by what is called (35 and
 125 of each in our crates), and compared with the kinds below; the lines were not all traced again. No new kind.
 
+On 2026-12-26 drives came to the file dialog, and with them `paranoid-dbus`, which has a review of its own (its `docs/panics.md`). The
+420 new entries were sorted in the same way. No new kind.
+
 ## What was found
 
 No line of ours was found that outside data can make panic. By kind:

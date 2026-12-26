@@ -43,8 +43,6 @@ fn window() -> Ui<Message> {
 #[test]
 fn it_goes_when_it_has_rested_and_comes_back_with_the_mouse() {
     let mut ui = window();
-    ui.advance(LONG);
-    assert_eq!(ui.take_messages(), [], "it is not here");
     ui.event(Event::PointerMoved(HERE));
     ui.advance(SECOND);
     ui.event(Event::PointerMoved(THERE));
@@ -62,7 +60,6 @@ fn it_goes_when_it_has_rested_and_comes_back_with_the_mouse() {
         Event::PointerMoved(HERE),
         Event::Pressed(HERE, MouseButton::Right, PLAIN, 0),
         Event::Wheel(HERE, 120, PLAIN),
-        Event::PointerLeft,
     ] {
         ui.event(event);
         assert_eq!(ui.take_messages(), [Message::Hidden(false)], "{event:?}");
@@ -77,6 +74,24 @@ fn it_goes_when_it_has_rested_and_comes_back_with_the_mouse() {
     ui.event(Event::PointerMoved(HERE));
     ui.advance(LONG);
     assert_eq!(ui.pointer_shape(), Pointer::Arrow);
+}
+
+#[test]
+fn outside_the_window_it_rests_as_well() {
+    let mut ui = window();
+    ui.advance(AFTER);
+    assert_eq!(ui.take_messages(), [Message::Hidden(true)], "it was never here");
+    ui.event(Event::PointerMoved(HERE));
+    assert_eq!(ui.take_messages(), [Message::Hidden(false)]);
+    ui.advance(SECOND);
+    ui.event(Event::PointerLeft);
+    ui.advance(SECOND);
+    assert_eq!(ui.take_messages(), [Message::Hidden(true)], "since it moved");
+    ui.event(Event::PointerMoved(HERE));
+    ui.advance(AFTER);
+    ui.event(Event::PointerLeft);
+    ui.advance(LONG);
+    assert_eq!(ui.take_messages(), [Message::Hidden(false), Message::Hidden(true)]);
 }
 
 #[test]

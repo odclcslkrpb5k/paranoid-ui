@@ -30,7 +30,7 @@ closes and finds windows; each window's widgets are a `Ui`, as before.
   `on_close` the application decides. Wayland has nothing like it for a key pressed elsewhere.
 - **`ui.set_fullscreen(true)`** asks the window manager for all of the monitor that the window is on. It may refuse, and the
   user may do and undo it there: `on_fullscreen` and `is_fullscreen` say what is so.
-- **`ui.hide_pointer(after, message)`** hides the pointer once it has rested over the window for so long, until the mouse is
+- **`ui.hide_pointer(after, message)`** hides the pointer once it has rested, over the window or outside, for so long, until the mouse is
   used. Not while a button is held or a menu is open. The message is for hiding with it what is there for it.
 - **A window grows** when its widgets need more room than it has.
 - **`Dialog`** makes the common kind: a heading, a text, buttons that close it. Enter presses the
@@ -71,6 +71,10 @@ itself. `private()` keeps them out of the desktop's list of recent files, where 
   it is false, create the file with `create_new`.
 - **Names that are no text** are opened as they are. Signs in them that would not show, or would turn
   the rest around, are shown as a sign for that.
+- **Drives** that are not mounted are among the places, and one click mounts them and goes there. They are those of GTK's
+  dialog, with its names: gvfs says which there are, on the session's bus. One that is encrypted asks for its password,
+  and only gvfs itself can have it asked. Closing the dialog gives up what is on its way. Without gvfs there is what is
+  mounted.
 - **The path** is a row of buttons as in Quoin, from home or the root down. After a step up it still leads to
   where the user was. What has no room is in a menu behind "…".
 - **One button sorts:** by name, by date with the newest first, or by size with the largest first. A click goes to

@@ -27,6 +27,7 @@ fn records(folder: &Folder) -> Records {
         state: at("state"),
         shared: vec![shared],
         mounts: folder.0.join("mounts"),
+        bus: None,
         program: String::from("a/<b>"),
     }
 }
@@ -48,6 +49,7 @@ fn places_are_those_of_the_desktop() {
     fs::write(&records.mounts, mounts).unwrap();
     let shown = |places: Vec<Place>| -> Vec<String> {
         let text = |place| match place {
+            Place::Drive { label, .. } => label,
             Place::Recent => String::from("recent"),
             Place::Folder { label, path, is_bookmark } => {
                 format!("{label}={}{}", path.display(), if is_bookmark { "*" } else { "" })

@@ -13,6 +13,7 @@ of the pinned version for the word; no dependency has been audited line by line.
 | `zerofrom` | Comes with `yoke` | None found |
 | `bitflags`, `gethostname` | Come with `rustix` and `x11rb` | 2 lines each |
 | `paranoid-png`, `-jpeg`, `-gif`, `-svg`, and what they need: `-inflate`, `-lzw`, `-pixels`, `-xml`, `-vector`, `-font`, `-unicode`, `-webp` | Image files, by the owner's rule; `-xml` also reads the desktop's list of recent files | Forbidden in all |
+| `paranoid-dbus` | The desktop's services, by the owner's own client: drives in the file dialog | Forbidden |
 | `unicode-segmentation` | Where a caret may stand | Denied |
 | `unicode-linebreak` | Where a line may break (UAX 14, Unicode 15) | None found |
 | `x11rb` | The X protocol without Xlib | Forbidden, as its `allow-unsafe-code` is off |

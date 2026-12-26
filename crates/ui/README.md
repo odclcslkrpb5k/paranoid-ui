@@ -97,7 +97,7 @@ fn main() -> Result<(), RunError> {
   `None` for what you do not need: a message for each frame that changes something never ends.
 - **Files:** `FileRequest::open()`, `open_several()`, `save(name)` and `choose_folder()`. Each `start`s a
   `FileDialog`, whose documentation shows how to pass it its events. It shares bookmarks, recent files and
-  the standard folders with GTK's dialog, starts where this program's last answer was, and shows pictures
+  the standard folders with GTK's dialog, starts where this program's last answer was, mounts drives, and shows pictures
   before they are opened. With `private()` it leaves no trace: for what others should not see.
 - **Hotkeys:** `Button::hotkey(now, Message::Hotkey)` shows one and records another after a click, Tab and
   Escape with others included. `Hotkey` is written and read as GTK and Xfce do (`to_string`, `parse`), and

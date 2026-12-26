@@ -32,12 +32,15 @@ impl<M> Rest<M> {
 
 /// The resting pointer.
 impl<M: Clone + 'static> Ui<M> {
-    /// Hides the pointer once it has rested over the window for so long, until it moves, a button goes down or a
+    /// Hides the pointer once it has rested for so long, until it moves over the window, a button goes down or a
     /// wheel turns. Not while a button is held or a menu is open. `message` hears of both, so that
     /// whatever is only there for the pointer can go and come with it.
+    ///
+    /// Outside the window it rests as well, wherever it is: controls over a film go when the user has the mouse on
+    /// another monitor, and when the window opens elsewhere.
     pub fn hide_pointer(&mut self, after: Duration, message: impl Fn(bool) -> Option<M> + 'static) {
         self.show_pointer();
-        let due = self.pointer_inside.then(|| self.clock.saturating_add(after));
+        let due = Some(self.clock.saturating_add(after));
         self.rest = Some(Rest { after, message: Box::new(message), due, is_hidden: false });
     }
 
@@ -64,14 +67,8 @@ impl<M: Clone + 'static> Ui<M> {
             // A window that opens or goes under it has the server tell where it is, too.
             Event::PointerMoved(at) => at != self.pointer || !self.pointer_inside,
             Event::Pressed(..) | Event::Released(..) | Event::Wheel(..) => true,
-            Event::PointerLeft => {
-                self.set_hidden(false);
-                if let Some(rest) = &mut self.rest {
-                    rest.due = None;
-                }
-                false
-            }
-            Event::Resized(_)
+            Event::PointerLeft
+            | Event::Resized(_)
             | Event::Exposed(_)
             | Event::Key(..)
             | Event::KeyDown(_)

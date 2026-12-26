@@ -16,6 +16,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use paranoid_ui_base::{Image, Key, Modifiers, Size};
 use paranoid_ui_image::ImageFile;
 
+use self::drives::{Drive, DriveNews};
+use self::mounting::{Mounts, with_drives};
 use self::records::{By, Habit, Place, Records};
 use crate::dialog::Dialog;
 use crate::drawings::DrawingFonts;
@@ -26,6 +28,8 @@ use crate::tree::{Id, UiError};
 use crate::ui::Ui;
 use crate::widget::{Button, Column, Entry, Label, Panel, Picture, Row, Toggle};
 
+mod drives;
+mod mounting;
 mod records;
 
 /// The most files of one folder that are listed. No person looks through more, and memory is finite.
@@ -173,6 +177,13 @@ enum Step {
     Read(u64, Arc<Listing>),
     /// The bookmarks were changed, or could not be.
     Placed(Arc<Vec<Place>>, Option<String>),
+    /// The places and the drives, after a change of these.
+    Drives(Arc<Vec<Place>>, Arc<Vec<Drive>>),
+    /// What became of a drive that is being mounted.
+    Drive(DriveNews),
+    /// The password for one was given, or the window for it closed.
+    Unlock(u64),
+    Locked(u64),
     /// What a picture looks like, and what there is to say about it.
     Seen(PathBuf, Option<Arc<Image>>, String),
     Looked(u64, PathBuf, Found),
@@ -281,7 +292,9 @@ pub struct FileDialog<M> {
     /// The file that the user is asked about.
     replacing: Option<PathBuf>,
     records: Arc<Records>,
-    places: Arc<Vec<Place>>,
+    /// As they are listed, with the drives.
+    places: Vec<Place>,
+    mounts: Mounts<M>,
     habit: Habit,
     /// The number of the last habit that was to be written, and that of the last one written.
     habits: u64,
@@ -350,7 +363,8 @@ impl FileRequest {
             asked: 0,
             replacing: None,
             records: Arc::new(records),
-            places: Arc::default(),
+            places: Vec::new(),
+            mounts: Mounts::default(),
             habit: Habit::default(),
             habits: 0,
             written: Arc::default(),
@@ -569,18 +583,26 @@ impl<M: Clone + Send + 'static> FileDialog<M> {
             Step::Begun(asked, listing, places, habit) => {
                 self.habit = habit;
                 self.show_order(ui)?;
-                self.show_places(ui, places)?;
+                self.show_places(ui, &places)?;
                 if asked == self.asked {
                     self.show(ui, listing)?;
                 } else {
                     self.sift(ui)?;
                 }
+                self.watch_drives(program, self.lists_recent());
             }
             Step::Read(asked, listing) if asked == self.asked => self.show(ui, listing)?,
             Step::Placed(places, trouble) => {
-                self.show_places(ui, places)?;
+                self.show_places(ui, &places)?;
                 ui.set_text(self.handles.status, &trouble.unwrap_or_default())?;
             }
+            Step::Drives(places, drives) => {
+                self.set_drives(drives);
+                self.show_places(ui, &places)?;
+            }
+            Step::Drive(news) => self.drive_news(program, news)?,
+            Step::Unlock(mounting) => self.unlock(program, mounting)?,
+            Step::Locked(mounting) => self.locked(mounting),
             Step::Seen(path, image, about) => {
                 self.is_looking = false;
                 if self.seen.as_ref() == Some(&path) {
@@ -654,10 +676,14 @@ impl<M: Clone + Send + 'static> FileDialog<M> {
         Ok(())
     }
 
+    const fn lists_recent(&self) -> bool {
+        matches!(self.purpose, Purpose::One | Purpose::Several)
+    }
+
     /// Finds out where to start, and what else there is to go to.
     fn begin(&mut self, program: &mut Program<M>, folder: Option<PathBuf>) -> Result<(), UiError> {
         let records = Arc::clone(&self.records);
-        let with_recent = matches!(self.purpose, Purpose::One | Purpose::Several);
+        let with_recent = self.lists_recent();
         self.ask(program, move |asked| {
             let habit = records.habit();
             let places = Arc::new(records.places(with_recent));
@@ -691,10 +717,11 @@ impl<M: Clone + Send + 'static> FileDialog<M> {
         });
     }
 
-    fn show_places(&mut self, ui: &mut Ui<M>, places: Arc<Vec<Place>>) -> Result<(), UiError> {
+    fn show_places(&mut self, ui: &mut Ui<M>, folders: &[Place]) -> Result<(), UiError> {
+        let places = with_drives(folders, self.known_drives());
         let row = |place: &Place| match place {
             Place::Recent => ListRow::new(RECENT),
-            Place::Folder { label, .. } => ListRow::new(&**label),
+            Place::Folder { label, .. } | Place::Drive { label, .. } => ListRow::new(&**label),
         };
         let rows = places.iter().map(row).collect();
         self.places = places;
@@ -707,6 +734,7 @@ impl<M: Clone + Send + 'static> FileDialog<M> {
         let here = |place: &Place| match place {
             Place::Recent => self.listing.is_recent,
             Place::Folder { path, .. } => !self.listing.is_recent && *path == self.listing.folder,
+            Place::Drive { .. } => false,
         };
         let place = self.places.iter().position(here);
         ui.update_view(self.handles.places, |list| list.stand_for(place))?;
@@ -724,6 +752,7 @@ impl<M: Clone + Send + 'static> FileDialog<M> {
     fn go(&mut self, program: &mut Program<M>, place: usize) -> Result<(), UiError> {
         match self.places.get(place).cloned() {
             Some(Place::Folder { path, .. }) => self.read(program, path),
+            Some(Place::Drive { label, volume }) => self.mount(program, volume, label),
             Some(Place::Recent) => {
                 let (records, folder) = (Arc::clone(&self.records), self.listing.folder.clone());
                 self.leave(program, "Looking for them ...")?;
@@ -738,7 +767,7 @@ impl<M: Clone + Send + 'static> FileDialog<M> {
     fn bookmark(&self, program: &mut Program<M>) -> Result<(), UiError> {
         let (records, folder, add) =
             (Arc::clone(&self.records), self.listing.folder.clone(), !self.is_bookmark());
-        let with_recent = self.places.contains(&Place::Recent);
+        let with_recent = self.lists_recent();
         self.aside(program, move || {
             let trouble = records.bookmark(&folder, add).err();
             let trouble = trouble.map(|why| format!("Cannot change the bookmarks: {why}"));

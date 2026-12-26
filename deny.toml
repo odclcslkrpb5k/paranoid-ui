@@ -48,4 +48,7 @@ allow-wildcard-paths = true
 [sources]
 unknown-registry = "deny"
 unknown-git = "deny"
-allow-git = ["https://github.com/odclcslkrpb5k/paranoid-codecs"]
+allow-git = [
+    "https://github.com/odclcslkrpb5k/paranoid-codecs",
+    "https://github.com/odclcslkrpb5k/paranoid-dbus",
+]

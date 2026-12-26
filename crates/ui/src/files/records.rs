@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use paranoid_dbus::Address;
 use paranoid_xml::{Kind, Options, Reader};
 
 use super::{ROOT, text_of};
@@ -42,7 +43,16 @@ const NO_RECENT: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Place {
     Recent,
-    Folder { label: String, path: PathBuf, is_bookmark: bool },
+    Folder {
+        label: String,
+        path: PathBuf,
+        is_bookmark: bool,
+    },
+    /// A disk that is not mounted.
+    Drive {
+        label: String,
+        volume: String,
+    },
 }
 
 /// What files are sorted by.
@@ -93,6 +103,8 @@ pub(super) struct Records {
     pub(super) shared: Vec<PathBuf>,
     /// What is mounted, as the kernel tells it.
     pub(super) mounts: PathBuf,
+    /// Where the desktop's services are. A test has its own, or none.
+    pub(super) bus: Option<Address>,
     pub(super) program: String,
 }
 
@@ -114,6 +126,7 @@ impl Records {
             state: or("XDG_STATE_HOME", ".local/state"),
             shared: std::env::split_paths(&shared).collect(),
             mounts: PathBuf::from("/proc/self/mountinfo"),
+            bus: Address::session(),
             program: program.map(text_of).unwrap_or_default(),
             home,
         }
