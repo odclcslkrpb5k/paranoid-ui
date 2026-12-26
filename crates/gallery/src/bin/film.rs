@@ -34,6 +34,8 @@ enum Message {
     Rest(bool),
     Pause,
     Fullscreen,
+    /// A second press: the first has paused, or gone on, and that was not meant.
+    Twice,
     End,
 }
 
@@ -128,6 +130,11 @@ impl App for Player {
                 self.go_on();
             }
             Message::Fullscreen => ui.set_fullscreen(!ui.is_fullscreen()),
+            Message::Twice => {
+                ui.set_fullscreen(!ui.is_fullscreen());
+                self.is_paused = !self.is_paused;
+                self.go_on();
+            }
             Message::End => {
                 self.report();
                 program.quit();
@@ -162,9 +169,10 @@ fn start(program: &mut Program<Message>, buffers: &Buffers) -> Result<Player, Ui
     let window = Window::new("Film").size(PICTURE);
     let opened = program.open(window, |ui| {
         ui.set_margin(0);
-        let on_press = |button, count| {
-            let what = if count == 1 { Message::Pause } else { Message::Fullscreen };
-            (button == MouseButton::Left).then_some(what)
+        let on_press = |button, count| match (button, count) {
+            (MouseButton::Left, 1) => Some(Message::Pause),
+            (MouseButton::Left, 2) => Some(Message::Twice),
+            _ => None,
         };
         let surface = Surface::new(buffers).least(Size::new(320, 180));
         let surface = surface.on_news(Message::Film).on_press(on_press);

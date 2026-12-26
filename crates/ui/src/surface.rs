@@ -84,6 +84,7 @@ impl<M> Surface<M> {
     }
 
     /// The message when a button goes down on it, with how many clicks that makes. It takes no keyboard.
+    /// A double click is told twice, as 1 and as 2: what the first did is there to be taken back by the second.
     #[must_use]
     pub fn on_press(mut self, message: impl Fn(MouseButton, u8) -> Option<M> + 'static) -> Self {
         self.on_press = Some(Box::new(message));

@@ -32,5 +32,6 @@ ui.show_film(surface, Showing { buffer, size, not_before: None })?;
   ([windows.md](windows.md)).
 - **Without shared memory, as on a remote display, every picture is refused.** Sending 60 a second there would show nothing useful.
 
-Measured by Capstan's session on the owner's laptop, xfwm4 with its compositor, 1920x1080 at 60 Hz (2026-12-26): none of 1500 refreshes
-missed, by a trial of the same method. On Xvfb: 360 pictures in 6 seconds.
+Measured by Capstan's session on the owner's laptop, xfwm4 with its compositor, 1920x1080 at 60 Hz (2026-12-26): the example `film`
+showed 2399 pictures in 40 seconds, 16653 us between them and 16667 at most, so no refresh was missed. The owner saw no tearing. On Xvfb:
+360 pictures in 6 seconds.
