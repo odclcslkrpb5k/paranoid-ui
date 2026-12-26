@@ -123,6 +123,20 @@ Answers to what Jackstay, a clipboard history, asked for its own move are in [ja
   PNG pictures are read: one that paints them from outlines (`COLR`, which some systems ship) or holds
   them as Apple does (`sbix`) shows as if it were not there.
 
+- **M6, Capstan, begun:** what a video player needs (owner, 2026-12-26). Its plan is in its own repository; the shape of
+  these was agreed with its session.
+  - **A shuttle** with a film strip, done ([view.md](view.md)).
+  - **A surface for pixels that the application did not draw.** The toolkit makes four buffers, sealed memory files, before
+    it connects to X, and gives out their descriptors: a confined process writes the pixels. The application says which
+    to show, and hears when it was shown and when it is free, which is only after another has taken its place. Times are
+    a type of their own on `CLOCK_MONOTONIC`. No surface without shared memory. Waits for Capstan's measurements
+    on the owner's desktop: pixmaps directly on shared files, or a copy; a child window, or a part of ours. On Xvfb (2026-12-26) such
+    a pixmap needs a file that the server may write to, and `Present` said when each was shown.
+  - **Widgets above others:** controls over the picture. There is no container for that yet.
+  - **Fullscreen,** and a pointer that is not shown.
+  - **Keeping the screen awake.** By X alone if that is enough on the owner's desktop, which is to be tried. If not it
+    takes D-Bus, which the toolkit does not have.
+
 ## WebAssembly, a stretch goal
 
 A program made with this toolkit, in a browser. To be explored once the projects now moving to the toolkit have moved

@@ -25,6 +25,8 @@ pub struct Host<M> {
     view: Box<dyn View<M>>,
     /// The least room it asks for.
     min: Size,
+    /// The least height that it said it needs.
+    height: i32,
     /// What the view has, without its edge and scrollbar.
     pub(crate) inside: Rect,
     pub(crate) bar: Option<Bar>,
@@ -36,9 +38,9 @@ pub struct Host<M> {
 
 impl<M: 'static> Host<M> {
     /// The least room it takes.
-    pub(crate) fn measure(&self, fonts: &mut Fonts, theme: &Theme) -> Size {
-        let height = self.view.height(theme, &mut Measure { fonts });
-        Size::new(self.min.w(), self.min.h().max(height))
+    pub(crate) fn measure(&mut self, fonts: &mut Fonts, theme: &Theme) -> Size {
+        self.height = self.view.height(theme, &mut Measure { fonts });
+        Size::new(self.min.w(), self.min.h().max(self.height))
     }
 
     /// Where the pointer is in a view that wants to know.
@@ -159,6 +161,7 @@ impl<M: Clone + 'static> Ui<M> {
         let host = Host {
             view: Box::new(view),
             min,
+            height: 0,
             inside: Rect::default(),
             bar: None,
             stale: true,
@@ -230,8 +233,12 @@ impl<M: Clone + 'static> Ui<M> {
             self.damage = self.damage.union(bar.rect);
             self.hover_stale = true;
         }
+        let mut is_resized = false;
         if response.layout {
             host.stale = true;
+            let height = host.height;
+            host.measure(&mut self.fonts.get(), &self.theme);
+            is_resized = host.height != height;
         }
         let part = match response.redraw {
             Redraw::All => rect,
@@ -250,6 +257,10 @@ impl<M: Clone + 'static> Ui<M> {
                 let due = self.clock.saturating_add(after.max(Duration::from_millis(1)));
                 self.timers.push(Timer { raw, tag, due });
             }
+        }
+        if is_resized {
+            // What is around it has to move.
+            self.touch();
         }
         let used = response.used;
         if let Some((by, menu)) = response.menu {

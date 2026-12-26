@@ -32,6 +32,18 @@ to draw again, everything to draw again, a new layout, timers, a bell.
 values behind the buttons are the application's own, and labels are shown as they are given. Its documentation
 has an example.
 
+## The shuttle
+
+`Shuttle` is one too: a place between 0 and an end, in whole numbers of what the application counts in, to be dragged.
+It is made for films (owner, 2026-12-26).
+
+- **Taking it, dragging it and letting it go** are messages of their own. Taken by hand it does not move until the hand
+  does, and `set_position` does not take it out of the hand.
+- **Only what it moves over is drawn again.**
+- **`film_strip(size)`** paints what it moves over with stills. The strip works out how many it has room for and asks for
+  those, by the places they show: `on_stills`. They may come one by one, in any order and late. Until one is
+  there, one from close by stands in, if there is any, and never one from further away.
+
 ## Layout and scrolling
 
 - **`layout` is called** when the room, the fonts or the theme changed, or a response asked for it. All

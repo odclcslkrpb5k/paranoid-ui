@@ -34,6 +34,7 @@ paranoid-ui::path 6
 paranoid-ui::program 16
 paranoid-ui::rich 2
 paranoid-ui::select 8
+paranoid-ui::shuttle 10
 paranoid-ui::tabs 12
 paranoid-ui::tips 6
 paranoid-ui::tray 6

@@ -103,6 +103,9 @@ path_forgets_the_way_back|tests|FAIL .*the_path_goes_up_and_down_again
 telltale_stays|tests|FAIL .*a_file_that_tells_what_was_shown_is_removed_and_no_other
 path_drops_on_what_it_may_not|tests|FAIL .*only_a_part_that_takes_it_is_lit_under_a_drag
 view_height_ignored|tests|FAIL .*it_is_as_high_as_its_text_needs
+shuttle_jumps_when_taken|tests|FAIL .*taken_by_hand_it_does_not_move_until_the_hand_does
+shuttle_torn_from_the_hand|tests|FAIL .*the_film_does_not_take_it_out_of_the_hand
+still_from_far_away|tests|FAIL .*a_still_stands_in_only_for_its_neighbours
 popup_keys_go_astray|tests|FAIL .*a_popup_window_is_typed_in
 window_stays_too_small|tests|FAIL .*a_window_grows_when_its_widgets_need
 number_past_its_range|tests|FAIL .*(arrows_and_keys_step_a_number|no_typing_leads_out)

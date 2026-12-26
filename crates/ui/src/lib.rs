@@ -21,6 +21,7 @@ mod record;
 mod remembered;
 mod scrollbar;
 mod secret;
+mod shuttle;
 mod store;
 mod tabs;
 pub mod theme;
@@ -54,6 +55,7 @@ pub use path_bar::PathBar;
 pub use program::{
     App, Ended, KeepAlive, Moment, Opening, Order, Program, Proxy, Window, WindowId,
 };
+pub use shuttle::{Shuttle, Shuttling, Stills};
 pub use tabs::{TabBar, TabId};
 pub use theme::Theme;
 pub use tray::{Tray, TrayPlan};
