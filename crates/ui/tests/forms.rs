@@ -378,6 +378,33 @@ fn a_click_says_what_was_held_when_the_button_went_down() {
     assert_eq!(desk.ui.take_messages(), [Message::ActivatedWith(0, shift)]);
 }
 
+/// Until the next frame the user sees the old rows.
+#[test]
+fn a_click_before_new_rows_are_drawn_is_for_those_that_are_still_the_same() {
+    let mut desk = Desk::new();
+    let list = desk.list(List::new().at_one_click());
+    let rect = desk.rect(list);
+    let click = |desk: &mut Desk, row: i32| {
+        let at = Point::new(rect.x() + 20, rect.y() + 6 + row * 21);
+        desk.ui.event(Event::Pressed(at, LEFT, PLAIN, 0));
+        desk.ui.event(Event::Released(at, LEFT));
+        desk.ui.take_messages()
+    };
+    let new = |at: usize| {
+        let mut rows = rows();
+        rows.insert(at, ListRow::new("New"));
+        rows
+    };
+    desk.ui.update_view(list, |list| list.set_rows(new(1))).unwrap();
+    assert_eq!(click(&mut desk, 1), []);
+    assert_eq!(click(&mut desk, 0), [Message::Activated(0)]);
+    // Set again, it is still not drawn.
+    desk.ui.update_view(list, |list| list.set_rows(new(1))).unwrap();
+    assert_eq!(click(&mut desk, 1), []);
+    desk.show();
+    assert_eq!(click(&mut desk, 1), [Message::Row(1), Message::Activated(1)]);
+}
+
 /// A new entry comes in at the top just then: what is there now is not what was meant.
 #[test]
 fn a_click_does_not_end_on_a_row_that_came_in_between() {
@@ -429,6 +456,19 @@ impl App for Log {
         self.0.push((from, message));
         Ok(())
     }
+}
+
+#[test]
+fn a_popup_that_gets_no_keyboard_closes_unless_the_program_wants_to_know() {
+    let (mut program, mut log) = (Program::new(fonts(), CLASSIC).unwrap(), Log::default());
+    let popup = || Window::new("Popup").popup().on_closed(Message::Closed);
+    let id = program.open(popup(), |_| Ok(())).unwrap().unwrap().0;
+    program.event(&mut log, id, Event::NoHold, None).unwrap();
+    assert_eq!(log.0.pop(), Some((Some(id), Message::Closed)));
+    let id = program.open(popup().on_no_hold(Message::Other), |_| Ok(())).unwrap().unwrap().0;
+    program.event(&mut log, id, Event::NoHold, None).unwrap();
+    assert_eq!(log.0.pop(), Some((Some(id), Message::Other)));
+    assert!(program.is_open(id));
 }
 
 #[test]

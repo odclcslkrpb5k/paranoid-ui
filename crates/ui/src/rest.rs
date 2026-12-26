@@ -75,6 +75,8 @@ impl<M: Clone + 'static> Ui<M> {
             | Event::Exposed(_)
             | Event::Key(..)
             | Event::KeyDown(_)
+            | Event::KeyRepeats
+            | Event::NoHold
             | Event::Active(_)
             | Event::Fullscreen(_)
             | Event::CloseRequested => false,

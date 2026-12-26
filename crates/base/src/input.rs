@@ -89,6 +89,10 @@ pub enum Event {
     /// A key went down: which one, if it can be a hotkey. What it types follows as `Key`, if it types
     /// anything.
     KeyDown(Option<Hotkey>),
+    /// The key that went down last is held, and types again: that follows as `Key`.
+    KeyRepeats,
+    /// A popup window did not get the mouse and keyboard, as another program would not let go of them.
+    NoHold,
     /// The window gained or lost the keyboard.
     Active(bool),
     /// The window has all of a monitor now, or no longer has. Whoever wanted that.

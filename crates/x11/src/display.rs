@@ -191,6 +191,8 @@ pub struct Display {
     input: Timestamp,
     /// Found out, and not yet told.
     ready: VecDeque<Incoming>,
+    /// The key that went up last, and when.
+    key_up: Option<(u8, Timestamp)>,
 }
 
 impl fmt::Debug for Display {
@@ -247,6 +249,7 @@ impl Display {
             wheels,
             input: CURRENT_TIME,
             ready: VecDeque::new(),
+            key_up: None,
         })
     }
 
@@ -307,7 +310,7 @@ impl Display {
     }
 
     /// Tries to get the mouse and keyboard for the popup window, if it is time to. When another
-    /// program will not let go of them, the window is asked to close: nobody could use it.
+    /// program will not let go of them, the window is told so.
     fn take_hold(&mut self) -> Result<(), Error> {
         let now = Instant::now();
         let Some(Corner { id, takes: Some((until, next)), .. }) = self.corner else {
@@ -320,7 +323,7 @@ impl Display {
         // whichever window of ours has the focus.
         let is_held = self.grab(id, Shared { mouse: true, keys: false })?;
         if !is_held && now >= until {
-            self.ready.push_back(Incoming::Window(id, Event::CloseRequested));
+            self.ready.push_back(Incoming::Window(id, Event::NoHold));
         }
         if let Some(corner) = &mut self.corner {
             let next = now.checked_add(TAKE_EVERY).unwrap_or(until);
@@ -1223,23 +1226,22 @@ impl Display {
                 self.selections.property_changed(&self.connection, &e)?;
                 return Ok(None);
             }
-            X::KeyPress(e) => {
-                self.used(e.event, e.time)?;
-                (e.event, Some(self.key_down(e.event, e.detail, e.state.into())))
-            }
             X::LeaveNotify(e) => (e.event, Some(Event::PointerLeft)),
-            other => return self.translate_pointer(other),
+            other => return self.translate_input(other),
         };
         Ok(self.of_open_window(window, event))
     }
 
     /// Which key went down. What it types follows.
-    fn key_down(&mut self, window: u32, code: u8, state: u16) -> Event {
+    fn key_down(&mut self, window: u32, code: u8, state: u16, is_repeat: bool) -> Event {
         // Of several characters some may be waiting already: this is before them.
         if let Some(first) = self.key_pressed(window, code, state) {
             self.ready.push_front(Incoming::Window(WindowId(window), first));
         }
-        let pressed = self.keymap.press(code, state);
+        if is_repeat {
+            return Event::KeyRepeats;
+        }
+        let pressed = self.keymap.press(code, state).filter(|_| !self.keymap.holds_others(state));
         Event::KeyDown(pressed.and_then(|key| Hotkey::pressed(key.symbol, key.held)))
     }
 
@@ -1261,10 +1263,20 @@ impl Display {
         first
     }
 
-    /// The pointer's events, in the core protocol and in `XInput` 2.
+    /// The events of the keyboard and the pointer, in the core protocol and in `XInput` 2.
     #[expect(clippy::wildcard_enum_match_arm, reason = "x11rb names every event of X11")]
-    fn translate_pointer(&mut self, event: X) -> Result<Option<(u32, Event)>, Error> {
+    fn translate_input(&mut self, event: X) -> Result<Option<(u32, Event)>, Error> {
         let (window, event) = match event {
+            X::KeyPress(e) => {
+                self.used(e.event, e.time)?;
+                // While a key is held, the server says that it went up and down at the same moment.
+                let is_repeat = self.key_up.take() == Some((e.detail, e.time));
+                (e.event, Some(self.key_down(e.event, e.detail, e.state.into(), is_repeat)))
+            }
+            X::KeyRelease(e) => {
+                self.key_up = Some((e.detail, e.time));
+                return Ok(None);
+            }
             X::MotionNotify(e) => (e.event, Some(Event::PointerMoved(at(e.event_x, e.event_y)))),
             X::ButtonPress(e) => {
                 let (at, held) = (at(e.event_x, e.event_y), modifiers(e.state));
@@ -1391,6 +1403,7 @@ impl Display {
 fn input_events() -> EventMask {
     EventMask::FOCUS_CHANGE
         | EventMask::KEY_PRESS
+        | EventMask::KEY_RELEASE
         | EventMask::BUTTON_PRESS
         | EventMask::BUTTON_RELEASE
         | EventMask::POINTER_MOTION

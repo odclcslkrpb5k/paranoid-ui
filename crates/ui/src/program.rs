@@ -88,6 +88,7 @@ pub struct Window<M> {
     popup: bool,
     on_close: Option<M>,
     on_closed: Option<M>,
+    on_no_hold: Option<M>,
     moment: Option<Moment>,
 }
 
@@ -103,6 +104,7 @@ impl<M> Window<M> {
             popup: false,
             on_close: None,
             on_closed: None,
+            on_no_hold: None,
             moment: None,
         }
     }
@@ -167,6 +169,15 @@ impl<M> Window<M> {
     #[must_use]
     pub fn on_closed(mut self, message: M) -> Self {
         self.on_closed = Some(message);
+        self
+    }
+
+    /// The message when a popup window did not get the mouse and keyboard, as another program would not let go
+    /// of them for a second. It then stays open, and hears only of the mouse over it: closing it is up to
+    /// the application. Without a message it closes.
+    #[must_use]
+    pub fn on_no_hold(mut self, message: M) -> Self {
+        self.on_no_hold = Some(message);
         self
     }
 
@@ -407,8 +418,18 @@ impl<M: Clone + 'static> Program<M> {
         window: Window<M>,
         build: impl FnOnce(&mut Ui<M>) -> Result<T, UiError>,
     ) -> Result<Option<(WindowId, T)>, UiError> {
-        let Window { title, size, resizable, bond, modal, popup, on_close, on_closed, moment } =
-            window;
+        let Window {
+            title,
+            size,
+            resizable,
+            bond,
+            modal,
+            popup,
+            on_close,
+            on_closed,
+            on_no_hold,
+            moment,
+        } = window;
         let bond = bond.filter(|_| !popup);
         let bond = match bond {
             Some((parent, Bond::Follows)) if !self.is_open(parent) => return Ok(None),
@@ -421,6 +442,7 @@ impl<M: Clone + 'static> Program<M> {
         }
         ui.escape_closes(bond.is_some() || popup);
         ui.is_popup = popup;
+        ui.on_no_hold = on_no_hold;
         ui.habits = self.habits;
         let made = build(&mut ui)?;
         let min_size = ui.natural_size();
@@ -747,7 +769,8 @@ impl<M: Clone + 'static> Program<M> {
             | Event::PointerLeft
             | Event::Wheel(..)
             | Event::Key(..)
-            | Event::KeyDown(_) => {
+            | Event::KeyDown(_)
+            | Event::KeyRepeats => {
                 if self.menu_elsewhere(Some(id), event) {
                     return self.settle(app, moment);
                 }
@@ -770,7 +793,8 @@ impl<M: Clone + 'static> Program<M> {
             Event::CloseRequested
             | Event::Resized(_)
             | Event::Exposed(_)
-            | Event::Fullscreen(_) => {}
+            | Event::Fullscreen(_)
+            | Event::NoHold => {}
         }
         if let Some(ui) = self.window(id) {
             ui.event(event);

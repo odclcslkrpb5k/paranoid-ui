@@ -169,6 +169,11 @@ impl<M: Clone + 'static> Ui<M> {
         }
     }
 
+    /// The last key is held. One that was recorded, or that began the recording, still belongs to that.
+    pub(crate) const fn key_repeats(&mut self) {
+        self.recording.is_deaf |= self.recording.by.is_some() || self.recording.held.is_some();
+    }
+
     /// What was typed belongs to a hotkey.
     pub(crate) const fn is_deaf(&self) -> bool {
         self.recording.is_deaf

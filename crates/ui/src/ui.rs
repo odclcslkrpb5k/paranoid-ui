@@ -137,6 +137,9 @@ pub struct Ui<M> {
     on_button: Option<OnButton<M>>,
     on_frame: Option<OnFrame<M>>,
     title: Option<String>,
+    /// The key that types is held, and did so before.
+    pub(crate) is_repeat: bool,
+    pub(crate) on_no_hold: Option<M>,
     /// Whether it has all of a monitor, and what was asked of the window manager since the last frame.
     is_fullscreen: bool,
     wants_fullscreen: Option<bool>,
@@ -229,6 +232,8 @@ impl<M: Clone + 'static> Ui<M> {
             on_button: None,
             on_frame: None,
             title: None,
+            is_repeat: false,
+            on_no_hold: None,
             is_fullscreen: false,
             wants_fullscreen: None,
             on_fullscreen: None,
@@ -749,8 +754,7 @@ impl<M: Clone + 'static> Ui<M> {
     /// Takes one event from the window.
     pub fn event(&mut self, event: Event) {
         self.rest_event(event);
-        if let Event::KeyDown(key) = event {
-            self.key_down(key);
+        if self.key_news(event) {
             return;
         }
         if matches!(event, Event::Key(..)) && self.is_deaf() {
@@ -782,7 +786,12 @@ impl<M: Clone + 'static> Ui<M> {
             }
             Event::Wheel(at, amount, held) => self.wheel(at, amount, held),
             // The next `layout` is given the new size, and a key was seen to above.
-            Event::Resized(_) | Event::KeyDown(_) => {}
+            Event::Resized(_) | Event::KeyDown(_) | Event::KeyRepeats => {}
+            Event::NoHold => match self.on_no_hold.take() {
+                Some(message) => self.messages.push(message),
+                // Nobody could use it.
+                None => self.close_requested(),
+            },
             Event::Key(key, held) => self.key(key, held),
             Event::Active(active) => {
                 self.active = active;
@@ -811,6 +820,47 @@ impl<M: Clone + 'static> Ui<M> {
         }
     }
 
+    /// A key went down, or goes on. What it types comes after this. False for any other event.
+    pub(crate) fn key_news(&mut self, event: Event) -> bool {
+        if let Event::KeyDown(key) = event {
+            self.is_repeat = false;
+            self.key_down(key);
+            true
+        } else {
+            let is_repeat = matches!(event, Event::KeyRepeats);
+            if is_repeat {
+                self.is_repeat = true;
+                self.key_repeats();
+            }
+            is_repeat
+        }
+    }
+
+    /// Whether a key does something that is meant once: a button that is there after the first time was not
+    /// what it was pressed for. What a view does with its keys is its own to decide.
+    fn is_once(&self, key: Key, held: Modifiers) -> bool {
+        let kind = self.focus.and_then(|raw| self.tree.get(raw)).map(|node| &node.kind);
+        match key {
+            Key::Escape => true,
+            Key::Enter => !matches!(kind, Some(Kind::View(_))),
+            Key::Char(' ') if matches!(kind, Some(Kind::Button(_) | Kind::Toggle(_))) => true,
+            Key::Char(_) => held.alt,
+            Key::Tab
+            | Key::Backspace
+            | Key::Delete
+            | Key::Left
+            | Key::Right
+            | Key::Up
+            | Key::Down
+            | Key::Home
+            | Key::End
+            | Key::PageUp
+            | Key::PageDown
+            | Key::Menu
+            | Key::F(_) => false,
+        }
+    }
+
     /// Takes an event in the window while a menu is open. False when the window needs it too.
     pub(crate) fn event_beside_menu(&mut self, event: Event) -> bool {
         self.hover_stale = true;
@@ -821,8 +871,9 @@ impl<M: Clone + 'static> Ui<M> {
             Event::Key(key, _) => self.menu_key(key),
             Event::PointerMoved(at) => (self.pointer, self.pointer_inside) = (at, true),
             Event::PointerLeft => self.pointer_inside = false,
-            Event::Released(..) | Event::Wheel(..) | Event::KeyDown(_) => {}
-            Event::Active(false) | Event::CloseRequested => {
+            Event::KeyDown(_) | Event::KeyRepeats => drop(self.key_news(event)),
+            Event::Released(..) | Event::Wheel(..) => {}
+            Event::Active(false) | Event::CloseRequested | Event::NoHold => {
                 self.dismiss_menu();
                 return false;
             }
@@ -1040,6 +1091,9 @@ impl<M: Clone + 'static> Ui<M> {
         self.last_click = None;
         if key == Key::Tab && held.types() {
             self.step_focus(held.shift);
+            return;
+        }
+        if self.is_repeat && self.is_once(key, held) {
             return;
         }
         if self.focus.is_some_and(|raw| self.key_to(raw, key, held)) {

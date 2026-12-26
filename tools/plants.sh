@@ -118,6 +118,10 @@ plant_fullscreen_is_believed_before_it_is_so() { sed -i 's/        self.wants_fu
 plant_hidden_pointer_is_a_dot() { sed -i 's/CreateGCAux::new().foreground(0)/CreateGCAux::new().foreground(1)/' crates/x11/src/display.rs; }
 plant_raise_forgets_the_user() { sed -i 's/            self.orders.push(Order::Raise(front, self.now));/            self.orders.push(Order::Raise(front, None));/' crates/ui/src/program.rs; }
 plant_cut_text_leaves_no_room_for_its_sign() { sed -i 's/            if width.saturating_add(beside).saturating_add(sign_width) <= room {/            if width.saturating_add(beside).saturating_add(sign_width) > beside {/' crates/text/src/fit.rs; }
+plant_click_on_rows_not_drawn_yet() { sed -i 's/        self.seen = Some(self.seen.map_or(same, |seen| seen.min(same)));/        self.seen = Some(self.seen.map_or(rows.len(), |seen| seen.min(same)));/' crates/ui/src/list.rs; }
+plant_repeat_is_a_new_press() { sed -i 's/                let is_repeat = self.key_up.take() == Some((e.detail, e.time));/                let is_repeat = self.key_up.take() == Some((e.detail, 0));/' crates/x11/src/display.rs; }
+plant_held_key_answers_again() { sed -i 's/        if self.is_repeat \&\& self.is_once(key, held) {/        if self.is_repeat \&\& !self.is_once(key, held) {/' crates/ui/src/ui.rs; }
+plant_unknown_modifier_left_out() { sed -i 's/        const ALL: u16 = 0xff;/        const ALL: u16 = 0x5f;/' crates/x11/src/keys.rs; }
 plant_popup_keys_go_astray() { sed -i 's/let is_held = self.grab(id, Shared { mouse: true, keys: false })?;/let is_held = self.grab(id, Shared { mouse: true, keys: true })?;/' "$window"; }
 plant_window_stays_too_small() { sed -i 's/fixed.unwrap_or_else(|| now.max(min))/fixed.unwrap_or_else(|| now.max(now))/' "$window"; }
 plant_number_past_its_range() { sed -i 's/number.value = to.clamp(number.least, number.most);/number.value = to.clamp(number.least, number.most.max(9999));/' crates/ui/src/number.rs; }

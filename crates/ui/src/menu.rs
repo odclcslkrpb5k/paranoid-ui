@@ -416,6 +416,7 @@ impl<M: Clone + 'static> Ui<M> {
             Event::Pressed(_, Button::Back | Button::Forward, ..)
             | Event::Active(_)
             | Event::Fullscreen(_)
+            | Event::NoHold
             | Event::PointerLeft => {}
             Event::Pressed(to, ..) => {
                 let is_inside =
@@ -448,7 +449,7 @@ impl<M: Clone + 'static> Ui<M> {
                 }
             }
             Event::Resized(size) => self.popup_resized(id, size),
-            Event::KeyDown(key) => self.key_down(key),
+            Event::KeyDown(_) | Event::KeyRepeats => drop(self.key_news(event)),
             Event::Key(key, _) => self.menu_key(key),
             Event::CloseRequested => self.dismiss_menu(),
         }
@@ -567,6 +568,10 @@ impl<M: Clone + 'static> Ui<M> {
         let Some(open) = &mut self.menu else {
             return;
         };
+        // What opened the menu may still be held.
+        if self.is_repeat && matches!(key, Key::Escape | Key::Enter | Key::Char(_)) {
+            return;
+        }
         let last = open.levels.len().saturating_sub(1);
         open.soon = None;
         let lit = open.levels.last().and_then(|level| level.lit);

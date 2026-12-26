@@ -240,3 +240,42 @@ fn the_mouse_shows_where_text_can_be_selected() {
     ui.event(Event::PointerMoved(Point::new(-50, 2)));
     assert_eq!(ui.pointer_shape(), Pointer::Text);
 }
+
+/// A dialog opened by Enter must not be answered by the same Enter, still held.
+#[test]
+fn what_is_meant_once_is_not_done_again_while_the_key_is_held() {
+    let mut desk = Desk::new();
+    let root = desk.ui.root();
+    let button = desk.ui.add(root, Button::new("Delete", "delete").letter('d')).unwrap();
+    let entry = desk.ui.add(root, Entry::new().on_submit("submit")).unwrap();
+    desk.ui.on_key(|key, _| (key == Key::Down).then_some("down"));
+    let default = desk.ui.add(root, Button::new("OK", "default")).unwrap();
+    desk.ui.set_default(default).unwrap();
+    let alt = Modifiers { alt: true, ..PLAIN };
+    let types = |desk: &mut Desk, news: Event, key: Key, held: Modifiers| {
+        desk.ui.event(news);
+        desk.ui.event(Event::Key(key, held));
+        desk.ui.take_messages()
+    };
+    let (new, again) = (Event::KeyDown(None), Event::KeyRepeats);
+    desk.ui.focus(button).unwrap();
+    for (key, held) in [(Key::Enter, PLAIN), (Key::Char(' '), PLAIN), (Key::Char('d'), alt)] {
+        assert_eq!(types(&mut desk, new, key, held), ["delete"], "{key:?}");
+        assert_eq!(types(&mut desk, again, key, held), [""; 0], "{key:?}");
+        assert_eq!(types(&mut desk, new, key, held), ["delete"], "{key:?}, pressed again");
+    }
+    // What is meant to go on does.
+    assert_eq!(types(&mut desk, again, Key::Down, PLAIN), ["down"]);
+    desk.ui.focus(entry).unwrap();
+    assert_eq!(types(&mut desk, new, Key::Enter, PLAIN), ["submit"]);
+    assert_eq!(types(&mut desk, again, Key::Enter, PLAIN), [""; 0]);
+    types(&mut desk, new, Key::Char(' '), PLAIN);
+    types(&mut desk, again, Key::Char(' '), PLAIN);
+    assert_eq!(desk.ui.get(entry).unwrap().text(), "  ");
+    // Nor does a menu that a key opened take that key for a choice.
+    let menu = Menu::new().item(MenuItem::new("Item", "item"));
+    desk.ui.open_menu(menu);
+    types(&mut desk, new, Key::Down, PLAIN);
+    assert_eq!(types(&mut desk, again, Key::Enter, PLAIN), [""; 0]);
+    assert_eq!(types(&mut desk, new, Key::Enter, PLAIN), ["item"]);
+}

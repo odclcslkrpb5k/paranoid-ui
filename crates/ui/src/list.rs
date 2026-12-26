@@ -118,6 +118,8 @@ pub struct List<M> {
     on_activate: Option<OnActivate<M>>,
     /// The row that the left button went down on, and what was held then.
     pressed: Option<(usize, Modifiers)>,
+    /// Other rows were set since they were drawn: only this many of the first are what the user sees.
+    seen: Option<usize>,
     at_one_click: bool,
     is_driven: bool,
     /// None of the rows is what is shown elsewhere: the selected one looks like the others, until the list
@@ -154,6 +156,7 @@ impl<M: 'static> List<M> {
             on_select: None,
             on_activate: None,
             pressed: None,
+            seen: None,
             at_one_click: false,
             is_driven: false,
             is_elsewhere: false,
@@ -229,6 +232,9 @@ impl<M: 'static> List<M> {
         self.pressed = self.pressed.filter(|&(row, _)| {
             self.rows.get(row).zip(rows.get(row)).is_some_and(|(old, new)| old.stands_for(new))
         });
+        let same = |(old, new): &(&ListRow, &ListRow)| old.stands_for(new) && old.room == new.room;
+        let same = self.rows.iter().zip(&rows).take_while(same).count();
+        self.seen = Some(self.seen.map_or(same, |seen| seen.min(same)));
         self.rows = rows;
         self.selected = self.selected.min(self.rows.len().saturating_sub(1));
         self.only(self.selected);
@@ -365,6 +371,7 @@ impl<M: 'static> List<M> {
 impl<M: 'static> View<M> for List<M> {
     fn layout(&mut self, cx: &Context<'_>, text: &mut Measure<'_>) -> Response<M> {
         (self.room, self.line) = (cx.size, text.line_height(TextStyle::Regular));
+        self.seen = None;
         let line = self.line.max(text.line_height(TextStyle::Bold));
         let widths = self.rows.iter().map(|row| text.width(TextStyle::Regular, &row.last));
         self.last = widths.max().unwrap_or(0);
@@ -388,11 +395,12 @@ impl<M: 'static> View<M> for List<M> {
         Scroll { position: scroll.clamp(self.position), ..scroll }
     }
 
-    fn event(&mut self, _cx: &Context<'_>, event: ViewEvent) -> Response<M> {
+    fn event(&mut self, cx: &Context<'_>, event: ViewEvent) -> Response<M> {
         match event {
             ViewEvent::Pressed { at, button: Button::Left, count, held } => {
                 let row = self.row_at(at.y);
-                if row >= self.rows.len() {
+                // What is not drawn yet was not meant.
+                if row >= self.seen.unwrap_or(usize::MAX).min(self.rows.len()) {
                     return Response::none();
                 }
                 self.pressed = Some((row, held));
@@ -427,6 +435,8 @@ impl<M: 'static> View<M> for List<M> {
                 self.position = position;
                 Response::none().redraw()
             }
+            // Enter held on a list goes no further than the first.
+            ViewEvent::Key(Key::Enter, held) if held.types() && cx.is_repeat => Response::none(),
             ViewEvent::Key(key, held) if held.types() => self.key(key, held),
             ViewEvent::Key(Key::Char('a'), held) if held.ctrl && !held.alt => self.all(),
             ViewEvent::Key(..) => Response::unused(),

@@ -71,6 +71,14 @@ impl Keymap {
         Some((key?, held))
     }
 
+    /// Whether anything is held that `Modifiers` has no name for: Hyper on a modifier of its own, say. Without
+    /// it, a hotkey would be another one. The locks do not count.
+    pub(crate) const fn holds_others(&self, state: u16) -> bool {
+        /// The eight modifiers. Above them are the buttons and the layout.
+        const ALL: u16 = 0xff;
+        state & ALL & !(SHIFT | LOCK | CONTROL | MOD1 | MOD4 | self.num_lock) != 0
+    }
+
     /// The same with the keysym, which there is also for keys that mean nothing by themselves. `None` for a
     /// key without any.
     pub(crate) fn press(&self, code: u8, state: u16) -> Option<Pressed> {
@@ -205,6 +213,17 @@ mod tests {
         assert_eq!(typed(12, 1 << 13 | SHIFT), Some(Key::Char('Й')));
         // A key with nothing on AltGr types what it types without.
         assert_eq!(typed(8, 128), Some(Key::Char('a')));
+    }
+
+    #[test]
+    fn what_has_no_name_here_is_noticed_and_locks_are_not() {
+        // Num Lock is on 16 in this table.
+        for state in [0, SHIFT | CONTROL, MOD1 | MOD4, LOCK | 16, 1 << 8, 1 << 13] {
+            assert!(!map().holds_others(state), "{state}");
+        }
+        for state in [32, 128, CONTROL | 32] {
+            assert!(map().holds_others(state), "{state}");
+        }
     }
 
     #[test]

@@ -6,7 +6,7 @@ use std::process::{Child, Command, Stdio};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-use paranoid_ui_base::{Event, Hotkey, Key, Point, Size};
+use paranoid_ui_base::{Event, Hotkey, Key, Modifiers, Point, Size};
 use paranoid_ui_x11::{Asked, Display, Incoming, Options, WindowId};
 use x11rb::connection::Connection;
 use x11rb::protocol::xproto::{
@@ -160,7 +160,7 @@ fn it_waits_for_the_keyboard_and_then_hears_every_key_and_press() {
     while start.elapsed() < Duration::from_millis(200) {
         assert!(!matches!(
             desk.display.next_incoming(),
-            Ok(Some(Incoming::Window(_, Event::CloseRequested)))
+            Ok(Some(Incoming::Window(_, Event::NoHold | Event::CloseRequested)))
         ));
         sleep(Duration::from_millis(5));
     }
@@ -230,12 +230,38 @@ fn keys_that_type_nothing_can_be_hotkeys() {
     assert_eq!(tell(&[ctrl], code(0xff61)), (String::from("<Primary>Print"), false));
 }
 
+/// The server itself repeats a key that is held.
+#[test]
+fn a_key_that_is_held_says_that_it_repeats() {
+    let mut desk = Desk::new();
+    desk.open(Size::new(100, 80));
+    let is_key =
+        |event: &Event| matches!(event, Event::Key(..) | Event::KeyDown(_) | Event::KeyRepeats);
+    let a = Event::Key(Key::Char('a'), Modifiers::default());
+    desk.fake(KEY_PRESS_EVENT, A, 0, 0);
+    assert!(matches!(desk.await_event(is_key), Event::KeyDown(Some(_))));
+    assert_eq!(desk.await_event(is_key), a);
+    for _ in 0..3 {
+        assert_eq!(desk.await_event(is_key), Event::KeyRepeats);
+        assert_eq!(desk.await_event(is_key), a);
+    }
+    desk.fake(KEY_RELEASE_EVENT, A, 0, 0);
+    // Whatever was on its way.
+    desk.display.desktop().unwrap();
+    while desk.display.next_incoming().unwrap().is_some() {}
+    // Pressed again, it is a new one.
+    sleep(Duration::from_millis(5));
+    desk.fake(KEY_PRESS_EVENT, A, 0, 0);
+    assert!(matches!(desk.await_event(is_key), Event::KeyDown(Some(_))));
+    desk.fake(KEY_RELEASE_EVENT, A, 0, 0);
+}
+
 #[test]
 fn it_gives_up_when_nobody_lets_go_of_the_keyboard() {
     let mut desk = Desk::new();
     assert_eq!(desk.grab_keyboard(), GrabStatus::SUCCESS);
     desk.open(Size::new(100, 80));
     let start = Instant::now();
-    desk.await_event(|event| matches!(event, Event::CloseRequested));
+    desk.await_event(|event| matches!(event, Event::NoHold));
     assert!(start.elapsed() > Duration::from_millis(900));
 }

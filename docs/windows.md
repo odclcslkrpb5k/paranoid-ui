@@ -24,7 +24,8 @@ closes and finds windows; each window's widgets are a `Ui`, as before.
 - **`fixed()`:** the user cannot change the size, which grows and shrinks with what the widgets need.
 - **`popup()`:** no frame, at the pointer, and inside what panels leave free. It has the mouse and
   keyboard until it closes, whichever window had them before. If another program holds the keyboard,
-  as the owner of a hotkey does for a moment, it tries for a second, and then is asked to close.
+  as the owner of a hotkey does for a moment, it tries for a second. Then it closes, or with `on_no_hold` the application
+  is told and it stays, without the keyboard.
   A press outside it, Escape, and any other window that this program opens close it too. With
   `on_close` the application decides. Wayland has nothing like it for a key pressed elsewhere.
 - **`ui.set_fullscreen(true)`** asks the window manager for all of the monitor that the window is on. It may refuse, and the
@@ -77,6 +78,12 @@ itself. `private()` keeps them out of the desktop's list of recent files, where 
 - **Each place is listed once.** Bookmarks to the standard folders, which many desktops write, are left alone in
   the file and not shown again.
 - **A name typed** selects the first that starts so. `~`, `..` and whole paths work too.
+
+## Keys that are held
+
+The window system says when a key repeats. What is meant once is not done again then: Enter, Escape, a letter with Alt, and Space
+on a button. So the Enter that opened a dialog does not answer it as well. All other keys go on. A view is told by
+`cx.is_repeat`.
 
 ## Messages
 

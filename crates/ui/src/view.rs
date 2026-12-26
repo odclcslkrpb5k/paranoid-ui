@@ -84,6 +84,8 @@ pub struct Context<'a> {
     pub pointer: Option<Point>,
     /// How far the pointer moves, in pixels, before a press is a drag.
     pub drag_threshold: i32,
+    /// For a key: it is held, and came before. What is meant once should not be done again.
+    pub is_repeat: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

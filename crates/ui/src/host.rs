@@ -70,6 +70,7 @@ impl<M> fmt::Debug for Host<M> {
 
 /// Which view has what of the user's attention.
 #[derive(Clone, Copy, Debug)]
+#[expect(clippy::struct_excessive_bools, reason = "independent facts, not one state")]
 pub(crate) struct Attention {
     pub(crate) focused: bool,
     pub(crate) focus_visible: bool,
@@ -80,6 +81,7 @@ pub(crate) struct Attention {
     /// The part of its scrollbar that is held down.
     pub(crate) bar: Option<Part>,
     pub(crate) drag_threshold: i32,
+    pub(crate) is_repeat: bool,
 }
 
 impl Attention {
@@ -92,6 +94,7 @@ impl Attention {
             focus_visible: self.focused && self.focus_visible,
             pointer: (self.captured || inside.contains(self.pointer)).then_some(at),
             drag_threshold: self.drag_threshold,
+            is_repeat: self.is_repeat,
         }
     }
 }
@@ -210,6 +213,7 @@ impl<M: Clone + 'static> Ui<M> {
             pointer: self.pointer,
             bar: self.hold.filter(|hold| hold.raw == raw).map(|hold| hold.part),
             drag_threshold: i32::try_from(self.habits.drag_threshold).unwrap_or(i32::MAX),
+            is_repeat: self.is_repeat,
         }
     }
 

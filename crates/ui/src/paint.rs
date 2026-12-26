@@ -120,6 +120,7 @@ pub(crate) fn paint<M: 'static>(
                     pointer: state.pointer,
                     bar: state.bar.filter(|bar| bar.0 == raw).map(|bar| bar.1),
                     drag_threshold: state.drag_threshold,
+                    is_repeat: false,
                 };
                 host.paint(canvas, fonts, theme, node.rect, attention, enabled);
             }
