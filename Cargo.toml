@@ -24,12 +24,12 @@ unicode-segmentation = { version = "=1.14.0" }
 unicode-linebreak = { version = "=0.1.5" }
 # Image files, by the owner's own codecs: no unsafe, no panics, their work metered. All of one commit.
 # Only crates/image.
-paranoid-gif = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "076f786110fecb612ffc4b8d0c761ead313ca2c7" }
-paranoid-jpeg = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "076f786110fecb612ffc4b8d0c761ead313ca2c7" }
-paranoid-pixels = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "076f786110fecb612ffc4b8d0c761ead313ca2c7" }
-paranoid-png = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "076f786110fecb612ffc4b8d0c761ead313ca2c7" }
-paranoid-svg = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "076f786110fecb612ffc4b8d0c761ead313ca2c7" }
-paranoid-xml = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "076f786110fecb612ffc4b8d0c761ead313ca2c7" }
+paranoid-gif = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "d8d6697a38812de82b272b916b066b90de6f6a3d" }
+paranoid-jpeg = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "d8d6697a38812de82b272b916b066b90de6f6a3d" }
+paranoid-pixels = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "d8d6697a38812de82b272b916b066b90de6f6a3d" }
+paranoid-png = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "d8d6697a38812de82b272b916b066b90de6f6a3d" }
+paranoid-svg = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "d8d6697a38812de82b272b916b066b90de6f6a3d" }
+paranoid-xml = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "d8d6697a38812de82b272b916b066b90de6f6a3d" }
 # The X protocol in Rust: no Xlib, no dlopen. Only crates/x11.
 x11rb = { version = "=0.14.0", default-features = false, features = ["randr", "shm", "xinput", "xtest"] }
 # System calls: the memory file behind a shared frame, and poll.
