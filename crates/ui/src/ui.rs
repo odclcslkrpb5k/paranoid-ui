@@ -685,6 +685,7 @@ impl<M: Clone + 'static> Ui<M> {
             self.lay_out_views();
         }
         self.check_tip();
+        self.tell_room();
     }
 
     /// The rectangle that what changed since the last `paint` lies in, in a window of this size.

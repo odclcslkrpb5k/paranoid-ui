@@ -44,6 +44,8 @@ pub struct Surface<M> {
     on_news: Option<OnNews<M>>,
     on_press: Option<OnPress<M>>,
     asked: Vec<Showing>,
+    /// The room that the application knows of.
+    told: Size,
 }
 
 impl<M> fmt::Debug for Surface<M> {
@@ -63,6 +65,7 @@ impl<M> Surface<M> {
             on_news: None,
             on_press: None,
             asked: Vec::new(),
+            told: Size::default(),
         }
     }
 
@@ -149,6 +152,22 @@ impl<M: Clone + 'static> Ui<M> {
             self.surface().and_then(|raw| self.tree.get(raw))
         {
             self.messages.extend(surface.on_news.as_ref().map(|message| message(news)));
+        }
+    }
+
+    /// After a layout: says how much room there is, if that is news.
+    pub(crate) fn tell_room(&mut self) {
+        let Some(FilmPlan { room, .. }) = self.film() else { return };
+        // While it is hidden there is nothing to draw for.
+        let size = room.rect.size();
+        if size.w() <= 0 || size.h() <= 0 {
+            return;
+        }
+        let surface = self.surface().and_then(|raw| self.tree.get_mut(raw));
+        if let Some(Node { kind: Kind::Surface(surface), .. }) = surface
+            && std::mem::replace(&mut surface.told, size) != size
+        {
+            self.film_news(FilmNews::Room(size));
         }
     }
 

@@ -41,6 +41,7 @@ impl Desk {
         let control = ui.add(surface, Button::new("Stop", Message::Control)).unwrap();
         let mut desk = Self { ui, surface, control };
         desk.ui.layout(SCREEN);
+        assert_eq!(desk.ui.take_messages(), [Message::Film(FilmNews::Room(SCREEN))]);
         desk
     }
 
@@ -84,6 +85,24 @@ fn a_film_that_is_hidden_or_gone_has_no_room() {
     assert!(desk.ui.film().is_none());
     let showing = Showing { buffer: Buffer::ALL[0], size: SCREEN, not_before: None };
     assert_eq!(desk.ui.show_film(desk.surface, showing), Err(UiError::Gone));
+}
+
+#[test]
+fn another_size_of_its_room_is_told_once_and_not_what_lies_over_it() {
+    let mut desk = Desk::new();
+    let room = |desk: &mut Desk, size: Size| {
+        desk.ui.layout(size);
+        desk.ui.take_messages()
+    };
+    assert_eq!(room(&mut desk, SCREEN), []);
+    desk.ui.set_visible(desk.control, false).unwrap();
+    assert_eq!(room(&mut desk, SCREEN), [], "controls come and go");
+    let large = Size::new(640, 480);
+    assert_eq!(room(&mut desk, large), [Message::Film(FilmNews::Room(large))]);
+    desk.ui.set_visible(desk.surface, false).unwrap();
+    assert_eq!(room(&mut desk, large), []);
+    desk.ui.set_visible(desk.surface, true).unwrap();
+    assert_eq!(room(&mut desk, large), [], "as before");
 }
 
 #[test]

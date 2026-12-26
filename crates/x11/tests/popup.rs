@@ -230,6 +230,24 @@ fn keys_that_type_nothing_can_be_hotkeys() {
     assert_eq!(tell(&[ctrl], code(0xff61)), (String::from("<Primary>Print"), false));
 }
 
+#[test]
+fn a_window_too_large_for_its_monitor_gets_smaller_in_its_shape() {
+    let desk = Desk::new();
+    // A panel takes the lower 52 of 300. With 48 for a frame that leaves 384 by 200.
+    desk.cardinals("_NET_CURRENT_DESKTOP", &[0]);
+    desk.cardinals("_NET_WORKAREA", &[0, 0, 400, 248]);
+    for (wanted, got) in [
+        ((384, 200), (384, 200)),
+        ((3840, 2160), (355, 200)),
+        ((3840, 1000), (384, 100)),
+        ((100, 4000), (5, 200)),
+        ((1, 100_000), (1, 200)),
+    ] {
+        let size = desk.display.fitting(Size::new(wanted.0, wanted.1)).unwrap();
+        assert_eq!((size.w(), size.h()), got, "{wanted:?}");
+    }
+}
+
 /// The server itself repeats a key that is held.
 #[test]
 fn a_key_that_is_held_says_that_it_repeats() {

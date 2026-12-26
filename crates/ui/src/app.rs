@@ -292,8 +292,10 @@ impl Screen {
     }
 
     fn open(&mut self, id: WindowId, opening: Opening) -> Result<(), RunError> {
-        let Opening { title, size, min_size, resizable, parent, modal, popup, moment, at_start } =
-            opening;
+        let Opening { title, mut size, min_size, resizable, parent, modal, popup, .. } = opening;
+        if opening.fits {
+            size = self.display.fitting(size)?;
+        }
         let shown = self.display.open(&WindowOptions {
             title,
             class: self.class.clone(),
@@ -304,9 +306,9 @@ impl Screen {
             parent: parent.and_then(|parent| self.shown(parent)),
             modal,
             popup,
-            asked: match moment {
+            asked: match opening.moment {
                 Some(moment) => Asked::Input(moment.time()),
-                None if at_start => Asked::Start,
+                None if opening.at_start => Asked::Start,
                 None => Asked::Nobody,
             },
         })?;

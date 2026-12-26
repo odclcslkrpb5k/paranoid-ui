@@ -172,6 +172,9 @@ fn length(size: Size) -> Option<u64> {
 /// What becomes of the pictures.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FilmNews {
+    /// How much room there is for a picture, with what lies over it: after the first layout and after each that
+    /// changes it. Whoever draws at the size that is seen draws at this one.
+    Room(Size),
     /// It came on the screen at that time, as the X server says. A compositor may take a refresh more. The next
     /// refreshes follow at the interval, as soon as that is known.
     Shown { buffer: Buffer, at: Time, interval: Option<Duration> },

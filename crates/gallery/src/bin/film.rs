@@ -65,6 +65,8 @@ impl Player {
 
     fn heard(&mut self, news: FilmNews) {
         match news {
+            // The bars are always as large.
+            FilmNews::Room(_) => return,
             FilmNews::Shown { at, .. } => self.shown.push(at),
             FilmNews::Free(buffer) => self.free.push(buffer),
             FilmNews::Refused(buffer) => {

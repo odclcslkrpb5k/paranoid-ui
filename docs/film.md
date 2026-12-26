@@ -19,6 +19,8 @@ ui.show_film(surface, Showing { buffer, size, not_before: None })?;
   picture is handed on, its size is compared with the file's length. What does not fit is refused.
 - **Four, because one is shown, one is on its way, one waits, and one is written to.** The one that is shown stays in use, as
   the picture is drawn again from it when controls go or the window is uncovered.
+- **`FilmNews::Room`** says how much room there is, whenever that changes: draw at that size. Nothing is scaled here.
+- **`Window::fitting`** opens a film that is larger than the screen in a window that is not.
 - **`FilmNews::Free`** says that a buffer may be written to again. Writing to one before that shows a torn picture and does no
   other harm.
 - **`not_before`** is a `Time`, on the clock that sound servers use as well. The picture comes at the first refresh of the screen from

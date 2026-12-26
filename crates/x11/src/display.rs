@@ -318,6 +318,28 @@ impl Display {
         Ok(if free.is_empty() { monitor } else { free })
     }
 
+    /// A size, or a smaller one of the same shape that has room with its frame on the monitor where the pointer is.
+    ///
+    /// # Errors
+    /// When the server is lost.
+    pub fn fitting(&self, size: Size) -> Result<Size, Error> {
+        /// For a frame: what the usual ones take, and some more.
+        const FRAME: Size = Size::new(16, 48);
+        let room = self.room_at(self.pointer_place()?)?;
+        let (w, h) = (room.w().saturating_sub(FRAME.w()), room.h().saturating_sub(FRAME.h()));
+        let share = |side: i32, room: i32, of: i32| {
+            let share = i64::from(side).saturating_mul(room.into()).checked_div(of.into());
+            share.and_then(|share| i32::try_from(share).ok()).unwrap_or(side).max(1)
+        };
+        Ok(if size.w() <= w && size.h() <= h {
+            size
+        } else if share(size.h(), w, size.w()) <= h {
+            Size::new(w.max(1), share(size.h(), w, size.w()))
+        } else {
+            Size::new(share(size.w(), h, size.h()), h.max(1))
+        })
+    }
+
     /// Tries to get the mouse and keyboard for the popup window, if it is time to. When another
     /// program will not let go of them, the window is told so.
     fn take_hold(&mut self) -> Result<(), Error> {

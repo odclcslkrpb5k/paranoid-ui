@@ -128,6 +128,8 @@ plant_buffer_free_while_it_is_shown() { sed -i 's/^            self.shown.map(|p
 plant_file_may_shrink() { sed -i 's/SealFlags::SHRINK | SealFlags::SEAL)/SealFlags::SEAL)/' crates/x11/src/film.rs; }
 plant_picture_past_the_end_of_its_file() { sed -i 's/meta.len() >= length)/meta.len() != length)/' crates/x11/src/film.rs; }
 plant_picture_too_soon() { sed -i 's/number.saturating_add(count))/number.saturating_add(count \/ 4))/' crates/x11/src/film.rs; }
+plant_room_told_again_and_again() { sed -i 's/std::mem::replace(\&mut surface.told, size) != size/std::mem::replace(\&mut surface.told, size) == size/' crates/ui/src/surface.rs; }
+plant_panel_covers_what_should_fit() { sed -i 's/        let room = self.room_at(self.pointer_place()?)?;/        let room = self.monitor(Rect::default())?;/' crates/x11/src/display.rs; }
 plant_popup_keys_go_astray() { sed -i 's/let is_held = self.grab(id, Shared { mouse: true, keys: false })?;/let is_held = self.grab(id, Shared { mouse: true, keys: true })?;/' "$window"; }
 plant_window_stays_too_small() { sed -i 's/fixed.unwrap_or_else(|| now.max(min))/fixed.unwrap_or_else(|| now.max(now))/' "$window"; }
 plant_number_past_its_range() { sed -i 's/number.value = to.clamp(number.least, number.most);/number.value = to.clamp(number.least, number.most.max(9999));/' crates/ui/src/number.rs; }

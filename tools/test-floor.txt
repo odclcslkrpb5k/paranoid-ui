@@ -24,7 +24,7 @@ paranoid-ui-x11::drag 11
 paranoid-ui-x11::film 7
 paranoid-ui-x11::fullscreen 2
 paranoid-ui-x11::hotkeys 1
-paranoid-ui-x11::popup 5
+paranoid-ui-x11::popup 6
 paranoid-ui-x11::startup 3
 paranoid-ui-x11::tray 2
 paranoid-ui::buttons 7
@@ -39,7 +39,7 @@ paranoid-ui::rest 3
 paranoid-ui::rich 2
 paranoid-ui::select 8
 paranoid-ui::shuttle 10
-paranoid-ui::surface 4
+paranoid-ui::surface 5
 paranoid-ui::tabs 12
 paranoid-ui::tips 6
 paranoid-ui::tray 6

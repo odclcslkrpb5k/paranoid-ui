@@ -80,6 +80,7 @@ enum Bond {
 
 /// A window to open.
 #[derive(Clone, Debug)]
+#[expect(clippy::struct_excessive_bools, reason = "each is a wish of its own")]
 pub struct Window<M> {
     title: String,
     size: Size,
@@ -87,6 +88,7 @@ pub struct Window<M> {
     bond: Option<(WindowId, Bond)>,
     modal: bool,
     popup: bool,
+    fits: bool,
     on_close: Option<M>,
     on_closed: Option<M>,
     on_no_hold: Option<M>,
@@ -103,6 +105,7 @@ impl<M> Window<M> {
             bond: None,
             modal: false,
             popup: false,
+            fits: false,
             on_close: None,
             on_closed: None,
             on_no_hold: None,
@@ -115,6 +118,15 @@ impl<M> Window<M> {
     #[must_use]
     pub const fn size(mut self, size: Size) -> Self {
         self.size = size;
+        self
+    }
+
+    /// Opens smaller than the first size, in the same shape, if that has no room on the monitor where the pointer is:
+    /// for a film larger than the screen. What panels take is left free, and something for the window's frame,
+    /// whose size nobody knows before.
+    #[must_use]
+    pub const fn fitting(mut self) -> Self {
+        self.fits = true;
         self
     }
 
@@ -228,6 +240,8 @@ pub struct Opening {
     pub modal: bool,
     /// It has no frame, and opens at the pointer with the mouse and keyboard.
     pub popup: bool,
+    /// It is to be made smaller, in its shape, if there is no room for it.
+    pub fits: bool,
     /// What the user did that it answers.
     pub moment: Option<Moment>,
     /// It is one of the first windows of a program just started. Unless it is, or answers something,
@@ -426,6 +440,7 @@ impl<M: Clone + 'static> Program<M> {
             bond,
             modal,
             popup,
+            fits,
             on_close,
             on_closed,
             on_no_hold,
@@ -459,8 +474,18 @@ impl<M: Clone + 'static> Program<M> {
         }
         let moment = moment.or(self.now);
         let at_start = !self.started;
-        let opening =
-            Opening { title, size, min_size, resizable, parent, modal, popup, moment, at_start };
+        let opening = Opening {
+            title,
+            size,
+            min_size,
+            resizable,
+            parent,
+            modal,
+            popup,
+            fits,
+            moment,
+            at_start,
+        };
         self.orders.push(Order::Open(id, opening));
         self.windows.push(Entry { id, ui, bond, modal, on_closed });
         self.used.push(id);
