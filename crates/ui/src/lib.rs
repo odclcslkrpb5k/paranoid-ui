@@ -24,6 +24,7 @@ mod scrollbar;
 mod secret;
 mod shuttle;
 mod store;
+mod surface;
 mod tabs;
 pub mod theme;
 mod tip;
@@ -52,11 +53,13 @@ pub use paranoid_ui_image::{
     Format as ImageFormat, ImageError, ImageFile, NoFonts, ReadImage, from_png,
 };
 pub use paranoid_ui_text::{Align, Family, Layout, Mark, RichText, TextFace, TextSize};
+pub use paranoid_ui_x11::{Buffer, Buffers, FilmNews, Room, Time};
 pub use path_bar::PathBar;
 pub use program::{
     App, Ended, KeepAlive, Moment, Opening, Order, Program, Proxy, Window, WindowId,
 };
 pub use shuttle::{Shuttle, Shuttling, Stills};
+pub use surface::{FilmPlan, Showing, Surface};
 pub use tabs::{TabBar, TabId};
 pub use theme::Theme;
 pub use tray::{Tray, TrayPlan};

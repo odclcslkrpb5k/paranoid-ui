@@ -14,8 +14,7 @@ x11rb.workspace = true
 
 [dev-dependencies]
 proptest.workspace = true
-# To ask the server what the pointer looks like.
-x11rb = { workspace = true, features = ["xfixes"] }
+x11rb.workspace = true
 
 [lints]
 workspace = true

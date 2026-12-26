@@ -198,9 +198,18 @@ impl<M> Tree<M> {
 
     /// The nodes below and including `raw` in reading order, without what is hidden.
     pub(crate) fn walk(&self, raw: Raw) -> Vec<Raw> {
+        self.below(raw, |node| node.visible)
+    }
+
+    /// The same with what is hidden.
+    pub(crate) fn all(&self, raw: Raw) -> Vec<Raw> {
+        self.below(raw, |_| true)
+    }
+
+    fn below(&self, raw: Raw, counts: impl Fn(&Node<M>) -> bool) -> Vec<Raw> {
         let (mut order, mut ahead) = (Vec::new(), vec![raw]);
         while let Some(raw) = ahead.pop() {
-            if let Some(node) = self.get(raw).filter(|node| node.visible) {
+            if let Some(node) = self.get(raw).filter(|&node| counts(node)) {
                 order.push(raw);
                 ahead.extend(node.children.iter().rev());
             }

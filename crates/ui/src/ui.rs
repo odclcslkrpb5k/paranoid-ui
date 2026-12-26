@@ -95,7 +95,7 @@ pub struct Ui<M> {
     pub(crate) theme: Theme,
     /// Counts changes of the theme.
     pub(crate) look: u64,
-    size: Size,
+    pub(crate) size: Size,
     pub(crate) focus: Option<Raw>,
     /// The widget the left button went down on, until it comes up.
     pub(crate) pressed: Option<Raw>,
@@ -137,6 +137,8 @@ pub struct Ui<M> {
     on_button: Option<OnButton<M>>,
     on_frame: Option<OnFrame<M>>,
     title: Option<String>,
+    /// Around everything, if it is not the theme's.
+    margin: Option<u8>,
     /// The key that types is held, and did so before.
     pub(crate) is_repeat: bool,
     pub(crate) on_no_hold: Option<M>,
@@ -232,6 +234,7 @@ impl<M: Clone + 'static> Ui<M> {
             on_button: None,
             on_frame: None,
             title: None,
+            margin: None,
             is_repeat: false,
             on_no_hold: None,
             is_fullscreen: false,
@@ -357,6 +360,7 @@ impl<M: Clone + 'static> Ui<M> {
             | Kind::Panel(_)
             | Kind::View(_)
             | Kind::Progress(_)
+            | Kind::Surface(_)
             | Kind::Tabs(_) => {
                 return Err(UiError::Gone);
             }
@@ -553,6 +557,17 @@ impl<M: Clone + 'static> Ui<M> {
         self.tree.get(id.raw).map(|node| node.rect).ok_or(UiError::Gone)
     }
 
+    /// Leaves this much free around everything in the window, and not what the theme says: nothing, for a film
+    /// that goes to the edges.
+    pub fn set_margin(&mut self, margin: u8) {
+        self.touch();
+        self.margin = Some(margin);
+    }
+
+    fn margin(&self) -> i32 {
+        self.margin.unwrap_or(self.theme.panel_padding).into()
+    }
+
     pub fn set_title(&mut self, title: impl Into<String>) {
         self.title = Some(title.into());
     }
@@ -638,7 +653,7 @@ impl<M: Clone + 'static> Ui<M> {
             return size;
         }
         let inside = measure(&mut self.tree, &mut self.fonts.get(), &self.theme, self.root);
-        let size = inside.grow(self.theme.panel_padding.into());
+        let size = inside.grow(self.margin());
         self.natural = Some(size);
         size
     }
@@ -653,7 +668,7 @@ impl<M: Clone + 'static> Ui<M> {
             }
             self.stale = false;
             self.natural_size();
-            let inside = Rect::of(size).inset(self.theme.panel_padding.into());
+            let inside = Rect::of(size).inset(self.margin());
             let moved =
                 arrange(&mut self.tree, &mut self.fonts.get(), &self.theme, self.root, inside);
             self.damage = self.damage.union(moved);
@@ -979,7 +994,9 @@ impl<M: Clone + 'static> Ui<M> {
         let Some(raw) = self.under(at) else {
             return;
         };
-        if self.is_view(raw) {
+        if self.tree.get(raw).is_some_and(|node| matches!(node.kind, Kind::Surface(_))) {
+            self.press_surface(raw, button, count);
+        } else if self.is_view(raw) {
             self.move_focus(Some(raw));
             self.press_view(raw, at, button, held, count);
         } else if self.is_tabs(raw) {
@@ -1237,6 +1254,7 @@ impl<M: Clone + 'static> Ui<M> {
             | Kind::Panel(_)
             | Kind::View(_)
             | Kind::Progress(_)
+            | Kind::Surface(_)
             | Kind::Tabs(_) => false,
         }
     }
@@ -1311,6 +1329,7 @@ impl<M: Clone + 'static> Ui<M> {
             | Kind::Panel(_)
             | Kind::View(_)
             | Kind::Progress(_)
+            | Kind::Surface(_)
             | Kind::Tabs(_) => {}
         }
     }

@@ -123,6 +123,11 @@ plant_repeat_is_a_new_press() { sed -i 's/                let is_repeat = self.k
 plant_held_key_answers_again() { sed -i 's/        if self.is_repeat \&\& self.is_once(key, held) {/        if self.is_repeat \&\& !self.is_once(key, held) {/' crates/ui/src/ui.rs; }
 plant_unknown_modifier_left_out() { sed -i 's/        const ALL: u16 = 0xff;/        const ALL: u16 = 0x5f;/' crates/x11/src/keys.rs; }
 plant_revealed_by_the_old_heights() { sed -i 's/        self.is_to_reveal = self.seen.is_some();/        self.is_to_reveal = self.seen.is_none();/' crates/ui/src/list.rs; }
+plant_film_drawn_over_controls() { sed -i 's/        let (seen, _) = self.room.parts(picture.size);/        let seen = vec![self.room.place(picture.size)];/' crates/x11/src/film.rs; }
+plant_buffer_free_while_it_is_shown() { sed -i 's/^            self.shown.map(|picture| picture.buffer),$/            None,/' crates/x11/src/film.rs; }
+plant_file_may_shrink() { sed -i 's/SealFlags::SHRINK | SealFlags::SEAL)/SealFlags::SEAL)/' crates/x11/src/film.rs; }
+plant_picture_past_the_end_of_its_file() { sed -i 's/meta.len() >= length)/meta.len() != length)/' crates/x11/src/film.rs; }
+plant_picture_too_soon() { sed -i 's/number.saturating_add(count))/number.saturating_add(count \/ 4))/' crates/x11/src/film.rs; }
 plant_popup_keys_go_astray() { sed -i 's/let is_held = self.grab(id, Shared { mouse: true, keys: false })?;/let is_held = self.grab(id, Shared { mouse: true, keys: true })?;/' "$window"; }
 plant_window_stays_too_small() { sed -i 's/fixed.unwrap_or_else(|| now.max(min))/fixed.unwrap_or_else(|| now.max(now))/' "$window"; }
 plant_number_past_its_range() { sed -i 's/number.value = to.clamp(number.least, number.most);/number.value = to.clamp(number.least, number.most.max(9999));/' crates/ui/src/number.rs; }

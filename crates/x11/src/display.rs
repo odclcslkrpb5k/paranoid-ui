@@ -1,5 +1,7 @@
 //! The connection, and the windows on it.
 
+use std::cell::OnceCell;
+use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
 use std::os::fd::{AsFd, BorrowedFd};
@@ -35,6 +37,7 @@ use crate::Error;
 use crate::compose::{Compose, Fed};
 use crate::drag::{Out, Place};
 use crate::drags::{DragNews, Drags};
+use crate::film::{Buffer, Buffers, Film, FilmNews, Room, Support, Time};
 use crate::keys::{Keymap, Pressed};
 use crate::place::{Side, near, place};
 use crate::selection::Selections;
@@ -127,6 +130,7 @@ pub enum Incoming {
     /// The user changed the desktop's settings.
     Desktop(Desktop),
     Drag(DragNews),
+    Film(WindowId, FilmNews),
 }
 
 /// How long a popup window tries to get the mouse and keyboard, and how often: the key that opened it
@@ -193,6 +197,9 @@ pub struct Display {
     ready: VecDeque<Incoming>,
     /// The key that went up last, and when.
     key_up: Option<(u8, Timestamp)>,
+    films: BTreeMap<u32, Film>,
+    /// Whether the server can show films, once it was asked.
+    film_support: OnceCell<Option<Support>>,
 }
 
 impl fmt::Debug for Display {
@@ -250,6 +257,8 @@ impl Display {
             input: CURRENT_TIME,
             ready: VecDeque::new(),
             key_up: None,
+            films: BTreeMap::new(),
+            film_support: OnceCell::new(),
         })
     }
 
@@ -630,6 +639,9 @@ impl Display {
             return Ok(());
         };
         surface.release(&self.connection)?;
+        if let Some(mut film) = self.films.remove(&id.0) {
+            film.end(&self.connection)?;
+        }
         if surface.role == Role::Popup
             && !self.windows.values().any(|surface| surface.role == Role::Popup)
         {
@@ -846,6 +858,70 @@ impl Display {
         self.connection.change_window_attributes(id.0, &look)?;
         self.connection.free_cursor(cursor)?;
         self.connection.close_font(font)?;
+        Ok(())
+    }
+
+    /// Gives a part of a window to a film, or changes which part, or takes it back. Nothing that `present` is
+    /// given is drawn there, and all of it is black until there is a picture.
+    ///
+    /// # Errors
+    /// When the server refuses it or is lost.
+    pub fn set_film(&mut self, id: WindowId, film: Option<(&Buffers, Room)>) -> Result<(), Error> {
+        let (Some(surface), connection) = (self.windows.get_mut(&id.0), &self.connection) else {
+            return Ok(());
+        };
+        let is_other = |now: &mut Film| film.as_ref().is_none_or(|(files, _)| !now.is_of(files));
+        if self.films.get_mut(&id.0).is_some_and(is_other)
+            && let Some(mut old) = self.films.remove(&id.0)
+        {
+            surface.draw_with(self.gc);
+            old.end(connection)?;
+        }
+        let Some((buffers, room)) = film else {
+            return Ok(());
+        };
+        let Some(support) = *self.film_support.get_or_init(|| Support::of(connection)) else {
+            return Ok(());
+        };
+        let film = match self.films.entry(id.0) {
+            Entry::Occupied(film) => film.into_mut(),
+            Entry::Vacant(place) => {
+                let window = (id.0, self.depth);
+                let film = Film::new(connection, window, support, buffers.clone())?;
+                surface.draw_with(film.outside);
+                place.insert(film)
+            }
+        };
+        film.set_room(connection, room)
+    }
+
+    /// Shows a picture in the part that `set_film` gave to a film, at the first refresh that is not before a time.
+    /// `Incoming::Film` says what becomes of it.
+    ///
+    /// # Errors
+    /// When the server refuses it or is lost.
+    pub fn show_film(
+        &mut self,
+        id: WindowId,
+        picture: (Buffer, Size),
+        not_before: Option<Time>,
+    ) -> Result<(), Error> {
+        if let Some(film) = self.films.get_mut(&id.0) {
+            return film.show(&self.connection, picture, not_before);
+        }
+        self.ready.push_back(Incoming::Film(id, FilmNews::Refused(picture.0)));
+        Ok(())
+    }
+
+    /// Hands pictures to the server whose time has come, and gathers what there is to tell.
+    fn tend_films(&mut self) -> Result<(), Error> {
+        for (&window, film) in &mut self.films {
+            film.hurry(&self.connection)?;
+            let id = WindowId(window);
+            self.ready.extend(film.news.drain(..).map(|news| Incoming::Film(id, news)));
+            let spoiled = film.spoiled.drain(..).filter(|rect| !rect.is_empty());
+            self.ready.extend(spoiled.map(|rect| Incoming::Window(id, Event::Exposed(rect))));
+        }
         Ok(())
     }
 
@@ -1082,6 +1158,7 @@ impl Display {
                 self.drags.read(&self.connection, token, got != Got::Nothing)?;
                 return Ok(Some(Incoming::Read(token, got)));
             }
+            self.tend_films()?;
             if let Some(incoming) = self.ready.pop_front() {
                 return Ok(Some(incoming));
             }
@@ -1116,6 +1193,8 @@ impl Display {
         let takes = self.corner.as_ref().and_then(|corner| corner.takes).map(|(_, next)| next);
         let due = due.chain(self.startups.due()).chain(takes).min();
         let due = due.map(|due| due.saturating_duration_since(Instant::now()));
+        let films = self.films.values().filter_map(Film::due);
+        let due = due.into_iter().chain(films.map(|due| due.since(Time::now())));
         let limit = limit.into_iter().chain(due).min().map(|limit| Timespec {
             tv_sec: i64::try_from(limit.as_secs()).unwrap_or(i64::MAX),
             tv_nsec: limit.subsec_nanos().into(),
@@ -1141,6 +1220,9 @@ impl Display {
             X::Error(why) => return Err(Error::Refused(Box::new(why))),
             X::Expose(e) if self.tray.exposed(&self.connection, e.window)? => return Ok(None),
             X::Expose(e) => {
+                if let Some(film) = self.films.get_mut(&e.window).filter(|_| e.count == 0) {
+                    film.repair(&self.connection)?;
+                }
                 let (w, h) = (e.width.into(), e.height.into());
                 (e.window, Some(Event::Exposed(Rect::new(e.x.into(), e.y.into(), w, h))))
             }
@@ -1267,6 +1349,12 @@ impl Display {
     #[expect(clippy::wildcard_enum_match_arm, reason = "x11rb names every event of X11")]
     fn translate_input(&mut self, event: X) -> Result<Option<(u32, Event)>, Error> {
         let (window, event) = match event {
+            X::PresentCompleteNotify(e) => {
+                if let Some(film) = self.films.get_mut(&e.window) {
+                    film.completed(&self.connection, &e)?;
+                }
+                return Ok(None);
+            }
             X::KeyPress(e) => {
                 self.used(e.event, e.time)?;
                 // While a key is held, the server says that it went up and down at the same moment.

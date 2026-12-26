@@ -37,6 +37,11 @@ pub(crate) fn measure<M: 'static>(
         }
         Kind::Picture(picture) => picture.image.size(),
         Kind::View(host) => host.measure(fonts, theme),
+        Kind::Surface(surface) => {
+            let least = surface.least;
+            let over = stack(tree, fonts, theme, &children, 0);
+            Size::new(least.w().max(over.w()), least.h().max(over.h()))
+        }
         Kind::Button(button) => {
             let size = push(&button.text, button.icon.as_deref(), fonts, theme);
             // Nothing moves when it begins to wait for a hotkey.
@@ -258,6 +263,12 @@ pub(crate) fn arrange<M>(
         | Kind::Progress(_)
         | Kind::Tabs(_) => {
             return damage;
+        }
+        // What lies over it is at its lower edge.
+        Kind::Surface(_) => {
+            let heights = children.iter().filter_map(|&raw| tree.get(raw).map(|n| n.natural.h()));
+            let height = heights.fold(0_i32, i32::saturating_add);
+            (rect.skip_top(rect.h().saturating_sub(height).max(0)), 0, false)
         }
         Kind::Column(column) => (rect, own(column.spacing, theme), false),
         Kind::Row(row) => (rect, own(row.spacing, theme), true),

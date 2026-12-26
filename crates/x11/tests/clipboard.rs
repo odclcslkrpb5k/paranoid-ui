@@ -90,7 +90,12 @@ fn pump<T>(
                 let is_over = incoming.is_none();
                 let read = match incoming {
                     Some(Incoming::Read(token, got)) => Some((token, got)),
-                    Some(Incoming::Window(..) | Incoming::Desktop(_) | Incoming::Drag(_))
+                    Some(
+                        Incoming::Window(..)
+                        | Incoming::Film(..)
+                        | Incoming::Desktop(_)
+                        | Incoming::Drag(_),
+                    )
                     | None => None,
                 };
                 if let Some(value) = done(read) {

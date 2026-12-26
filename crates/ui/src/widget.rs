@@ -12,6 +12,7 @@ use crate::fonts::Fonts;
 use crate::host::Host;
 use crate::number::Number;
 use crate::record::Recorder;
+use crate::surface::Surface;
 use crate::tabs::TabBar;
 use crate::tree::Raw;
 
@@ -530,13 +531,15 @@ pub enum Kind<M> {
     View(Host<M>),
     Progress(Progress),
     Tabs(TabBar<M>),
+    Surface(Surface<M>),
 }
 
 impl<M> Kind<M> {
     /// Whether the keyboard can go to it.
     /// Whether a press does something to it.
     pub(crate) const fn takes_press(&self) -> bool {
-        matches!(self, Self::Label(Label { line: Some(_), .. })) || self.takes_focus()
+        matches!(self, Self::Label(Label { line: Some(_), .. }) | Self::Surface(_))
+            || self.takes_focus()
     }
 
     /// What Alt and a letter have to do with it.
@@ -553,6 +556,7 @@ impl<M> Kind<M> {
             | Self::Row(_)
             | Self::Grid(_)
             | Self::Panel(_)
+            | Self::Surface(_)
             | Self::Progress(_) => None,
         }
     }
@@ -568,6 +572,7 @@ impl<M> Kind<M> {
             | Self::Row(_)
             | Self::Grid(_)
             | Self::Panel(_)
+            | Self::Surface(_)
             | Self::Progress(_) => false,
         }
     }
@@ -630,6 +635,7 @@ widget!(Grid, Grid);
 widget!(Panel, Panel);
 widget!(Progress, Progress);
 widget!(Tabs, TabBar<M>, M);
+widget!(Surface, Surface<M>, M);
 
 impl fmt::Debug for Label {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

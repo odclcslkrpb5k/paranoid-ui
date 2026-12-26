@@ -48,6 +48,9 @@ struct Condition {
     is_default: bool,
 }
 
+/// Around the picture of a film.
+const BLACK: Color = Color::rgb(0, 0, 0);
+
 /// Draws `raw` and what it holds, as far as the canvas's clip reaches.
 pub(crate) fn paint<M: 'static>(
     tree: &Tree<M>,
@@ -125,6 +128,14 @@ pub(crate) fn paint<M: 'static>(
                 host.paint(canvas, fonts, theme, node.rect, attention, enabled);
             }
             Kind::Panel(panel) => edge(canvas, fonts, theme, node.rect, panel),
+            Kind::Surface(_) => {
+                canvas.fill(node.rect, BLACK);
+                for over in node.children.iter().filter_map(|&child| tree.get(child)) {
+                    if over.visible {
+                        canvas.fill(over.rect, theme.face);
+                    }
+                }
+            }
             Kind::Column(_) | Kind::Row(_) | Kind::Grid(_) => {}
         }
         // A view shows the place itself, which may be only a part of it.

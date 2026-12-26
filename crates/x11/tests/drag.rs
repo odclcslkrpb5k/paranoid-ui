@@ -120,7 +120,7 @@ impl Side {
                 }
                 Incoming::Window(_, Event::Pressed(_, Button::Left, ..)) => self.presses += 1,
                 Incoming::Window(_, Event::Released(..)) => self.releases += 1,
-                Incoming::Window(..) | Incoming::Desktop(_) => {}
+                Incoming::Window(..) | Incoming::Desktop(_) | Incoming::Film(..) => {}
             }
         }
         // It waits for an answer, so the server has read whatever this side said.

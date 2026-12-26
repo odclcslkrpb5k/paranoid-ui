@@ -18,6 +18,7 @@ use crate::fonts::{FontChoice, Fonts, FontsError};
 use crate::launch::{Launch, VARIABLES};
 use crate::menu::PopupId;
 use crate::program::{App, Moment, Opening, Order, Program, WindowId};
+use crate::surface::Showing;
 use crate::theme::{CLASSIC, Theme};
 use crate::tray::TrayPlan;
 use crate::tree::UiError;
@@ -98,6 +99,8 @@ struct Frame {
     smallest: Size,
     /// The window has not been told that the server has read its last frame.
     is_unread: bool,
+    /// The display knows of a film in it.
+    has_film: bool,
     popups: Popups,
 }
 
@@ -314,6 +317,7 @@ impl Screen {
             fixed,
             smallest: min_size,
             is_unread: false,
+            has_film: false,
             popups: Popups::default(),
         };
         self.frames.insert(id, frame);
@@ -351,6 +355,13 @@ impl Screen {
             let begun = Instant::now();
             let size = display.size(frame.shown);
             ui.layout(size);
+            // Before anything is drawn: that must not be over the film.
+            let film = ui.film();
+            if film.is_some() || frame.has_film {
+                frame.has_film = film.is_some();
+                let film = film.as_ref().map(|film| (&film.buffers, film.room.clone()));
+                display.set_film(frame.shown, film)?;
+            }
             if let Some(verdict) = ui.drag_again() {
                 display.answer_drag(frame.shown, verdict)?;
             }
@@ -366,6 +377,11 @@ impl Screen {
                 ui.framed(FrameNews::Sent { at, spent });
             } else if !display.in_use(frame.shown) {
                 frame.canvas = None;
+            }
+        }
+        if frame.has_film {
+            for Showing { buffer, size, not_before } in ui.take_film() {
+                display.show_film(frame.shown, (buffer, size), not_before)?;
             }
         }
         frame.popups.show(frame.shown, display, ui)
@@ -562,6 +578,11 @@ fn take_events<A: App>(
         match screen.display.next_incoming()? {
             None => return Ok(count),
             Some(Incoming::Desktop(desktop)) => screen.follow(program, &desktop),
+            Some(Incoming::Film(shown, news)) => {
+                if let Some(id) = screen.window(shown) {
+                    program.film_news(app, id, news)?;
+                }
+            }
             Some(Incoming::Drag(news)) => screen.drag_news(app, program, news)?,
             Some(Incoming::Read(number, got)) => {
                 if let Some((id, number)) = screen.reads.remove(&number) {

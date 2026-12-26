@@ -68,6 +68,11 @@ impl Surface {
         }
     }
 
+    /// Draws with another graphics context from now on.
+    pub(crate) const fn draw_with(&mut self, gc: Gcontext) {
+        self.gc = gc;
+    }
+
     pub(crate) const fn ready(&self) -> bool {
         !self.busy
     }

@@ -23,6 +23,7 @@ use crate::theme::Theme;
 use crate::tray::{Hung, Tray, TrayPlan};
 use crate::tree::UiError;
 use crate::ui::{Habits, Ui};
+use paranoid_ui_x11::FilmNews;
 
 /// Messages of other threads handled between two frames, so that a flood of them cannot keep the
 /// windows from drawing.
@@ -871,6 +872,22 @@ impl<M: Clone + 'static> Program<M> {
     /// What keeps the menu and the tip of the icon in the tray.
     pub fn tray(&mut self) -> Option<&mut Ui<M>> {
         self.tray.as_mut().map(|tray| &mut tray.ui)
+    }
+
+    /// What became of a picture of a film in a window.
+    ///
+    /// # Errors
+    /// Those of the application.
+    pub fn film_news<A: App<Message = M>>(
+        &mut self,
+        app: &mut A,
+        id: WindowId,
+        news: FilmNews,
+    ) -> Result<(), UiError> {
+        if let Some(ui) = self.window(id) {
+            ui.film_news(news);
+        }
+        self.settle(app, None)
     }
 
     /// Takes one event of a menu of a window.

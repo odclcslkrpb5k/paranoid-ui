@@ -819,3 +819,43 @@ fn a_program_hears_of_each_frame_and_draws_what_it_answers() {
     let heard = frames(&["-extension", "MIT-SHM"], &[]);
     assert_eq!(heard, ["sent"].repeat(20), "a server elsewhere does not say what it has read");
 }
+
+/// A player as a whole: a thread draws pictures into shared memory, and the X server shows each at a refresh of the
+/// screen, 60 a second on Xvfb. How steadily they come depends on what else the machine does.
+#[test]
+fn a_film_goes_on_picture_by_picture() {
+    let (mut server, display) = server(&[]);
+    let cache = Cache::new("film");
+    let output = Command::new(env!("CARGO_BIN_EXE_film"))
+        .arg("2")
+        .env("DISPLAY", &display)
+        .env("FONTCONFIG_FILE", FONTS)
+        .env("XDG_CACHE_HOME", &cache.0)
+        .output()
+        .unwrap();
+    drop(server.kill());
+    drop(server.wait());
+    let said = String::from_utf8(output.stdout).unwrap();
+    let shown: usize = said.split(' ').next().unwrap().parse().unwrap_or(0);
+    assert!(output.status.success() && said.contains(" 0 refused"), "{said}");
+    assert!((30..=125).contains(&shown), "{said}");
+}
+
+/// Without shared memory, as on a remote display, it says so and goes on.
+#[test]
+fn a_film_is_refused_where_no_memory_is_shared() {
+    let (mut server, display) = server(&["-extension", "MIT-SHM"]);
+    let cache = Cache::new("film");
+    let output = Command::new(env!("CARGO_BIN_EXE_film"))
+        .arg("1")
+        .env("DISPLAY", &display)
+        .env("FONTCONFIG_FILE", FONTS)
+        .env("XDG_CACHE_HOME", &cache.0)
+        .output()
+        .unwrap();
+    drop(server.kill());
+    drop(server.wait());
+    let said = String::from_utf8(output.stdout).unwrap();
+    assert!(output.status.success() && said.starts_with("0 shown, "), "{said}");
+    assert!(!said.contains(" 0 refused"), "{said}");
+}
