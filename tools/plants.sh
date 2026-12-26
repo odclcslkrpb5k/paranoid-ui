@@ -111,6 +111,13 @@ plant_view_height_ignored() { sed -i 's/self.min.h().max(self.height)/self.min.h
 plant_shuttle_jumps_when_taken() { sed -i 's/        let held = if before.contains(at) {/        let held = if before.contains(at) \&\& self.steps.is_some() {/' crates/ui/src/shuttle.rs; }
 plant_shuttle_torn_from_the_hand() { sed -i 's/        self.held.map_or(self.position, |held| held.position)/        self.held.map_or(self.position, |held| held.position.max(self.position))/' crates/ui/src/shuttle.rs; }
 plant_still_from_far_away() { sed -i 's/        let near = self.end.checked_div(count).unwrap_or(0);/        let near = self.end.checked_div(count.min(2)).unwrap_or(0);/' crates/ui/src/shuttle.rs; }
+plant_list_forgets_what_was_held() { sed -i 's/                    Some((_, held)) => self.activate(response, held),/                    Some(_) => self.activate(response, Modifiers::default()),/' crates/ui/src/list.rs; }
+plant_click_ends_on_another_row() { sed -i 's/        self.text == other.text \&\& self.detail == other.detail \&\& is_same_picture/        self.text == other.text || self.detail != other.detail || is_same_picture/' crates/ui/src/list.rs; }
+plant_pointer_hides_while_it_is_held() { sed -i 's/        let is_needed = self.is_held() || self.menu.is_some();/        let is_needed = self.is_held() \&\& self.menu.is_some();/' crates/ui/src/rest.rs; }
+plant_fullscreen_is_believed_before_it_is_so() { sed -i 's/        self.wants_fullscreen = Some(fullscreen);/        self.is_fullscreen = fullscreen;\n        self.wants_fullscreen = Some(fullscreen);/' crates/ui/src/ui.rs; }
+plant_hidden_pointer_is_a_dot() { sed -i 's/CreateGCAux::new().foreground(0)/CreateGCAux::new().foreground(1)/' crates/x11/src/display.rs; }
+plant_raise_forgets_the_user() { sed -i 's/            self.orders.push(Order::Raise(front, self.now));/            self.orders.push(Order::Raise(front, None));/' crates/ui/src/program.rs; }
+plant_cut_text_leaves_no_room_for_its_sign() { sed -i 's/            if width.saturating_add(beside).saturating_add(sign_width) <= room {/            if width.saturating_add(beside).saturating_add(sign_width) > beside {/' crates/text/src/fit.rs; }
 plant_popup_keys_go_astray() { sed -i 's/let is_held = self.grab(id, Shared { mouse: true, keys: false })?;/let is_held = self.grab(id, Shared { mouse: true, keys: true })?;/' "$window"; }
 plant_window_stays_too_small() { sed -i 's/fixed.unwrap_or_else(|| now.max(min))/fixed.unwrap_or_else(|| now.max(now))/' "$window"; }
 plant_number_past_its_range() { sed -i 's/number.value = to.clamp(number.least, number.most);/number.value = to.clamp(number.least, number.most.max(9999));/' crates/ui/src/number.rs; }

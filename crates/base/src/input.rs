@@ -65,6 +65,8 @@ pub enum Pointer {
     Text,
     /// Over what a click follows.
     Link,
+    /// None is shown.
+    Hidden,
 }
 
 /// One event. Positions are relative to the window's top left corner, and may lie outside it
@@ -89,6 +91,8 @@ pub enum Event {
     KeyDown(Option<Hotkey>),
     /// The window gained or lost the keyboard.
     Active(bool),
+    /// The window has all of a monitor now, or no longer has. Whoever wanted that.
+    Fullscreen(bool),
     /// The user asked the window manager to close the window.
     CloseRequested,
 }

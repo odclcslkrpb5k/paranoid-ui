@@ -21,6 +21,19 @@ fn a_long_name_loses_its_middle_and_keeps_its_ending() {
 }
 
 #[test]
+fn a_text_is_cut_at_its_end_and_as_little_as_will_do() {
+    let mut font = font();
+    let text = "https://example.org/a/very long address";
+    let whole = font.width(text);
+    assert_eq!(font.cut(text, whole), text);
+    let cut = font.cut(text, whole - 1);
+    assert_eq!(cut, "https://example.org/a/very long addre\u{2026}");
+    // No space before the sign.
+    let room = font.width("https://example.org/a/very \u{2026}");
+    assert_eq!(font.cut(text, room), "https://example.org/a/very\u{2026}");
+}
+
+#[test]
 fn a_perceived_character_is_never_split() {
     let mut font = font();
     let name = "e\u{301}".repeat(30);
@@ -59,6 +72,13 @@ proptest! {
         let mut font = font();
         let short = font.shorten(&text, room);
         prop_assert!(font.width(&short) <= room, "{short:?}");
+        let cut = font.cut(&text, room);
+        prop_assert!(font.width(&cut) <= room, "{cut:?}");
+        if let Some(start) = cut.strip_suffix('\u{2026}') {
+            prop_assert!(text.starts_with(start) && font.width(&text) > room);
+        } else {
+            prop_assert_eq!(&*cut, &*text);
+        }
         let wrapped = font.wrap(&text, room, lines);
         prop_assert!((1..=lines).contains(&wrapped.len()));
         for line in &wrapped {

@@ -133,7 +133,7 @@ Answers to what Jackstay, a clipboard history, asked for its own move are in [ja
     on the owner's desktop: pixmaps directly on shared files, or a copy; a child window, or a part of ours. On Xvfb (2026-12-26) such
     a pixmap needs a file that the server may write to, and `Present` said when each was shown.
   - **Widgets above others:** controls over the picture. There is no container for that yet.
-  - **Fullscreen,** and a pointer that is not shown.
+  - **Fullscreen,** and a pointer that is hidden while it rests, done ([windows.md](windows.md)).
   - **Keeping the screen awake.** By X alone if that is enough on the owner's desktop, which is to be tried. If not it
     takes D-Bus, which the toolkit does not have.
 

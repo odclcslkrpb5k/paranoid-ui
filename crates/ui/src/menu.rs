@@ -415,6 +415,7 @@ impl<M: Clone + 'static> Ui<M> {
             Event::PointerMoved(to) => self.menu_pointer(at, to),
             Event::Pressed(_, Button::Back | Button::Forward, ..)
             | Event::Active(_)
+            | Event::Fullscreen(_)
             | Event::PointerLeft => {}
             Event::Pressed(to, ..) => {
                 let is_inside =

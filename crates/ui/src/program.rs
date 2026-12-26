@@ -551,6 +551,16 @@ impl<M: Clone + 'static> Program<M> {
         self.orders.push(Order::Launch(self.last_launch, launch));
     }
 
+    /// Brings a window to the front and gives it the keyboard, or one that is modal to it and has to be dealt with
+    /// first. The window manager decides, by what the user did last: in answer to an event
+    /// of this program that is known, and in answer to another program it is not.
+    pub fn raise(&mut self, id: WindowId) {
+        if self.is_open(id) {
+            let front = self.blocked_by(id).unwrap_or(id);
+            self.orders.push(Order::Raise(front, self.now));
+        }
+    }
+
     /// Tells the user that something waits in a window, without bringing it forward.
     pub fn demand_attention(&mut self, id: WindowId) {
         if self.is_open(id) {
@@ -757,7 +767,10 @@ impl<M: Clone + 'static> Program<M> {
                 }
             }
             // The window manager's button works all the same, and closes both.
-            Event::CloseRequested | Event::Resized(_) | Event::Exposed(_) => {}
+            Event::CloseRequested
+            | Event::Resized(_)
+            | Event::Exposed(_)
+            | Event::Fullscreen(_) => {}
         }
         if let Some(ui) = self.window(id) {
             ui.event(event);

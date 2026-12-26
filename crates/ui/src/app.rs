@@ -328,6 +328,9 @@ impl Screen {
         if let Some(title) = ui.take_title() {
             display.set_title(frame.shown, &title)?;
         }
+        if let Some(fullscreen) = ui.take_fullscreen() {
+            display.set_fullscreen(frame.shown, fullscreen)?;
+        }
         if ui.take_bell() {
             display.bell()?;
         }

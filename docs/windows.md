@@ -20,12 +20,17 @@ closes and finds windows; each window's widgets are a `Ui`, as before.
 - **`modal()`,** with `follows`: the parent takes no presses, keys, wheel or drops meanwhile. It still
   draws and changes size. A press on it brings the newest modal window forward. The window
   manager's close button still works, and closes both.
+- **`program.raise(id)`** brings a window that is open to the front.
 - **`fixed()`:** the user cannot change the size, which grows and shrinks with what the widgets need.
 - **`popup()`:** no frame, at the pointer, and inside what panels leave free. It has the mouse and
   keyboard until it closes, whichever window had them before. If another program holds the keyboard,
   as the owner of a hotkey does for a moment, it tries for a second, and then is asked to close.
   A press outside it, Escape, and any other window that this program opens close it too. With
   `on_close` the application decides. Wayland has nothing like it for a key pressed elsewhere.
+- **`ui.set_fullscreen(true)`** asks the window manager for all of the monitor that the window is on. It may refuse, and the
+  user may do and undo it there: `on_fullscreen` and `is_fullscreen` say what is so.
+- **`ui.hide_pointer(after, message)`** hides the pointer once it has rested over the window for so long, until the mouse is
+  used. Not while a button is held or a menu is open. The message is for hiding with it what is there for it.
 - **A window grows** when its widgets need more room than it has.
 - **`Dialog`** makes the common kind: a heading, a text, buttons that close it. Enter presses the
   default button, unless the widget with the keyboard uses it. Escape does what closing does, in

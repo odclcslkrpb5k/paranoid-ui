@@ -25,6 +25,7 @@ enum Message {
     /// Copy something, and close the window it was copied from.
     CopyAndClose,
     CloseMe,
+    Raise(WindowId),
     Paste,
     Pasted(Got),
     Quit,
@@ -57,6 +58,7 @@ impl App for Log {
                 program.close(id);
             }
             Message::CloseMe => program.close(id),
+            Message::Raise(other) => program.raise(other),
             Message::Paste => {
                 if let Some(ui) = program.window(id) {
                     ui.paste(Want::text(), Message::Pasted);
@@ -199,6 +201,35 @@ fn a_window_that_comes_too_late_for_its_parent() {
     let progress = desk.open(Window::new("Progress").belongs_to(file), note);
     assert!(progress.is_some());
     assert_eq!(desk.opening().parent, None);
+}
+
+#[test]
+fn a_window_is_brought_forward_in_answer_to_what_the_user_did() {
+    let mut desk = Desk::new();
+    let settings = desk.window();
+    let asking = desk.open(Window::new("Tray"), Message::Raise(settings)).unwrap();
+    desk.orders();
+    let raised = |desk: &mut Desk| {
+        let mut orders = desk.program.take_orders().into_iter();
+        orders.find_map(|order| {
+            if let Order::Raise(id, moment) = order { Some((id, moment)) } else { None }
+        })
+    };
+    let press = Event::Key(Key::Enter, PLAIN);
+    desk.program.event(&mut desk.log, asking, press, Some(Moment::for_tests(77))).unwrap();
+    assert_eq!(raised(&mut desk), Some((settings, Some(Moment::for_tests(77)))));
+    // Another program asked.
+    desk.program.raise(settings);
+    assert_eq!(raised(&mut desk), Some((settings, None)));
+    let window = Window::new("Sure?").follows(settings).modal();
+    let question = desk.open(window, Message::Note("question")).unwrap();
+    desk.orders();
+    desk.program.raise(settings);
+    assert_eq!(raised(&mut desk), Some((question, None)));
+    desk.program.close(settings);
+    desk.orders();
+    desk.program.raise(settings);
+    assert_eq!(raised(&mut desk), None);
 }
 
 #[test]

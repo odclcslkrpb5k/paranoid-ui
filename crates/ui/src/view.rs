@@ -341,6 +341,11 @@ impl<'a> Measure<'a> {
         self.fonts.style(style).shorten(text, room).into_owned()
     }
 
+    /// Text that fits in `room` pixels, with its end left out if it must be.
+    pub fn cut(&mut self, style: TextStyle, text: &str, room: i32) -> String {
+        self.fonts.style(style).cut(text, room).into_owned()
+    }
+
     /// At most `lines` lines of `room` pixels, the last shortened to hold what is left.
     pub fn wrap(&mut self, style: TextStyle, text: &str, room: i32, lines: usize) -> Vec<String> {
         self.fonts.style(style).wrap(text, room, lines)

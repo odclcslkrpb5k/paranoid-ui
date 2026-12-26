@@ -20,6 +20,7 @@ use crate::menu::{Open, menu_of};
 use crate::number::Spin;
 use crate::paint::{State, before, field_inside, paint, scroll};
 use crate::record::Recording;
+use crate::rest::Rest;
 use crate::theme::{CLASSIC, Theme};
 use crate::tip::Tip;
 use crate::tree::{Id, Node, Raw, Tree, UiError};
@@ -30,6 +31,7 @@ use crate::widget::{
 };
 
 type OnKey<M> = Box<dyn Fn(Key, Modifiers) -> Option<M>>;
+type OnFullscreen<M> = Box<dyn Fn(bool) -> Option<M>>;
 type OnFrame<M> = Box<dyn Fn(FrameNews) -> Option<M>>;
 type OnButton<M> = Box<dyn Fn(MouseButton) -> Option<M>>;
 
@@ -135,6 +137,11 @@ pub struct Ui<M> {
     on_button: Option<OnButton<M>>,
     on_frame: Option<OnFrame<M>>,
     title: Option<String>,
+    /// Whether it has all of a monitor, and what was asked of the window manager since the last frame.
+    is_fullscreen: bool,
+    wants_fullscreen: Option<bool>,
+    on_fullscreen: Option<OnFullscreen<M>>,
+    pub(crate) rest: Option<Rest<M>>,
     closing: bool,
     /// What Enter presses when nothing else wants it.
     default: Option<Raw>,
@@ -222,6 +229,10 @@ impl<M: Clone + 'static> Ui<M> {
             on_button: None,
             on_frame: None,
             title: None,
+            is_fullscreen: false,
+            wants_fullscreen: None,
+            on_fullscreen: None,
+            rest: None,
             closing: false,
             default: None,
             escape_closes: false,
@@ -541,6 +552,23 @@ impl<M: Clone + 'static> Ui<M> {
         self.title = Some(title.into());
     }
 
+    /// Asks for all of the monitor that the window is on, or gives it back. That is the window manager's to
+    /// do, and the user may do it there too: `on_fullscreen` tells.
+    pub const fn set_fullscreen(&mut self, fullscreen: bool) {
+        self.wants_fullscreen = Some(fullscreen);
+    }
+
+    /// Whether the window has all of a monitor, as far as is known.
+    #[must_use]
+    pub const fn is_fullscreen(&self) -> bool {
+        self.is_fullscreen
+    }
+
+    /// Hears when the window gets all of a monitor and when it no longer has it, whoever wanted that.
+    pub fn on_fullscreen(&mut self, message: impl Fn(bool) -> Option<M> + 'static) {
+        self.on_fullscreen = Some(Box::new(message));
+    }
+
     /// The message when the user closes the window. Without one, the program ends.
     pub fn on_close(&mut self, message: M) {
         self.on_close = Some(message);
@@ -714,8 +742,13 @@ impl<M: Clone + 'static> Ui<M> {
         self.title.take()
     }
 
+    pub(crate) const fn take_fullscreen(&mut self) -> Option<bool> {
+        self.wants_fullscreen.take()
+    }
+
     /// Takes one event from the window.
     pub fn event(&mut self, event: Event) {
+        self.rest_event(event);
         if let Event::KeyDown(key) = event {
             self.key_down(key);
             return;
@@ -762,6 +795,11 @@ impl<M: Clone + 'static> Ui<M> {
                     self.tell(raw, ViewEvent::Focus(active));
                 }
             }
+            Event::Fullscreen(is_full) => {
+                self.is_fullscreen = is_full;
+                let message = self.on_fullscreen.as_ref().and_then(|message| message(is_full));
+                self.messages.extend(message);
+            }
             Event::CloseRequested => self.close_requested(),
         }
     }
@@ -776,6 +814,7 @@ impl<M: Clone + 'static> Ui<M> {
     /// Takes an event in the window while a menu is open. False when the window needs it too.
     pub(crate) fn event_beside_menu(&mut self, event: Event) -> bool {
         self.hover_stale = true;
+        self.rest_event(event);
         match event {
             // The press that closes a menu does nothing else.
             Event::Pressed(..) => self.dismiss_menu(),
@@ -787,7 +826,9 @@ impl<M: Clone + 'static> Ui<M> {
                 self.dismiss_menu();
                 return false;
             }
-            Event::Active(true) | Event::Resized(_) | Event::Exposed(_) => return false,
+            Event::Active(true) | Event::Resized(_) | Event::Exposed(_) | Event::Fullscreen(_) => {
+                return false;
+            }
         }
         true
     }
@@ -822,6 +863,9 @@ impl<M: Clone + 'static> Ui<M> {
 
     /// What the mouse looks like now. While a button is held it is that of the widget it went down on.
     pub fn pointer_shape(&self) -> Pointer {
+        if self.is_pointer_hidden() {
+            return Pointer::Hidden;
+        }
         let held = self.pressed.or(self.capture);
         let Some(raw) = held.or_else(|| self.under(self.pointer)) else {
             return Pointer::Arrow;

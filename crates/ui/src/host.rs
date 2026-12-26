@@ -9,6 +9,7 @@ use paranoid_ui_base::{Button, Canvas, Modifiers, Point, Pointer, Rect, Size};
 
 use crate::fonts::Fonts;
 use crate::menu::Open;
+use crate::rest::Rest;
 use crate::scrollbar::{Bar, Part};
 use crate::theme::Theme;
 use crate::tree::{Id, Node, Raw, UiError};
@@ -477,6 +478,7 @@ impl<M: Clone + 'static> Ui<M> {
         }
         self.menu_advance();
         self.tip_advance();
+        self.rest_advance();
         self.spin_advance();
         if let Some(hold) = &mut self.hold
             && hold.due <= self.clock
@@ -494,6 +496,7 @@ impl<M: Clone + 'static> Ui<M> {
         let dues = self.timers.iter().map(|timer| timer.due).chain(hold.map(|hold| hold.due));
         let dues = dues.chain(self.menu.as_ref().and_then(Open::due)).chain(self.tip_due());
         let dues = dues.chain(self.spin.map(|spin| spin.due));
+        let dues = dues.chain(self.rest.as_ref().and_then(Rest::due));
         let due = dues.min().map(|due| due.saturating_sub(self.clock));
         due.into_iter().chain(self.next_frame()).min()
     }

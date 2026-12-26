@@ -19,6 +19,7 @@ mod path_bar;
 mod program;
 mod record;
 mod remembered;
+mod rest;
 mod scrollbar;
 mod secret;
 mod shuttle;

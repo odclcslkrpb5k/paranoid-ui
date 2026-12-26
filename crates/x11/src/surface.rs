@@ -27,6 +27,8 @@ pub(crate) struct Surface {
     pub(crate) size: Size,
     pub(crate) role: Role,
     pub(crate) pointer: Pointer,
+    /// It has all of a monitor.
+    pub(crate) is_full: bool,
     gc: Gcontext,
     depth: u8,
     shared: Option<SharedFrame>,
@@ -55,6 +57,7 @@ impl Surface {
             size,
             role,
             pointer: Pointer::Arrow,
+            is_full: false,
             gc,
             depth,
             shared: None,

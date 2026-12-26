@@ -24,8 +24,8 @@ use x11rb::protocol::xinput::{
 use x11rb::protocol::xproto::{
     Atom, AtomEnum, ChangeWindowAttributesAux, ClientMessageEvent, ConfigureWindowAux,
     ConnectionExt as _, CreateGCAux, CreateWindowAux, EventMask, Gcontext, GrabMode, GrabStatus,
-    Gravity, ImageOrder, KEY_PRESS_EVENT, KeyButMask, NotifyDetail, NotifyMode, PropMode, Screen,
-    StackMode, Timestamp, VisualClass, WindowClass,
+    Gravity, ImageOrder, KEY_PRESS_EVENT, KeyButMask, NotifyDetail, NotifyMode, PropMode,
+    Rectangle, Screen, StackMode, Timestamp, VisualClass, WindowClass,
 };
 use x11rb::rust_connection::RustConnection;
 use x11rb::wrapper::ConnectionExt as _;
@@ -57,6 +57,7 @@ x11rb::atom_manager! {
         _NET_WM_STATE,
         _NET_WM_STATE_MODAL,
         _NET_WM_STATE_DEMANDS_ATTENTION,
+        _NET_WM_STATE_FULLSCREEN,
         _NET_WM_USER_TIME,
         _NET_STARTUP_ID,
         _NET_CURRENT_DESKTOP,
@@ -374,8 +375,9 @@ impl Display {
         let window = self.connection.generate_id()?;
         // No background, and the old pixels stay in the top left corner: the server never paints
         // anything of its own, so resizing does not flicker.
+        let news = EventMask::EXPOSURE | EventMask::STRUCTURE_NOTIFY | EventMask::PROPERTY_CHANGE;
         let look = CreateWindowAux::new()
-            .event_mask(input_events() | EventMask::EXPOSURE | EventMask::STRUCTURE_NOTIFY)
+            .event_mask(input_events() | news)
             .bit_gravity(Gravity::NORTH_WEST)
             .override_redirect(u32::from(role != Role::Window));
         let (x, y, w, h) = (offset(rect.x()), offset(rect.y()), side(rect.w()), side(rect.h()));
@@ -712,6 +714,35 @@ impl Display {
         self.ask_manager(id, self.atoms._NET_WM_STATE, [1, state, 0, 1, 0])
     }
 
+    /// Asks the window manager to give a window all of a monitor, or to take that back. What becomes of
+    /// it is told by `Event::Fullscreen`.
+    ///
+    /// # Errors
+    /// When the connection is lost.
+    pub fn set_fullscreen(&self, id: WindowId, fullscreen: bool) -> Result<(), Error> {
+        let state = self.atoms._NET_WM_STATE_FULLSCREEN;
+        self.ask_manager(id, self.atoms._NET_WM_STATE, [fullscreen.into(), state, 0, 1, 0])
+    }
+
+    /// The window manager wrote down something about one of our windows. Whether it is fullscreen now, if
+    /// that is new.
+    fn state_changed(&mut self, window: u32) -> Result<Option<Event>, Error> {
+        /// Atoms read. There are some dozen states.
+        const MOST: u32 = 64;
+        let name = self.atoms._NET_WM_STATE;
+        let reply =
+            self.connection.get_property(false, window, name, AtomEnum::ATOM, 0, MOST)?.reply();
+        // A window may be gone by now.
+        let is_full = reply.is_ok_and(|reply| {
+            let mut states = reply.value32().into_iter().flatten();
+            states.any(|state| state == self.atoms._NET_WM_STATE_FULLSCREEN)
+        });
+        let surface = self.windows.get_mut(&window);
+        let is_news = surface
+            .is_some_and(|surface| std::mem::replace(&mut surface.is_full, is_full) != is_full);
+        Ok(is_news.then_some(Event::Fullscreen(is_full)))
+    }
+
     fn ask_manager(&self, id: WindowId, what: Atom, data: [u32; 5]) -> Result<(), Error> {
         let message = ClientMessageEvent::new(32, id.0, what, data);
         let to = EventMask::SUBSTRUCTURE_NOTIFY | EventMask::SUBSTRUCTURE_REDIRECT;
@@ -771,8 +802,27 @@ impl Display {
             // xterm and hand2.
             Pointer::Text => Some(152),
             Pointer::Link => Some(60),
+            Pointer::Hidden => return self.hide_cursor(id),
         };
         self.set_cursor(id, glyph)
+    }
+
+    /// Shows nothing for the pointer: a shape of one pixel, and that one left out.
+    fn hide_cursor(&self, id: WindowId) -> Result<(), Error> {
+        let connection = &self.connection;
+        let (shape, gc) = (connection.generate_id()?, connection.generate_id()?);
+        let cursor = connection.generate_id()?;
+        connection.create_pixmap(1, shape, id.0, 1, 1)?;
+        connection.create_gc(gc, shape, &CreateGCAux::new().foreground(0))?;
+        let all = Rectangle { x: 0, y: 0, width: 1, height: 1 };
+        connection.poly_fill_rectangle(shape, gc, &[all])?;
+        connection.create_cursor(cursor, shape, shape, 0, 0, 0, 0, 0, 0, 0, 0)?;
+        let look = ChangeWindowAttributesAux::new().cursor(cursor);
+        connection.change_window_attributes(id.0, &look)?;
+        connection.free_cursor(cursor)?;
+        connection.free_gc(gc)?;
+        connection.free_pixmap(shape)?;
+        Ok(())
     }
 
     /// Shows a glyph of X's own cursor font over a window, or what is shown around it for none.
@@ -1163,6 +1213,11 @@ impl Display {
             X::PropertyNotify(e) if self.settings.is_change(e.window, e.atom) => {
                 self.settings_changed()?;
                 return Ok(None);
+            }
+            X::PropertyNotify(e)
+                if e.atom == self.atoms._NET_WM_STATE && self.windows.contains_key(&e.window) =>
+            {
+                (e.window, self.state_changed(e.window)?)
             }
             X::PropertyNotify(e) => {
                 self.selections.property_changed(&self.connection, &e)?;

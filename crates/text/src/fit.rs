@@ -69,6 +69,29 @@ impl Font {
         Some(out)
     }
 
+    /// The text if it fits in `room` pixels, or as much of its beginning as does, with an ellipsis after it. Of
+    /// a long text no more is looked at than that.
+    pub fn cut<'a>(&mut self, text: &'a str, room: i32) -> Cow<'a, str> {
+        let sign = ELLIPSIS.chars().next();
+        let sign_width = self.width(ELLIPSIS);
+        let (mut width, mut before, mut kept) = (0_i32, None, 0_usize);
+        for (at, character) in text.grapheme_indices(true) {
+            let mut kern = |pair: Option<(char, char)>| pair.map_or(0, |(a, b)| self.kern(a, b));
+            let between = kern(Option::zip(before, character.chars().next()));
+            before = character.chars().next_back();
+            let beside = kern(before.zip(sign)).max(0);
+            width = width.saturating_add(between).saturating_add(self.width(character));
+            if width > room {
+                let start = text.get(..kept).unwrap_or_default().trim_end();
+                return Cow::Owned([start, ELLIPSIS].concat());
+            }
+            if width.saturating_add(beside).saturating_add(sign_width) <= room {
+                kept = at.saturating_add(character.len());
+            }
+        }
+        Cow::Borrowed(text)
+    }
+
     /// The text in at most `lines` lines of `room` pixels. Lines break at a line end, after a
     /// space or punctuation, or within a word that is too long for one; the last is shortened to
     /// hold what is left.

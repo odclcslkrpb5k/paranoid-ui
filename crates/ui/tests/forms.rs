@@ -27,6 +27,7 @@ enum Message {
     Number(i64),
     Row(usize),
     Activated(usize),
+    ActivatedWith(usize, Modifiers),
     Submitted,
     Closed,
     Other,
@@ -344,6 +345,53 @@ fn a_list_steered_from_elsewhere_looks_alive_and_takes_one_click() {
     assert_eq!(desk.release(at(80)), [], "let go on another row");
     desk.press(at(30));
     assert_eq!(desk.release(at(30)), [Message::Activated(1)]);
+}
+
+/// People let go of Shift just before the button.
+#[test]
+fn a_click_says_what_was_held_when_the_button_went_down() {
+    let mut desk = Desk::new();
+    let list = List::new().at_one_click().on_activate_with(Message::ActivatedWith);
+    let id = desk.ui.add_view(desk.ui.root(), list, Size::new(0, 100)).unwrap();
+    desk.ui.update_view(id, |list| list.set_rows(rows())).unwrap();
+    let rect = desk.rect(id);
+    let at = |y: i32| Point::new(rect.x() + 20, rect.y() + 1 + y);
+    let shift = Modifiers { shift: true, ..PLAIN };
+    let press = |desk: &mut Desk, held| {
+        desk.ui.event(Event::Pressed(at(5), LEFT, held, 0));
+        drop(desk.ui.take_messages());
+    };
+    press(&mut desk, shift);
+    assert_eq!(desk.release(at(5)), [Message::ActivatedWith(0, shift)]);
+    // Neither a press let go elsewhere nor a cancelled one leaves anything behind.
+    press(&mut desk, shift);
+    assert_eq!(desk.release(at(30)), []);
+    assert_eq!(desk.release(at(5)), []);
+    press(&mut desk, shift);
+    desk.ui.event(Event::Active(false));
+    desk.ui.event(Event::Active(true));
+    assert_eq!(desk.release(at(5)), []);
+    press(&mut desk, PLAIN);
+    assert_eq!(desk.release(at(5)), [Message::ActivatedWith(0, PLAIN)]);
+    desk.ui.focus(id).unwrap();
+    desk.ui.event(Event::Key(Key::Enter, shift));
+    assert_eq!(desk.ui.take_messages(), [Message::ActivatedWith(0, shift)]);
+}
+
+/// A new entry comes in at the top just then: what is there now is not what was meant.
+#[test]
+fn a_click_does_not_end_on_a_row_that_came_in_between() {
+    let mut desk = Desk::new();
+    let list = desk.list(List::new().at_one_click());
+    let rect = desk.rect(list);
+    let at = Point::new(rect.x() + 20, rect.y() + 6);
+    desk.press(at);
+    desk.ui.update_view(list, |list| list.set_rows(rows())).unwrap();
+    assert_eq!(desk.release(at), [Message::Activated(0)], "the same again");
+    desk.press(at);
+    let new = std::iter::once(ListRow::new("New")).chain(rows());
+    desk.ui.update_view(list, |list| list.set_rows(new.collect())).unwrap();
+    assert_eq!(desk.release(at), []);
 }
 
 #[test]

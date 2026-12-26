@@ -16,6 +16,7 @@ const GAP: i32 = 12;
 /// A step of the wheel, 120 parts, is some three rows of text.
 const WHEEL: i64 = 2;
 
+type OnActivate<M> = Box<dyn Fn(usize, Modifiers) -> M>;
 type OnRow<M> = Box<dyn Fn(usize) -> M>;
 
 /// One row: a picture, a text, and something short at the right.
@@ -25,12 +26,23 @@ pub struct ListRow {
     detail: String,
     last: String,
     bold: bool,
+    is_cut_at_end: bool,
     picture: Option<Arc<Image>>,
     /// Kept free for the picture, whether it is there or not.
     room: Size,
 }
 
 impl ListRow {
+    /// Whether both look like one and the same thing to the user. A picture may have come since, and how long
+    /// ago something was may have changed.
+    fn stands_for(&self, other: &Self) -> bool {
+        let is_same_picture = match (&self.picture, &other.picture) {
+            (Some(picture), Some(other)) => picture == other,
+            (None, _) | (_, None) => true,
+        };
+        self.text == other.text && self.detail == other.detail && is_same_picture
+    }
+
     #[must_use]
     pub fn new(text: impl Into<String>) -> Self {
         Self { text: text.into(), ..Self::default() }
@@ -53,6 +65,14 @@ impl ListRow {
     #[must_use]
     pub const fn bold(mut self) -> Self {
         self.bold = true;
+        self
+    }
+
+    /// Leaves out the end of a text that is too long, and not its middle: where it is the beginning of
+    /// something longer, its end says nothing.
+    #[must_use]
+    pub const fn cut_at_end(mut self) -> Self {
+        self.is_cut_at_end = true;
         self
     }
 
@@ -95,7 +115,9 @@ pub struct List<M> {
     /// What it says when it has no rows.
     empty: String,
     on_select: Option<OnRow<M>>,
-    on_activate: Option<OnRow<M>>,
+    on_activate: Option<OnActivate<M>>,
+    /// The row that the left button went down on, and what was held then.
+    pressed: Option<(usize, Modifiers)>,
     at_one_click: bool,
     is_driven: bool,
     /// None of the rows is what is shown elsewhere: the selected one looks like the others, until the list
@@ -131,6 +153,7 @@ impl<M: 'static> List<M> {
             empty: String::new(),
             on_select: None,
             on_activate: None,
+            pressed: None,
             at_one_click: false,
             is_driven: false,
             is_elsewhere: false,
@@ -152,6 +175,12 @@ impl<M: 'static> List<M> {
         self
     }
 
+    /// Says something else in the middle from now on, when it has no rows.
+    pub fn set_empty_text(&mut self, text: impl Into<String>) -> Response<M> {
+        self.empty = text.into();
+        if self.rows.is_empty() { Response::none().redraw() } else { Response::none() }
+    }
+
     /// The message when the user selects another row.
     #[must_use]
     pub fn on_select(mut self, message: impl Fn(usize) -> M + 'static) -> Self {
@@ -161,7 +190,14 @@ impl<M: 'static> List<M> {
 
     /// The message at a double click on a row, or at Enter.
     #[must_use]
-    pub fn on_activate(mut self, message: impl Fn(usize) -> M + 'static) -> Self {
+    pub fn on_activate(self, message: impl Fn(usize) -> M + 'static) -> Self {
+        self.on_activate_with(move |row, _| message(row))
+    }
+
+    /// The same, with what was held of Shift, Ctrl and the like: when Enter or the button went down, for
+    /// people let go of Shift just before the button.
+    #[must_use]
+    pub fn on_activate_with(mut self, message: impl Fn(usize, Modifiers) -> M + 'static) -> Self {
         self.on_activate = Some(Box::new(message));
         self
     }
@@ -189,6 +225,10 @@ impl<M: 'static> List<M> {
 
     /// Replaces the rows. The same row number stays selected, or the last there is.
     pub fn set_rows(&mut self, rows: Vec<ListRow>) -> Response<M> {
+        // A click that began on a row must not end on another in its place.
+        self.pressed = self.pressed.filter(|&(row, _)| {
+            self.rows.get(row).zip(rows.get(row)).is_some_and(|(old, new)| old.stands_for(new))
+        });
         self.rows = rows;
         self.selected = self.selected.min(self.rows.len().saturating_sub(1));
         self.only(self.selected);
@@ -314,9 +354,9 @@ impl<M: 'static> List<M> {
         self.ends.partition_point(|&end| end <= down)
     }
 
-    fn activate(&self, response: Response<M>) -> Response<M> {
+    fn activate(&self, response: Response<M>, held: Modifiers) -> Response<M> {
         match (&self.on_activate, self.selected()) {
-            (Some(message), Some(row)) => response.message(message(row)),
+            (Some(message), Some(row)) => response.message(message(row, held)),
             _ => response,
         }
     }
@@ -355,19 +395,27 @@ impl<M: 'static> View<M> for List<M> {
                 if row >= self.rows.len() {
                     return Response::none();
                 }
+                self.pressed = Some((row, held));
                 let response = self.choose_with(row, held);
                 let is_plain = !held.ctrl && !held.shift;
                 if count == 2 && is_plain && !self.at_one_click {
-                    self.activate(response)
+                    self.activate(response, held)
                 } else {
                     response
                 }
             }
             ViewEvent::Released { at, button: Button::Left } if self.at_one_click => {
                 // Let go elsewhere, it was not meant.
-                let is_same = self.selected().is_some_and(|row| self.place(row).contains(at));
+                let is_same = |&(row, _): &(usize, Modifiers)| {
+                    self.selected() == Some(row) && self.place(row).contains(at)
+                };
+                let pressed = self.pressed.filter(is_same);
+                self.pressed = None;
                 let response = Response::none();
-                if is_same { self.activate(response) } else { response }
+                match pressed {
+                    Some((_, held)) => self.activate(response, held),
+                    None => response,
+                }
             }
             ViewEvent::Wheel { amount, .. } => {
                 let by = i64::from(amount).checked_div(WHEEL).unwrap_or(0);
@@ -383,10 +431,13 @@ impl<M: 'static> View<M> for List<M> {
             ViewEvent::Key(Key::Char('a'), held) if held.ctrl && !held.alt => self.all(),
             ViewEvent::Key(..) => Response::unused(),
             ViewEvent::Focus(_) => Response::none().redraw(),
+            ViewEvent::Cancelled => {
+                self.pressed = None;
+                Response::none()
+            }
             ViewEvent::Pressed { .. }
             | ViewEvent::Released { .. }
             | ViewEvent::Moved { .. }
-            | ViewEvent::Cancelled
             | ViewEvent::Hover(_)
             | ViewEvent::Timer(_) => Response::none(),
         }
@@ -457,7 +508,7 @@ impl<M: 'static> List<M> {
         } else if key == Key::End {
             last
         } else if key == Key::Enter && self.on_activate.is_some() {
-            return self.activate(Response::none());
+            return self.activate(Response::none(), held);
         } else {
             return Response::unused();
         };
@@ -500,7 +551,12 @@ impl<M: 'static> List<M> {
         let taken = if width > 0 { width.saturating_add(GAP) } else { 0 };
         let style = if row.bold { TextStyle::Bold } else { TextStyle::Regular };
         let room = inside.w().saturating_sub(taken);
-        let text = painter.measure().shorten(style, &row.text, room);
+        let mut measure = painter.measure();
+        let text = if row.is_cut_at_end {
+            measure.cut(style, &row.text, room)
+        } else {
+            measure.shorten(style, &row.text, room)
+        };
         painter.text(Point::new(inside.x(), y), style, &text, ink);
     }
 }

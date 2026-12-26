@@ -9,8 +9,8 @@ use std::process::{Command, ExitCode};
 use paranoid_ui::{
     Accept, Action, App, Button, Column, Dialog, DragEnd, Entry, FileAnswer, FileDialog, FileEvent,
     FileRequest, Got, Grid, Id, Image, KeepAlive, Key, Label, Launch, LaunchToken, List, ListRow,
-    Menu, MenuItem, Offer, Options, Panel, Program, Progress, Rect, Row, Size, TEXT, TabBar, TabId,
-    Toggle, Tray, Ui, UiError, Want, Window, WindowId, run,
+    Menu, MenuItem, Offer, Options, Panel, Program, Progress, Rect, Row, Shuttle, Shuttling, Size,
+    Stills, TEXT, TabBar, TabId, Toggle, Tray, Ui, UiError, Want, Window, WindowId, run,
 };
 
 use rows::Rows;
@@ -42,6 +42,10 @@ enum Message {
     NewWindow,
     /// For the popup window.
     Colours(Colours),
+    /// The shuttle was moved, and its film strip wants these stills.
+    Shuttle(Shuttling),
+    Stills(Stills),
+    Fullscreen,
     /// Start this program once more, and then with the token for it.
     NewProcess,
     Start(LaunchToken),
@@ -69,6 +73,7 @@ struct Handles {
     details: Id<Panel>,
     list: Id<Rows>,
     tabs: Id<TabBar<Message>>,
+    shuttle: Id<Shuttle<Message>>,
 }
 
 /// What happens to the popup window, which has colours to search in and choose from.
@@ -215,7 +220,7 @@ impl App for Gallery {
         let Some(ui) = program.window(id) else {
             return Ok(());
         };
-        let Handles { name, greet, status, details, list, tabs } = handles;
+        let Handles { name, greet, status, details, list, tabs, .. } = handles;
         match message {
             Message::About => {
                 let window = Window::new("About the Gallery").follows(id).modal();
@@ -257,21 +262,16 @@ impl App for Gallery {
                 let text = got.text().unwrap_or_else(|| String::from("(nothing to paste)"));
                 ui.set_text(status, text.lines().next().unwrap_or_default())
             }
+            Message::Shuttle(_) | Message::Stills(_) | Message::Fullscreen => {
+                film(ui, handles, &message)
+            }
             Message::CloseTab(tab) => ui.remove_tab(tabs, tab),
             Message::Said(what) => ui.set_text(status, what),
             Message::Selected(text) => {
                 ui.offer_selected_text(text);
                 Ok(())
             }
-            Message::Dropped(on, got) => {
-                let text = got.text().unwrap_or_else(|| String::from("nothing"));
-                let what = format!("{} on {on}", text.lines().next().unwrap_or_default());
-                ui.set_text(status, &what)?;
-                let copy = MenuItem::new("Copy Here", Message::Said("Copied."));
-                let cancel = MenuItem::new("Cancel", Message::Said("Cancelled."));
-                ui.open_menu(Menu::new().item(copy).separator().item(cancel));
-                Ok(())
-            }
+            Message::Dropped(on, got) => dropped(ui, status, &on, &got),
             Message::Dragged(end) => ui.set_text(status, &format!("{end:?}")),
             // Dealt with above.
             Message::Quit
@@ -413,6 +413,9 @@ fn list_menu() -> Menu<Message> {
 fn build(ui: &mut Ui<Message>) -> Result<Handles, UiError> {
     let root = ui.root();
     ui.on_key(|key, held| {
+        if key == Key::F(11) {
+            return Some(Message::Fullscreen);
+        }
         let save = key == Key::Char('s');
         (held.ctrl && (save || key == Key::Char('o'))).then_some(Message::Choose { save })
     });
@@ -470,6 +473,10 @@ fn build(ui: &mut Ui<Message>) -> Result<Handles, UiError> {
     let some = ui.add(page, Progress::new())?;
     ui.set_progress(some, 2, 5)?;
     ui.add(page, Progress::busy())?;
+    let row = ui.add(page, Row::new())?;
+    let shuttle = Shuttle::new(DAY).steps(60, 3600).film_strip(Size::new(48, 27));
+    let shuttle = shuttle.on_move(Message::Shuttle).on_stills(Message::Stills);
+    let shuttle = ui.add_view(row, shuttle, Size::new(100, 0))?;
     let grid = ui.add(page, Grid::new(3))?;
     for (name, letter, most, unit) in
         [("Entries kept", 'e', 9999, "unpinned"), ("Size", 'z', 512, "MiB, at most")]
@@ -497,7 +504,45 @@ fn build(ui: &mut Ui<Message>) -> Result<Handles, UiError> {
     ui.set_tip(greet, "Says hello to whoever is named above (Enter)")?;
     ui.accept_drops(greet, accept, |got| Message::Dropped(String::from("Greet"), got))?;
     ui.add(row, Button::new("Quit", Message::Quit))?;
-    Ok(Handles { name, greet, status, details, list, tabs })
+    Ok(Handles { name, greet, status, details, list, tabs, shuttle })
+}
+
+/// The seconds of a day, which the shuttle goes along.
+const DAY: i64 = 86_400;
+
+/// Asks what to do with something that was dropped.
+fn dropped(ui: &mut Ui<Message>, status: Id<Label>, on: &str, got: &Got) -> Result<(), UiError> {
+    let text = got.text().unwrap_or_else(|| String::from("nothing"));
+    let what = format!("{} on {on}", text.lines().next().unwrap_or_default());
+    ui.set_text(status, &what)?;
+    let copy = MenuItem::new("Copy Here", Message::Said("Copied."));
+    let cancel = MenuItem::new("Cancel", Message::Said("Cancelled."));
+    ui.open_menu(Menu::new().item(copy).separator().item(cancel));
+    Ok(())
+}
+
+/// What a player of films needs.
+fn film(ui: &mut Ui<Message>, handles: Handles, message: &Message) -> Result<(), UiError> {
+    if let Message::Shuttle(what) = message {
+        return ui.set_text(handles.status, &format!("{what:?}"));
+    }
+    let Message::Stills(Stills { size, times }) = message else {
+        ui.set_fullscreen(!ui.is_fullscreen());
+        return Ok(());
+    };
+    times.iter().try_for_each(|&time| {
+        ui.update_view(handles.shuttle, |shuttle| shuttle.set_still(time, &sky(time, *size)))
+    })
+}
+
+/// How bright the sky is at a time of the day: a still of a very slow film.
+fn sky(time: i64, size: Size) -> Image {
+    let from_noon = time.abs_diff(DAY / 2);
+    let light = from_noon.saturating_mul(255).checked_div(43_200).unwrap_or(0);
+    let light = 255_u8.saturating_sub(u8::try_from(light).unwrap_or(255));
+    let area = size.w().saturating_mul(size.h());
+    let pixels = vec![[light / 3, light / 2, light, 255]; usize::try_from(area).unwrap_or(0)];
+    Image::new(size, pixels).unwrap_or_default()
 }
 
 fn main() -> ExitCode {
