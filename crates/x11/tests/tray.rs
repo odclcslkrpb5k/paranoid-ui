@@ -291,6 +291,40 @@ fn a_shape_has_the_colour_of_the_panel_and_changes_with_it() {
     }
 }
 
+/// Its window has opacity, and it does not say that icons may have it: what is behind cannot show through.
+#[test]
+fn in_a_panel_of_another_depth_nothing_is_drawn_over_what_was_there() {
+    let server = start();
+    let panel = Panel::new(&server, true);
+    let name = panel.atom("_NET_SYSTEM_TRAY_VISUAL");
+    panel.x.delete_property(panel.window, name).unwrap().check().unwrap();
+    let mut ours = Display::connect(Some(&server.1)).unwrap();
+    ours.set_tray(Some(look())).unwrap();
+    let icon = panel.take(&mut ours, 24);
+    let depth = |window| panel.x.get_geometry(window).unwrap().reply().unwrap().depth;
+    assert_ne!(depth(icon), depth(panel.window));
+    let seen = || {
+        let format = ImageFormat::Z_PIXMAP;
+        panel.x.get_image(format, icon, 0, 0, 24, 24, !0).unwrap().reply().unwrap().data
+    };
+    let first = seen();
+    assert_ne!(panel.pixel(icon, 20, 4), panel.pixel(icon, 4, 4), "half clear, and clear");
+    panel.x.clear_area(true, icon, 0, 0, 0, 0).unwrap();
+    panel.settle(&mut ours);
+    assert!(seen() == first, "drawn again");
+    ours.set_tray(Some(look())).unwrap();
+    panel.settle(&mut ours);
+    assert!(seen() == first, "set again");
+    let clear = Image::new(Size::new(24, 24), vec![[0; 4]; 576]).unwrap();
+    ours.set_tray(Some(TrayLook { icons: vec![Arc::new(clear)], ..look() })).unwrap();
+    panel.settle(&mut ours);
+    assert_eq!(
+        panel.pixel(icon, 12, 12),
+        panel.pixel(icon, 0, 0),
+        "nothing of the old one is left"
+    );
+}
+
 #[test]
 fn it_waits_for_a_panel_and_outlives_it() {
     let server = start();

@@ -20,6 +20,10 @@ use crate::Error;
 /// The size before the panel says one.
 const FIRST: Size = Size::new(22, 22);
 
+/// What is behind an icon that the panel cannot show through: without anything there, each picture would be drawn over
+/// the last. A grey on which light and dark ones can be seen, for nobody says what colour the panel has.
+const PLAIN: u32 = 0x0080_8080;
+
 /// The largest side drawn. Panels are at most some 128 pixels.
 const MAX_SIDE: i32 = 1024;
 
@@ -154,7 +158,8 @@ impl Tray {
             connection.free_colormap(colors)?;
             32
         } else {
-            let (look, same) = (CreateWindowAux::new().event_mask(events), COPY_DEPTH_FROM_PARENT);
+            let look = CreateWindowAux::new().event_mask(events).background_pixel(PLAIN);
+            let same = COPY_DEPTH_FROM_PARENT;
             connection
                 .create_window(same, window, self.root, 0, 0, w, h, 0, class, 0, &look)?
                 .check()?;

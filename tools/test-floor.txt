@@ -26,7 +26,7 @@ paranoid-ui-x11::fullscreen 2
 paranoid-ui-x11::hotkeys 1
 paranoid-ui-x11::popup 6
 paranoid-ui-x11::startup 3
-paranoid-ui-x11::tray 3
+paranoid-ui-x11::tray 4
 paranoid-ui::buttons 7
 paranoid-ui::drag 9
 paranoid-ui::forms 17

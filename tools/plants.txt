@@ -134,6 +134,7 @@ drive_twice_among_places|tests|FAIL .*drives_are_among_the_places
 only_inside_the_pointer_rests|tests|FAIL .*outside_the_window_it_rests_as_well
 shape_in_another_colour|tests|FAIL .*a_shape_has_the_colour_of_the_panel
 panel_changes_colour_unheard|tests|FAIL .*a_shape_has_the_colour_of_the_panel
+icon_drawn_over_the_last|tests|FAIL .*in_a_panel_of_another_depth_nothing_is_drawn_over
 popup_keys_go_astray|tests|FAIL .*a_popup_window_is_typed_in
 window_stays_too_small|tests|FAIL .*a_window_grows_when_its_widgets_need
 number_past_its_range|tests|FAIL .*(arrows_and_keys_step_a_number|no_typing_leads_out)
