@@ -305,6 +305,17 @@ fn a_closed_window_sends_nothing_more() {
 }
 
 #[test]
+fn the_first_window_may_come_late_and_is_still_what_the_user_started() {
+    let mut desk = Desk::new();
+    // A helper has to say first how large it is to be.
+    desk.program.settle(&mut desk.log, None).unwrap();
+    desk.open(Window::new("Film"), Message::Note("")).unwrap();
+    assert!(desk.opening().at_start);
+    desk.open(Window::new("Other"), Message::Note("")).unwrap();
+    assert!(!desk.opening().at_start, "that one nobody waits for");
+}
+
+#[test]
 fn a_window_gets_the_keyboard_when_it_answers_the_user() {
     let mut desk = Desk::new();
     let id = desk.open(Window::new("File"), Message::Paste).unwrap();

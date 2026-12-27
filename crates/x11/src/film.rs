@@ -7,9 +7,11 @@
 //! says when that was.
 
 use std::collections::VecDeque;
+use std::fmt;
 use std::fs::File;
 use std::io::{ErrorKind, Result as IoResult};
 use std::os::fd::{AsFd as _, BorrowedFd};
+use std::os::unix::fs::FileExt as _;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -20,10 +22,14 @@ use x11rb::connection::Connection as _;
 use x11rb::protocol::present::{
     CompleteKind, CompleteMode, CompleteNotifyEvent, ConnectionExt as _, EventMask, Option as How,
 };
+use x11rb::protocol::render::{
+    ConnectionExt as _, CreatePictureAux, PictOp, PictType, Pictformat, Pictforminfo,
+    Picture as Paint,
+};
 use x11rb::protocol::shm::{ConnectionExt as _, Seg};
 use x11rb::protocol::xfixes::{ConnectionExt as _, Region};
 use x11rb::protocol::xproto::{
-    ConnectionExt as _, CreateGCAux, Gcontext, ImageFormat, Pixmap, Rectangle,
+    ClipOrdering, ConnectionExt as _, CreateGCAux, Gcontext, ImageFormat, Pixmap, Rectangle,
 };
 use x11rb::rust_connection::RustConnection;
 use x11rb::wrapper::ConnectionExt as _;
@@ -99,6 +105,16 @@ impl Buffer {
     }
 }
 
+/// A file in memory, which can be sealed.
+fn memory(name: &str) -> IoResult<File> {
+    Ok(File::from(memfd_create(name, MemfdFlags::CLOEXEC | MemfdFlags::ALLOW_SEALING)?))
+}
+
+/// Sees to it that nobody can make a file shorter: whoever reads it from memory would be ended by that.
+fn keep_length(file: &File) -> IoResult<()> {
+    Ok(fcntl_add_seals(file, SealFlags::SHRINK | SealFlags::SEAL)?)
+}
+
 /// Four memory files for pictures. They need no window and no connection, and are empty at first.
 ///
 /// A picture is in the file from its start: rows from the top, without anything between them, of four bytes a
@@ -112,10 +128,9 @@ impl Buffers {
     /// When the system has no such files, or no more.
     pub fn new() -> IoResult<Self> {
         let file = || -> IoResult<File> {
-            let flags = MemfdFlags::CLOEXEC | MemfdFlags::ALLOW_SEALING;
-            let fd = memfd_create("paranoid-ui film", flags)?;
-            fcntl_add_seals(&fd, SealFlags::SHRINK | SealFlags::SEAL)?;
-            Ok(File::from(fd))
+            let file = memory("paranoid-ui film")?;
+            keep_length(&file)?;
+            Ok(file)
         };
         Ok(Self(Arc::new([file()?, file()?, file()?, file()?])))
     }
@@ -185,14 +200,71 @@ pub enum FilmNews {
     Refused(Buffer),
 }
 
+/// A picture that is blended onto those of a film: subtitles. It is made once and shown with every picture.
+#[derive(Clone)]
+pub struct Letters {
+    /// Where it is in the window.
+    place: Rect,
+    /// As in a `Buffer`, but that the fourth byte says how opaque a pixel is, and the colours are weakened by that already.
+    file: Arc<File>,
+}
+
+impl fmt::Debug for Letters {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Letters").field("place", &self.place).finish_non_exhaustive()
+    }
+}
+
+/// The same picture, and not one that looks the same.
+impl PartialEq for Letters {
+    fn eq(&self, other: &Self) -> bool {
+        self.place == other.place && Arc::ptr_eq(&self.file, &other.file)
+    }
+}
+
+impl Eq for Letters {}
+
+impl Letters {
+    /// Rows from the top without anything between them, of blue, green, red and how opaque it is, by which the others are
+    /// weakened already.
+    ///
+    /// # Errors
+    /// When there are not as many pixels as the place has, or the system has no room for them.
+    pub fn new(place: Rect, pixels: &[[u8; 4]]) -> IoResult<Self> {
+        let bytes = pixels.as_flattened();
+        if length(place.size()) != u64::try_from(bytes.len()).ok() {
+            return Err(ErrorKind::InvalidInput.into());
+        }
+        let file = memory("paranoid-ui letters")?;
+        file.write_all_at(bytes, 0)?;
+        keep_length(&file)?;
+        Ok(Self { place, file: Arc::new(file) })
+    }
+
+    #[must_use]
+    pub const fn place(&self) -> Rect {
+        self.place
+    }
+
+    /// What is in it, for tests.
+    ///
+    /// # Errors
+    /// When the system cannot read it.
+    pub fn pixels(&self) -> IoResult<Vec<[u8; 4]>> {
+        let mut bytes = vec![0; usize::try_from(self.file.metadata()?.len()).unwrap_or(0)];
+        self.file.read_exact_at(&mut bytes, 0)?;
+        Ok(bytes.as_chunks::<4>().0.to_vec())
+    }
+}
+
 /// The part of a window that a film has, and what lies over it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Room {
     pub rect: Rect,
     /// Widgets.
     pub covers: Vec<Rect>,
-    /// The shape of letters, which may be thousands of these. The server is told them once, and not with each picture.
-    pub letters: Arc<[Rect]>,
+    /// Those at the top, say, and those at the bottom. Two small ones cost less than one that has both.
+    pub letters: Vec<Letters>,
 }
 
 impl Room {
@@ -201,14 +273,14 @@ impl Room {
         Rect::new(self.rect.center(size.w()), self.rect.middle(size.h()), size.w(), size.h())
     }
 
-    /// What is seen of a picture, and what stays black around it: both without regard to the letters.
+    /// What is seen of a picture, and what stays black around it.
     fn parts(&self, size: Size) -> (Vec<Rect>, Vec<Rect>) {
         let place = self.place(size);
         let picture = without(vec![place.intersect(self.rect)], &self.covers);
         (picture, without(without(vec![self.rect], &self.covers), &[place]))
     }
 
-    /// Everything that is not the film's, but for the letters.
+    /// Everything that is not the film's.
     fn outside(&self) -> Vec<Rect> {
         let all = Rect::new(0, 0, MAX_SIDE, MAX_SIDE);
         let mut outside = without(vec![all], &[self.rect]);
@@ -254,11 +326,42 @@ fn rectangles(rects: &[Rect], origin: Point) -> Vec<Rectangle> {
 pub(crate) struct Support {
     /// A picture on the server's side can be the shared memory itself, so that it is copied once and not twice.
     is_direct: bool,
+    /// How it blends pictures with those of a film: the formats of both. Without this there are no letters.
+    formats: Option<Formats>,
 }
+
+/// What the pixels of a picture mean: of one that is opaque, and of one that says how opaque each is.
+#[derive(Clone, Copy, Debug)]
+struct Formats {
+    opaque: Pictformat,
+    clear: Pictformat,
+}
+
+impl Formats {
+    fn of(connection: &RustConnection, depth: u8) -> Option<Self> {
+        connection.render_query_version(0, 11).ok()?.reply().ok()?;
+        let known = connection.render_query_pict_formats().ok()?.reply().ok()?.formats;
+        let is_usual = |format: &&Pictforminfo| {
+            let direct = format.direct;
+            format.type_ == PictType::DIRECT
+                && (direct.red_shift, direct.green_shift, direct.blue_shift) == (16, 8, 0)
+                && (direct.red_mask, direct.green_mask, direct.blue_mask) == (0xff, 0xff, 0xff)
+        };
+        let find = |depth: u8, alpha: u16| {
+            let is_it =
+                |format: &&Pictforminfo| format.depth == depth && format.direct.alpha_mask == alpha;
+            known.iter().filter(is_usual).find(is_it).map(|format| format.id)
+        };
+        Some(Self { opaque: find(depth, 0)?, clear: find(CLEAR, 0xff)? })
+    }
+}
+
+/// The depth of a picture that says how opaque it is.
+const CLEAR: u8 = 32;
 
 impl Support {
     /// `None` when it cannot show films. Asked before anything else here is.
-    pub(crate) fn of(connection: &RustConnection) -> Option<Self> {
+    pub(crate) fn of(connection: &RustConnection, depth: u8) -> Option<Self> {
         let shm = connection.shm_query_version().ok()?.reply().ok()?;
         let present = connection.present_query_version(1, 0).ok()?.reply().ok()?;
         // Regions came with the second version.
@@ -267,7 +370,8 @@ impl Support {
             && present.major_version >= 1
             && fixes.major_version >= 2;
         let is_plain = shm.pixmap_format == u8::from(ImageFormat::Z_PIXMAP);
-        is_enough.then_some(Self { is_direct: shm.shared_pixmaps && is_plain })
+        let is_direct = shm.shared_pixmaps && is_plain;
+        is_enough.then(|| Self { is_direct, formats: Formats::of(connection, depth) })
     }
 }
 
@@ -277,6 +381,23 @@ struct Attached {
     size: Size,
     segment: Seg,
     pixmap: Pixmap,
+}
+
+/// The letters as the server knows them.
+#[derive(Clone, Copy, Debug)]
+struct Drawn {
+    place: Rect,
+    pixmap: Pixmap,
+    paint: Paint,
+    opaque: Pictformat,
+}
+
+/// Where a picture of the film and the letters come together.
+#[derive(Clone, Copy, Debug)]
+struct Blend {
+    size: Size,
+    pixmap: Pixmap,
+    paint: Paint,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -305,13 +426,13 @@ pub(crate) struct Film {
     /// Draws where the film is, and everywhere else.
     inside: Gcontext,
     pub(crate) outside: Gcontext,
-    /// What is seen of a picture of this size, from the picture's corner.
-    seen: Region,
-    seen_of: Option<Size>,
-    /// The letters over it, and two to work with.
-    letters: Region,
-    scratch: Region,
-    part: Region,
+    region: Region,
+    letters: Vec<Drawn>,
+    blend: Option<Blend>,
+    /// The window, for letters beside the picture.
+    paint: Option<Paint>,
+    /// The picture that is coming has other letters: where these and those are.
+    owed: Option<Rect>,
     shown: Option<Picture>,
     /// The server was asked to show it, under this number.
     coming: Option<(Picture, u32)>,
@@ -320,8 +441,6 @@ pub(crate) struct Film {
     refresh: Option<Refresh>,
     /// The picture that is coming was cut for another room.
     is_stale: bool,
-    /// Other letters are to be drawn before the next picture is handed over: since when.
-    held: Option<Time>,
     pub(crate) news: VecDeque<FilmNews>,
     /// What it has drawn over that is not its own.
     pub(crate) spoiled: Vec<Rect>,
@@ -329,9 +448,6 @@ pub(crate) struct Film {
 
 /// Without knowing better: 60 a second.
 const USUAL: Duration = Duration::from_nanos(16_666_667);
-
-/// The next picture waits no longer than this for other letters: whoever was to draw them may have no reason to any more.
-const HOLD: Duration = Duration::from_millis(250);
 
 /// Refreshes are foretold for so many after the last that is known of, and no more: what is wrong with the interval
 /// adds up. A film of 24 pictures a second needs three.
@@ -345,16 +461,12 @@ impl Film {
         buffers: Buffers,
     ) -> Result<Self, Error> {
         let (inside, outside) = (connection.generate_id()?, connection.generate_id()?);
-        let (seen, events) = (connection.generate_id()?, connection.generate_id()?);
-        let (letters, scratch) = (connection.generate_id()?, connection.generate_id()?);
-        let part = connection.generate_id()?;
+        let (region, events) = (connection.generate_id()?, connection.generate_id()?);
         // Drawing with it is black.
         let look = CreateGCAux::new().graphics_exposures(0).foreground(0);
         connection.create_gc(inside, window, &look)?;
         connection.create_gc(outside, window, &look)?;
-        for region in [seen, letters, scratch, part] {
-            connection.xfixes_create_region(region, &[])?;
-        }
+        connection.xfixes_create_region(region, &[])?;
         connection.present_select_input(events, window, EventMask::COMPLETE_NOTIFY)?;
         Ok(Self {
             window,
@@ -365,18 +477,17 @@ impl Film {
             room: Room::default(),
             inside,
             outside,
-            seen,
-            seen_of: None,
-            letters,
-            scratch,
-            part,
+            region,
+            letters: Vec::new(),
+            blend: None,
+            paint: None,
+            owed: None,
             shown: None,
             coming: None,
             waiting: None,
             serial: 0,
             refresh: None,
             is_stale: false,
-            held: None,
             news: VecDeque::new(),
             spoiled: Vec::new(),
         })
@@ -392,9 +503,12 @@ impl Film {
         for attached in self.attached.iter_mut().filter_map(Option::take) {
             detach(connection, attached)?;
         }
-        for region in [self.seen, self.letters, self.scratch, self.part] {
-            connection.xfixes_destroy_region(region)?;
+        self.drop_letters(connection)?;
+        self.drop_blend(connection)?;
+        if let Some(paint) = self.paint.take() {
+            connection.render_free_picture(paint)?;
         }
+        connection.xfixes_destroy_region(self.region)?;
         connection.free_gc(self.inside)?;
         connection.free_gc(self.outside)?;
         Ok(())
@@ -405,97 +519,164 @@ impl Film {
         connection: &RustConnection,
         room: Room,
     ) -> Result<(), Error> {
-        self.held = None;
         if room == self.room {
             return Ok(());
         }
         let before = std::mem::replace(&mut self.room, room);
-        // Other subtitles, and all else as it was: only what they leave has to be drawn, which is far less than a picture.
-        let is_text = before.rect == self.room.rect && before.covers == self.room.covers;
-        self.seen_of = None;
-        let none = Point::new(0, 0);
-        connection.xfixes_set_region(self.letters, &rectangles(&self.room.letters, none))?;
-        let outside = rectangles(&self.room.outside(), none);
-        connection.xfixes_set_region(self.scratch, &outside)?;
-        connection.xfixes_union_region(self.scratch, self.letters, self.scratch)?;
-        connection.xfixes_set_gc_clip_region(self.outside, self.scratch, 0, 0)?;
-        if is_text {
-            self.draw(connection, Some(&before.letters))?;
-        } else {
-            self.repair(connection)?;
+        let is_other_text = before.letters != self.room.letters;
+        if is_other_text {
+            self.drop_letters(connection)?;
+            for letters in self.room.letters.clone() {
+                self.letters.extend(self.take(connection, &letters)?);
+            }
         }
-        // One that waited for this goes first: it is cut for the letters now, and they have until it comes to be drawn.
-        self.hurry(connection)
+        if before.rect == self.room.rect && before.covers == self.room.covers {
+            // Only what is where the letters were, and where they are.
+            let places = before.letters.iter().chain(&self.room.letters).map(Letters::place);
+            let both = places.fold(Rect::default(), Rect::union);
+            if self.coming.is_some() {
+                self.owed = Some(self.owed.unwrap_or_default().union(both));
+                return Ok(());
+            }
+            return self.draw(connection, both);
+        }
+        clip(connection, self.outside, &self.room.outside())?;
+        self.repair(connection)
     }
 
-    /// Whether this room can be set now. A picture that is under way was cut for the letters there are, and would be drawn over
-    /// others: they have to wait for it, and then the next one waits for them.
-    pub(crate) fn makes_way(&mut self, room: &Room) -> bool {
-        let is_text = room.rect == self.room.rect && room.covers == self.room.covers;
-        let is_in_the_way = is_text && self.coming.is_some() && room.letters != self.room.letters;
-        if is_in_the_way && self.held.is_none() {
-            self.held = Some(Time::now());
+    /// Gives the server a picture of letters. `None` if it cannot have it: the film goes on without them.
+    fn take(&self, connection: &RustConnection, letters: &Letters) -> Result<Option<Drawn>, Error> {
+        let (Some(formats), Ok(file)) = (self.support.formats, letters.file.try_clone()) else {
+            return Ok(None);
+        };
+        let place = letters.place;
+        let (w, h) = (side(place.w()), side(place.h()));
+        let (segment, pixmap) = (connection.generate_id()?, connection.generate_id()?);
+        let (gc, paint) = (connection.generate_id()?, connection.generate_id()?);
+        if connection.shm_attach_fd(segment, file, true)?.check().is_err() {
+            return Ok(None);
         }
-        !is_in_the_way
+        connection.create_pixmap(CLEAR, pixmap, self.window, w, h)?;
+        connection.create_gc(gc, pixmap, &CreateGCAux::new())?;
+        let format = ImageFormat::Z_PIXMAP.into();
+        connection
+            .shm_put_image(pixmap, gc, w, h, 0, 0, w, h, 0, 0, CLEAR, format, false, segment, 0)
+            .map(drop)?;
+        connection.free_gc(gc)?;
+        // The server has it all by then: requests are done in their order.
+        connection.shm_detach(segment)?;
+        connection.render_create_picture(paint, pixmap, formats.clear, &CreatePictureAux::new())?;
+        Ok(Some(Drawn { place, pixmap, paint, opaque: formats.opaque }))
     }
 
-    /// Lets the film draw in these alone, or in what of them is in `part`, and not where letters are.
-    fn clip(
-        &self,
-        connection: &RustConnection,
-        rects: &[Rect],
-        part: Option<Region>,
-    ) -> Result<(), Error> {
-        let rects = rectangles(rects, Point::new(0, 0));
-        connection.xfixes_set_region(self.scratch, &rects)?;
-        connection.xfixes_subtract_region(self.scratch, self.letters, self.scratch)?;
-        if let Some(part) = part {
-            connection.xfixes_intersect_region(self.scratch, part, self.scratch)?;
+    fn drop_letters(&mut self, connection: &RustConnection) -> Result<(), Error> {
+        for letters in self.letters.drain(..) {
+            connection.render_free_picture(letters.paint)?;
+            connection.free_pixmap(letters.pixmap)?;
         }
-        connection.xfixes_set_gc_clip_region(self.inside, self.scratch, 0, 0)?;
         Ok(())
     }
 
-    /// Has the server know what is seen of a picture of this size.
-    fn see(&mut self, connection: &RustConnection, size: Size) -> Result<(), Error> {
-        if self.seen_of == Some(size) {
-            return Ok(());
+    fn drop_blend(&mut self, connection: &RustConnection) -> Result<(), Error> {
+        if let Some(blend) = self.blend.take() {
+            connection.render_free_picture(blend.paint)?;
+            connection.free_pixmap(blend.pixmap)?;
         }
+        Ok(())
+    }
+
+    /// The picture as it is to be seen, for the server: with the letters, if there are any over it. Nothing is drawn into
+    /// the picture itself, which may be the memory that somebody else writes to.
+    fn blended(
+        &mut self,
+        connection: &RustConnection,
+        Attached { size, pixmap, .. }: Attached,
+    ) -> Result<Pixmap, Error> {
         let place = self.room.place(size);
-        let (seen, _) = self.room.parts(size);
-        connection.xfixes_set_region(self.seen, &rectangles(&seen, Point::new(0, 0)))?;
-        connection.xfixes_subtract_region(self.seen, self.letters, self.seen)?;
-        let (x, y) = (offset(place.x().saturating_neg()), offset(place.y().saturating_neg()));
-        connection.xfixes_translate_region(self.seen, x, y)?;
-        self.seen_of = Some(size);
+        let is_over = |letters: &&Drawn| !letters.place.intersect(place).is_empty();
+        let over: Vec<Drawn> = self.letters.iter().filter(is_over).copied().collect();
+        let Some(format) = over.first().map(|letters| letters.opaque) else {
+            return Ok(pixmap);
+        };
+        let (w, h) = (side(size.w()), side(size.h()));
+        let blend = if let Some(blend) = self.blend.filter(|blend| blend.size == size) {
+            blend
+        } else {
+            self.drop_blend(connection)?;
+            let (pixmap, paint) = (connection.generate_id()?, connection.generate_id()?);
+            connection.create_pixmap(self.depth, pixmap, self.window, w, h)?;
+            let look = CreatePictureAux::new();
+            connection.render_create_picture(paint, pixmap, format, &look)?;
+            *self.blend.insert(Blend { size, pixmap, paint })
+        };
+        let whole = [Rect::of(size)];
+        clip(connection, self.inside, &whole)?;
+        connection.copy_area(pixmap, blend.pixmap, self.inside, 0, 0, 0, 0, w, h)?;
+        for letters in over {
+            let to = letters.place.moved(place.x().saturating_neg(), place.y().saturating_neg());
+            put_letters(connection, letters, blend.paint, to)?;
+        }
+        Ok(blend.pixmap)
+    }
+
+    /// Letters that lie beside the picture, over what is black there.
+    fn letters_on_black(
+        &mut self,
+        connection: &RustConnection,
+        black: &[Rect],
+    ) -> Result<(), Error> {
+        let is_there = |place: Rect| black.iter().any(|part| !part.intersect(place).is_empty());
+        let over: Vec<Drawn> =
+            self.letters.iter().filter(|letters| is_there(letters.place)).copied().collect();
+        let Some(format) = over.first().map(|letters| letters.opaque) else {
+            return Ok(());
+        };
+        let paint = if let Some(paint) = self.paint {
+            paint
+        } else {
+            let paint = connection.generate_id()?;
+            let look = CreatePictureAux::new();
+            connection.render_create_picture(paint, self.window, format, &look)?;
+            *self.paint.insert(paint)
+        };
+        let parts = rectangles(black, Point::new(0, 0));
+        connection.render_set_picture_clip_rectangles(paint, 0, 0, &parts)?;
+        for letters in over {
+            put_letters(connection, letters, paint, letters.place)?;
+        }
         Ok(())
     }
 
     /// Draws the picture again that is there already, and black around it.
     pub(crate) fn repair(&mut self, connection: &RustConnection) -> Result<(), Error> {
-        self.draw(connection, None)
+        self.is_stale |= self.coming.is_some();
+        self.draw(connection, self.room.rect)
     }
 
-    /// Draws all of that, or only what is in these.
-    fn draw(&mut self, connection: &RustConnection, only: Option<&[Rect]>) -> Result<(), Error> {
-        self.is_stale |= self.coming.is_some();
+    /// The same for a part of it.
+    fn draw(&mut self, connection: &RustConnection, part: Rect) -> Result<(), Error> {
         let shown = self.shown.and_then(|shown| Some((shown, self.attachment(shown.buffer)?)));
         let size = shown.map_or_else(Size::default, |(shown, _)| shown.size);
         let (picture, black) = self.room.parts(size);
+        let only = |rects: Vec<Rect>| -> Vec<Rect> {
+            let rects = rects.into_iter().map(|rect| rect.intersect(part));
+            rects.filter(|rect| !rect.is_empty()).collect()
+        };
+        let (picture, black) = (only(picture), only(black));
         let none = Point::new(0, 0);
-        let part = only.map(|rects| {
-            connection.xfixes_set_region(self.part, &rectangles(rects, none)).map(|_| self.part)
-        });
-        let part = part.transpose()?;
-        self.clip(connection, &black, part)?;
+        connection.change_gc(
+            self.inside,
+            &x11rb::protocol::xproto::ChangeGCAux::new().clip_mask(x11rb::NONE),
+        )?;
         connection.poly_fill_rectangle(self.window, self.inside, &rectangles(&black, none))?;
+        self.letters_on_black(connection, &black)?;
         if let Some((_, attached)) = shown.filter(|_| !picture.is_empty()) {
-            self.clip(connection, &picture, part)?;
+            let from = self.blended(connection, attached)?;
+            clip(connection, self.inside, &picture)?;
             let place = self.room.place(size);
             let (x, y) = (offset(place.x()), offset(place.y()));
             let (w, h) = (side(size.w()), side(size.h()));
-            let (from, to) = (attached.pixmap, self.window);
-            connection.copy_area(from, to, self.inside, 0, 0, x, y, w, h)?;
+            connection.copy_area(from, self.window, self.inside, 0, 0, x, y, w, h)?;
         }
         Ok(())
     }
@@ -537,9 +718,8 @@ impl Film {
     /// has one still.
     pub(crate) fn due(&self) -> Option<Time> {
         let (_, not_before) = self.waiting.filter(|_| self.coming.is_none())?;
-        let held = self.held.map_or(Time(0), |since| since.after(HOLD));
         let Some(time) = not_before else {
-            return Some(held);
+            return Some(Time(0));
         };
         let interval = self.refresh.and_then(|refresh| refresh.interval).unwrap_or(USUAL);
         // The server is told for which refresh it is, if we know that. Otherwise the next one after that
@@ -549,7 +729,7 @@ impl Film {
         } else {
             Duration::ZERO
         };
-        Some(time.before(ahead).max(held))
+        Some(time.before(ahead))
     }
 
     /// The number of the first refresh that is not before a time.
@@ -597,17 +777,20 @@ impl Film {
                 )
                 .map(drop)?;
         }
+        let from = self.blended(connection, attached)?;
+        self.owed = None;
         let place = self.room.place(picture.size);
         let origin = Point::new(place.x(), place.y());
-        self.see(connection, picture.size)?;
+        let (seen, _) = self.room.parts(picture.size);
+        connection.xfixes_set_region(self.region, &rectangles(&seen, origin))?;
         self.serial = self.serial.wrapping_add(1);
         let target = not_before.and_then(|time| self.refresh_for(time)).unwrap_or(0);
         connection.present_pixmap(
             self.window,
-            attached.pixmap,
+            from,
             self.serial,
             x11rb::NONE,
-            self.seen,
+            self.region,
             offset(origin.x),
             offset(origin.y),
             x11rb::NONE,
@@ -703,8 +886,6 @@ impl Film {
         if self.is_stale || before.is_some_and(|before| before.size != picture.size) {
             // It was drawn over what covers it by now, or leaves something of the last one.
             self.spoiled.extend(self.room.covers.iter().map(|c| c.intersect(self.room.rect)));
-            let letters = self.room.letters.iter();
-            self.spoiled.push(letters.fold(Rect::default(), |all, &part| all.union(part)));
             self.repair(connection)?;
             // What was drawn of the last picture meanwhile has been read after this.
             connection.sync()?;
@@ -713,7 +894,12 @@ impl Film {
         let interval = self.refresh.and_then(|refresh| refresh.interval);
         self.news.push_back(FilmNews::Shown { buffer: picture.buffer, at, interval });
         self.free(before.map(|before| before.buffer));
-        self.hurry(connection)
+        self.hurry(connection)?;
+        // It came with other letters than there are now, and there is no next picture yet to bring them.
+        match self.owed.take() {
+            Some(part) if self.coming.is_none() => self.draw(connection, part),
+            Some(_) | None => Ok(()),
+        }
     }
 
     /// Notes a refresh.
@@ -742,6 +928,27 @@ fn detach(connection: &RustConnection, attached: Attached) -> Result<(), Error> 
     Ok(())
 }
 
+/// Blends letters onto a picture, with their corner at that of a rectangle.
+fn put_letters(
+    connection: &RustConnection,
+    letters: Drawn,
+    onto: Paint,
+    to: Rect,
+) -> Result<(), Error> {
+    let (x, y) = (offset(to.x()), offset(to.y()));
+    let (w, h) = (side(to.w()), side(to.h()));
+    let (over, none) = (PictOp::OVER, x11rb::NONE);
+    connection.render_composite(over, letters.paint, none, onto, 0, 0, 0, 0, x, y, w, h)?;
+    Ok(())
+}
+
+/// Lets a graphics context draw in these alone.
+fn clip(connection: &RustConnection, gc: Gcontext, rects: &[Rect]) -> Result<(), Error> {
+    let rects = rectangles(rects, Point::new(0, 0));
+    connection.set_clip_rectangles(ClipOrdering::UNSORTED, gc, 0, 0, &rects)?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use proptest::prelude::*;
@@ -755,7 +962,7 @@ mod tests {
     proptest! {
         #[test]
         fn every_pixel_is_drawn_by_one(rect in any_rect(), covers in prop::collection::vec(any_rect(), 0..4), w in 0..30_i32, h in 0..30_i32) {
-            let room = Room { rect, covers, ..Room::default() };
+            let room = Room { rect, covers, letters: Vec::new() };
             let size = Size::new(w, h);
             let (picture, black) = room.parts(size);
             let outside = room.outside();

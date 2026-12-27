@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use paranoid_ui_base::{Canvas, Color, Event, Rect, Size};
 use paranoid_ui_x11::{
-    Asked, Buffer, Buffers, Display, FilmNews, Incoming, Options, Room, Time, WindowId,
+    Asked, Buffer, Buffers, Display, FilmNews, Incoming, Letters, Options, Room, Time, WindowId,
 };
 use x11rb::connection::Connection;
 use x11rb::protocol::xproto::{ConnectionExt as _, ImageFormat};
@@ -328,100 +328,95 @@ fn what_cannot_be_shown_is_refused_and_does_no_harm() {
     assert!(desk.all_news().is_empty());
 }
 
+/// Letters in a rectangle, all of one colour. The first row of them is half transparent.
+#[expect(
+    clippy::unwrap_used,
+    clippy::arithmetic_side_effects,
+    reason = "a test helper: a panic is the failure"
+)]
+fn letters(place: Rect, color: Color) -> Letters {
+    let [blue, green, red, _] = color_bytes(color);
+    let count = |side: i32| usize::try_from(side).unwrap();
+    let mut pixels = vec![[blue / 2, green / 2, red / 2, 128]; count(place.w())];
+    pixels.resize(count(place.w()) * count(place.h()), [blue, green, red, 255]);
+    Letters::new(place, &pixels).unwrap()
+}
+
+fn with(letters: &[Letters]) -> Room {
+    Room { rect: ROOM, covers: vec![CONTROLS], letters: letters.to_vec() }
+}
+
 #[test]
-fn letters_stay_over_every_picture_and_leave_nothing_behind() {
+fn letters_are_blended_onto_every_picture_and_leave_nothing_behind() {
     let mut desk = Desk::new();
     let id = desk.open();
-    let letters = [Rect::new(150, 100, 20, 4), Rect::new(152, 104, 6, 10)];
-    let place = |desk: &mut Desk, letters: &[Rect]| {
-        let room = Room { rect: ROOM, covers: vec![CONTROLS], letters: letters.into() };
-        desk.display.set_film(id, Some((&desk.buffers, room))).unwrap();
+    let first = letters(Rect::new(150, 100, 20, 10), GREEN);
+    let place = |desk: &mut Desk, letters: &[Letters]| {
+        desk.display.set_film(id, Some((&desk.buffers, with(letters)))).unwrap();
     };
-    place(&mut desk, &letters);
+    place(&mut desk, std::slice::from_ref(&first));
     desk.display.present(id, &white(), Rect::new(0, 0, 400, 300)).unwrap();
-    for (number, color) in [(0, RED), (1, GREEN), (2, BLUE)] {
+    for (number, color) in [(0, RED), (1, BLUE), (2, RED)] {
         let buffer = desk.draw(number, FULL, color);
         desk.show(id, buffer, FULL);
         desk.await_shown(buffer);
-        assert_eq!([desk.pixel(150, 100), desk.pixel(157, 113)], [WHITE; 2]);
-        assert_eq!([desk.pixel(149, 100), desk.pixel(159, 104), desk.pixel(151, 104)], [color; 3]);
+        assert_eq!([desk.pixel(150, 101), desk.pixel(169, 109)], [GREEN; 2]);
+        assert_eq!([desk.pixel(149, 101), desk.pixel(170, 105), desk.pixel(150, 110)], [color; 3]);
+        // Half of each.
+        let half = if color == RED { Color::rgb(127, 127, 0) } else { Color::rgb(0, 127, 127) };
+        assert_eq!(desk.pixel(155, 100), half);
         assert_eq!(desk.pixel(200, 230), WHITE, "the controls");
+        // The memory that the pictures come in belongs to whoever draws them.
+        let mut pixel = [0; 4];
+        let file = File::from(desk.buffers.file(buffer).try_clone_to_owned().unwrap());
+        file.read_exact_at(&mut pixel, (55 * 200 + 55) * 4).unwrap();
+        assert_eq!(pixel, color_bytes(color));
     }
-    // Others, with no other picture: where the first were, the film is there again.
-    place(&mut desk, &[Rect::new(180, 100, 5, 5)]);
-    assert_eq!([desk.pixel(150, 100), desk.pixel(152, 104)], [BLUE; 2]);
-    desk.display.present(id, &white(), Rect::new(180, 100, 5, 5)).unwrap();
-    assert_eq!([desk.pixel(180, 100), desk.pixel(185, 100)], [WHITE, BLUE]);
+    // Others while the film stands still: where the first were, it is there again.
+    let second = letters(Rect::new(180, 100, 6, 6), BLUE);
+    place(&mut desk, std::slice::from_ref(&second));
+    assert_eq!([desk.pixel(150, 105), desk.pixel(182, 103)], [RED, BLUE]);
+    // Two, and none.
+    place(&mut desk, &[first.clone(), second]);
+    assert_eq!([desk.pixel(150, 105), desk.pixel(182, 103)], [GREEN, BLUE]);
     place(&mut desk, &[]);
-    assert_eq!(desk.pixel(180, 100), BLUE);
-    // They lie over the black around a small picture too.
-    place(&mut desk, &letters);
-    desk.display.present(id, &white(), Rect::new(0, 0, 400, 300)).unwrap();
-    let last = desk.draw(0, Size::new(20, 20), RED);
-    desk.show(id, last, Size::new(20, 20));
-    desk.await_shown(last);
-    let _ = desk.all_news();
-    desk.display.present(id, &white(), Rect::new(0, 0, 400, 300)).unwrap();
-    assert_eq!([desk.pixel(150, 100), desk.pixel(149, 100)], [WHITE, BLACK]);
+    assert_eq!([desk.pixel(150, 105), desk.pixel(182, 103)], [RED; 2]);
+    // They lie over the black around a small picture too, and half over it.
+    let small = desk.draw(0, SMALL, BLUE);
+    desk.show(id, small, SMALL);
+    desk.await_shown(small);
+    let across = letters(Rect::new(140, 120, 20, 10), GREEN);
+    place(&mut desk, &[across]);
+    assert_eq!([desk.pixel(141, 125), desk.pixel(158, 125)], [GREEN; 2]);
+    assert_eq!([desk.pixel(139, 125), desk.pixel(161, 125)], [BLACK, BLUE]);
+    place(&mut desk, &[]);
+    assert_eq!([desk.pixel(141, 125), desk.pixel(158, 125)], [BLACK, BLUE]);
 }
 
 #[test]
-fn letters_that_come_while_a_picture_is_on_its_way_are_drawn_again() {
+fn letters_that_come_while_a_picture_is_on_its_way_are_seen_with_no_other() {
     let mut desk = Desk::new();
     let id = desk.open();
-    let buffer = desk.draw(0, FULL, RED);
-    desk.place(id, ROOM, &[]);
-    desk.show(id, buffer, FULL);
-    let part = Rect::new(150, 100, 20, 4);
-    let room = Room { rect: ROOM, covers: vec![], letters: [part].into() };
-    desk.display.set_film(id, Some((&desk.buffers, room))).unwrap();
-    desk.display.present(id, &white(), part).unwrap();
-    let start = Instant::now();
-    let is_told = |news: &Incoming| matches!(news, Incoming::Window(_, Event::Exposed(rect)) if rect.intersect(part) == part);
-    while !desk.all_news().iter().any(is_told) {
-        assert!(start.elapsed() < PATIENCE, "waited too long");
-        sleep(Duration::from_millis(1));
-    }
-}
-
-/// Whether this comes on the screen in the end.
-fn comes(desk: &mut Desk, wanted: Buffer) -> bool {
-    let start = Instant::now();
-    while start.elapsed() < PATIENCE {
-        let is_it = |news: &Incoming| matches!(news, Incoming::Film(_, FilmNews::Shown { buffer, .. }) if *buffer == wanted);
-        if desk.all_news().iter().any(is_it) {
-            return true;
-        }
-        sleep(Duration::from_millis(1));
-    }
-    false
-}
-
-#[test]
-fn other_letters_wait_for_the_picture_under_way_and_the_next_for_them() {
-    let mut desk = Desk::new();
-    let id = desk.open();
-    let room = |letters: &[Rect]| Room { rect: ROOM, covers: vec![], letters: letters.into() };
-    let with = room(&[Rect::new(150, 100, 20, 4)]);
-    assert!(desk.display.makes_way(id, &with), "there is no film");
-    desk.place(id, ROOM, &[]);
-    assert!(desk.display.makes_way(id, &with), "nothing is under way");
-    let [red, green, blue] =
-        [(0, RED), (1, GREEN), (2, BLUE)].map(|(at, c)| desk.draw(at, FULL, c));
+    desk.display.set_film(id, Some((&desk.buffers, with(&[])))).unwrap();
+    let red = desk.draw(0, FULL, RED);
     desk.show(id, red, FULL);
-    desk.show(id, green, FULL);
-    assert!(!desk.display.makes_way(id, &with));
-    assert!(desk.display.makes_way(id, &room(&[])), "it is no other room");
+    let text = letters(Rect::new(150, 100, 20, 10), GREEN);
+    desk.display.set_film(id, Some((&desk.buffers, with(&[text])))).unwrap();
     desk.await_shown(red);
-    assert!(desk.display.makes_way(id, &with), "the next is not under way yet");
-    desk.display.set_film(id, Some((&desk.buffers, with.clone()))).unwrap();
-    desk.display.present(id, &white(), Rect::new(150, 100, 20, 4)).unwrap();
-    desk.await_shown(green);
-    assert_eq!([desk.pixel(150, 100), desk.pixel(149, 100)], [WHITE, GREEN]);
-    // Nobody draws them after all: the film goes on.
+    assert_eq!(desk.pixel(155, 105), GREEN);
+    // And the other way round: they go while one that has them is on its way.
+    let blue = desk.draw(1, FULL, BLUE);
     desk.show(id, blue, FULL);
-    let last = desk.draw(0, FULL, RED);
-    desk.show(id, last, FULL);
-    assert!(!desk.display.makes_way(id, &room(&[])));
-    assert!(comes(&mut desk, last));
+    desk.display.set_film(id, Some((&desk.buffers, with(&[])))).unwrap();
+    desk.await_shown(blue);
+    assert_eq!(desk.pixel(155, 105), BLUE);
+}
+
+#[test]
+fn letters_have_as_many_pixels_as_their_place() {
+    let place = Rect::new(0, 0, 3, 2);
+    let pixels = [[1, 2, 3, 4]; 6];
+    assert_eq!(Letters::new(place, &pixels).unwrap().pixels().unwrap(), pixels);
+    assert!(Letters::new(place, &pixels[1..]).is_err());
+    assert!(Letters::new(Rect::default(), &[]).is_err());
 }

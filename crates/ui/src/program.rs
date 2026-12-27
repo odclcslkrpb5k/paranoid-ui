@@ -10,7 +10,7 @@ use std::os::unix::net::UnixStream;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use paranoid_ui_base::{Action, Desktop, DragEnd, DragOver, Event, Got, Size, Want};
 
@@ -244,9 +244,16 @@ pub struct Opening {
     pub fits: bool,
     /// What the user did that it answers.
     pub moment: Option<Moment>,
-    /// It is one of the first windows of a program just started. Unless it is, or answers something,
+    /// It is one of the first windows of a program just started: those that it opens at once, or else the first, within a
+    /// minute. Unless it is, or answers something,
     /// it is not to take the keyboard.
     pub at_start: bool,
+}
+
+/// Whether a program that runs for so long was started just now, as its user sees it: they still wait for its first window.
+/// After that they are at something else, and a window that takes the keyboard would be in their way.
+const fn is_new(age: Duration) -> bool {
+    age.as_secs() < 60
 }
 
 struct Held {
@@ -408,6 +415,7 @@ pub struct Program<M> {
     woken: UnixStream,
     /// Something has been handled already.
     started: bool,
+    begun: Instant,
     quit: bool,
 }
 
@@ -473,7 +481,7 @@ impl<M: Clone + 'static> Program<M> {
             parent.end_presses();
         }
         let moment = moment.or(self.now);
-        let at_start = !self.started;
+        let at_start = !self.started || (self.last == 1 && is_new(self.begun.elapsed()));
         let opening = Opening {
             title,
             size,
@@ -718,6 +726,7 @@ impl<M: Clone + 'static> Program<M> {
             held,
             woken,
             started: false,
+            begun: Instant::now(),
             quit: false,
         })
     }
@@ -1215,5 +1224,16 @@ impl<M: Clone + 'static> Program<M> {
     #[must_use]
     pub const fn quitting(&self) -> bool {
         self.quit
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_program_is_new_for_a_minute() {
+        assert!(is_new(Duration::from_millis(250)) && is_new(Duration::from_secs(59)));
+        assert!(!is_new(Duration::from_secs(60)) && !is_new(Duration::MAX));
     }
 }

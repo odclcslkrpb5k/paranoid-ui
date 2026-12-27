@@ -3,7 +3,8 @@
 //!
 //! `film SECONDS` ends after so long and says how steadily the pictures came. `film SECONDS full` does so on the whole monitor
 //! with pictures as large as that, and `film SECONDS full subtitles` with two long lines over them, which are others four times
-//! a second: the most that subtitles can ask of a display.
+//! a second: the most that subtitles can ask of a display. With `still` as well they stay the same, which tells what showing them
+//! costs from what changing them does.
 
 use std::fs::File;
 use std::io::Write as _;
@@ -265,9 +266,10 @@ fn start(program: &mut Program<Message>, buffers: &Buffers) -> Result<Player, Ui
         ui.set_fullscreen(true);
     }
     if has("subtitles") {
+        let is_still = has("still");
         let (proxy, stay) = (program.proxy(), if is_full { QUICK } else { SLOW });
         drop(thread::Builder::new().spawn(move || {
-            for number in 0..usize::MAX {
+            for number in 0..if is_still { 1 } else { usize::MAX } {
                 if proxy.send(Message::Say(number)).is_err() {
                     return;
                 }

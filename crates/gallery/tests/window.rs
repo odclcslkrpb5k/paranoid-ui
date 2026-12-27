@@ -405,7 +405,8 @@ fn a_program_without_a_window_opens_one_for_a_worker_and_ends_with_it() {
     assert_eq!(titled(&screen.x, screen.root, "Late"), [0; 0]);
     let late = wait_for("its window", || titled(&screen.x, screen.root, "Late").pop());
     let time = numbers(&screen.x, late, "_NET_WM_USER_TIME");
-    assert_eq!(time, [0], "nobody asked: it is not to take the keyboard");
+    // 0 would keep it from the keyboard. Without any the window manager decides, as for one that opens at once.
+    assert_eq!(time, [0_u32; 0], "the user has just started it, and waits for that window");
     let atom = |name: &[u8]| screen.x.intern_atom(false, name).unwrap().reply().unwrap().atom;
     let data = [atom(b"WM_DELETE_WINDOW"), 0, 0, 0, 0];
     let message = ClientMessageEvent::new(32, late, atom(b"WM_PROTOCOLS"), data);

@@ -1,8 +1,8 @@
 //! Subtitles over a film: light letters with a dark outline, and nothing else around them.
 //!
-//! The letters are cut out of the film in their exact shape. So a picture costs what it does without them, and only another
-//! text costs anything. It also means that nothing is blended with the film: the outline is opaque, and its outer edge is not
-//! smooth.
+//! They are drawn once for each text, into a picture of their own, and the X server blends that onto each picture of the film.
+//! Before this they were cut out of the film in their shape, with nothing to blend. That took 83 ms a picture on a real
+//! graphics card (2026-12-27): a server sends a picture to the card once for each rectangle that is left of it.
 
 use std::fmt;
 use std::ops::Range;
@@ -11,6 +11,7 @@ use std::thread;
 
 use paranoid_ui_base::{Canvas, Color, Point, Rect, Size};
 use paranoid_ui_text::{Align, Family, Layout, RichText, TextFace, TextSize};
+use paranoid_ui_x11::Letters;
 
 use crate::fonts::Fonts;
 use crate::surface::Surface;
@@ -31,17 +32,13 @@ const OF_WIDTH: i32 = 30;
 const SMALLEST: i32 = 14;
 const LARGEST: i32 = 200;
 
-/// The outline is this part of the letters' height, and at least so thick: thinner, it does not hide that it has edges.
+/// The outline is this part of the letters' height, and at least so thick.
 const OF_LETTERS: i32 = 16;
 const THINNEST: i32 = 2;
 
-/// The most rectangles that the letters of one subtitle are cut out by. Two long lines on the largest screens take 5,000.
-/// Beyond this the shape is made coarser.
-const MAX_PARTS: usize = 8000;
-
 /// Nearly white, and nearly black: pure ones look as if they were lamps on most screens.
 const LETTERS: Color = Color::rgb(0xf4, 0xf4, 0xf0);
-const OUTLINE: Color = Color::rgb(0x08, 0x08, 0x08);
+const DARK: u8 = 0x08;
 
 /// What is up at the top or the bottom of a film: one text, whose line breaks stay. A line that is too wide is broken too.
 #[derive(Clone, PartialEq, Eq)]
@@ -99,12 +96,12 @@ impl Place {
     }
 }
 
-/// One of them, ready to be drawn.
+/// One of them with its lines, and where they are.
 struct Block {
     layout: Layout,
     at: Point,
-    /// The letters with their outline.
-    parts: Vec<Rect>,
+    /// All that may be drawn on for it.
+    around: Rect,
 }
 
 /// Those of one film.
@@ -113,74 +110,47 @@ pub(crate) struct Subtitles {
     top: Vec<Subtitle>,
     bottom: Vec<Subtitle>,
     place: Place,
-    blocks: Vec<Block>,
-    letters: Arc<[Rect]>,
+    letters: Vec<Letters>,
 }
 
 impl Subtitles {
-    pub(crate) fn letters(&self) -> Arc<[Rect]> {
-        Arc::clone(&self.letters)
+    pub(crate) fn letters(&self) -> Vec<Letters> {
+        self.letters.clone()
     }
 
-    /// Where they are: all of it changes if any does.
-    fn bounds(&self) -> Rect {
-        self.letters.iter().fold(Rect::default(), |all, &part| all.union(part))
-    }
-
-    /// Sets them for a place, if that is another, and says what is to be drawn again.
-    pub(crate) fn settle(&mut self, place: Place, fonts: &mut Fonts) -> Rect {
-        if place == self.place || self.top.is_empty() && self.bottom.is_empty() {
-            self.place = place;
-            return Rect::default();
-        }
+    /// Sets them for a place, if that is another.
+    pub(crate) fn settle(&mut self, place: Place, fonts: &mut Fonts) {
+        let is_other = place != self.place;
         self.place = place;
-        self.set(fonts)
+        if is_other && !(self.top.is_empty() && self.bottom.is_empty()) {
+            self.set(fonts);
+        }
     }
 
-    fn set(&mut self, fonts: &mut Fonts) -> Rect {
-        let before = self.bounds();
-        self.blocks.clear();
+    fn set(&mut self, fonts: &mut Fonts) {
         let Place { free, .. } = self.place;
         let apart = self.place.letters() / 2;
         // Those at the bottom have the first claim on the room, the lowest before all.
         let mut end = free.bottom().saturating_sub(apart);
+        let (mut bottom, mut top) = (Vec::new(), Vec::new());
         for cue in self.bottom.iter().rev() {
-            let Some(layout) = lay_out(cue, self.place, fonts) else {
-                continue;
-            };
-            let y = end.saturating_sub(layout.size().h());
-            let room = Rect::new(free.x(), free.y(), free.w(), end.saturating_sub(free.y()));
-            self.blocks.extend(block(layout, y.max(free.y()), room, self.place, fonts));
-            end = y;
+            if let Some(layout) = lay_out(cue, self.place, fonts) {
+                let y = end.saturating_sub(layout.size().h());
+                bottom.push(block(layout, y.max(free.y()), end, self.place));
+                end = y;
+            }
         }
         let mut start = free.y().saturating_add(apart);
         for cue in &self.top {
-            let Some(layout) = lay_out(cue, self.place, fonts) else {
-                continue;
-            };
-            let height = layout.size().h();
-            let room = Rect::new(free.x(), free.y(), free.w(), end.saturating_sub(free.y()));
-            self.blocks.extend(block(layout, start, room, self.place, fonts));
-            start = start.saturating_add(height);
-        }
-        self.letters = self.blocks.iter().flat_map(|block| &block.parts).copied().collect();
-        before.union(self.bounds())
-    }
-
-    pub(crate) fn paint(&self, canvas: &mut Canvas, fonts: &mut Fonts) {
-        let clip = canvas.clip();
-        for block in &self.blocks {
-            let bounds = block.parts.iter().fold(Rect::default(), |all, &part| all.union(part));
-            if bounds.intersect(clip).is_empty() {
-                continue;
+            if let Some(layout) = lay_out(cue, self.place, fonts) {
+                let height = layout.size().h();
+                top.push(block(layout, start, end, self.place));
+                start = start.saturating_add(height);
             }
-            for &part in &block.parts {
-                canvas.fill(part, OUTLINE);
-            }
-            canvas.clipped(bounds, |canvas| {
-                fonts.typesetter.draw(canvas, block.at, &block.layout);
-            });
         }
+        let thick = (self.place.letters() / OF_LETTERS).max(THINNEST);
+        let sides = [top, bottom];
+        self.letters = sides.iter().filter_map(|side| draw(side, thick, fonts)).collect();
     }
 }
 
@@ -189,69 +159,188 @@ fn width(place: Place) -> i32 {
     (place.free.w() / 10).saturating_mul(9).max(1)
 }
 
-fn rich(cue: &Subtitle, size: i32, color: Color) -> RichText {
-    let size = TextSize::pixels(u16::try_from(size).unwrap_or(1));
-    let face = TextFace { family: Family::Interface, bold: false, italic: cue.is_italic, size };
-    RichText::new(Arc::clone(&cue.text), face, color).align(Align::Center)
-}
-
 fn lay_out(cue: &Subtitle, place: Place, fonts: &mut Fonts) -> Option<Layout> {
     let is_shown = !cue.text.trim().is_empty() && !place.free.is_empty();
-    let text = rich(cue, place.letters(), cue.color);
+    let size = TextSize::pixels(u16::try_from(place.letters()).unwrap_or(1));
+    let face = TextFace { family: Family::Interface, bold: false, italic: cue.is_italic, size };
+    let text = RichText::new(Arc::clone(&cue.text), face, cue.color).align(Align::Center);
     is_shown.then(|| fonts.typesetter.lay_out(&text, Some(width(place))))
 }
 
-/// Finds the shape of a text whose top is at `y`: what of it is in `room`. None if that is nothing.
-fn block(layout: Layout, y: i32, room: Rect, place: Place, fonts: &mut Fonts) -> Option<Block> {
-    let around = place.letters();
-    let at = Point::new(room.center(width(place)), y);
-    // Letters may lean out of their lines.
-    let lines = Rect::new(room.center(layout.size().w()), y, layout.size().w(), layout.size().h());
-    let whole = lines.inset((around / 3).saturating_neg());
-    let seen = whole.intersect(room);
-    let mut canvas = Canvas::new(seen.size()).ok().filter(|_| !seen.is_empty())?;
-    // A colour that no letter has, to see where something was drawn.
-    canvas.fill(Rect::of(seen.size()), NOTHING);
-    let from = Point::new(at.x.saturating_sub(seen.x()), at.y.saturating_sub(seen.y()));
-    fonts.typesetter.draw(&mut canvas, from, &layout);
-    let thick = (around / OF_LETTERS).max(THINNEST);
-    let parts = shape(&canvas, thick);
-    let parts: Vec<Rect> = parts.into_iter().map(|part| part.moved(seen.x(), seen.y())).collect();
-    (!parts.is_empty()).then_some(Block { layout, at, parts })
+/// A text with its top at `y`, in the room that ends at `end`.
+fn block(layout: Layout, y: i32, end: i32, place: Place) -> Block {
+    let free = place.free;
+    let room = Rect::new(free.x(), free.y(), free.w(), end.saturating_sub(free.y()).max(0));
+    let lines = Rect::new(free.center(layout.size().w()), y, layout.size().w(), layout.size().h());
+    // Letters may lean out of their lines, and have an outline.
+    let around = lines.inset((place.letters() / 3).saturating_neg()).intersect(room);
+    Block { layout, at: Point::new(free.center(width(place)), y), around }
 }
 
-/// Behind the letters while their shape is looked for.
-const NOTHING: Color = Color::rgb(0xff, 0x00, 0xff);
+/// Pixels of blue, green, red and how opaque they are, by which the others are weakened already.
+type Clear = [u8; 4];
 
-/// So many pixels of a row are looked at together: in most there is nothing.
+/// Draws texts with their outline into one picture. None if there is nothing to be seen, or no memory for it.
+fn draw(blocks: &[Block], thick: i32, fonts: &mut Fonts) -> Option<Letters> {
+    let place = blocks.iter().fold(Rect::default(), |all, block| all.union(block.around));
+    // On black there is only the letters' light, and on white what they cover is missing.
+    let mut on = |ground: Color| {
+        let mut canvas = Canvas::new(place.size()).ok().filter(|_| !place.is_empty())?;
+        canvas.fill(Rect::of(place.size()), ground);
+        for block in blocks {
+            let part = block.around.moved(place.x().saturating_neg(), place.y().saturating_neg());
+            let at = Point::new(
+                block.at.x.saturating_sub(place.x()),
+                block.at.y.saturating_sub(place.y()),
+            );
+            canvas.clipped(part, |canvas| fonts.typesetter.draw(canvas, at, &block.layout));
+        }
+        Some(canvas)
+    };
+    let (dark, light) = (on(Color::rgb(0, 0, 0))?, on(Color::rgb(0xff, 0xff, 0xff))?);
+    Letters::new(place, &outlined(&dark, &light, thick)).ok()
+}
+
+/// So many places of a row are looked at together: in most there is nothing.
 const MANY: usize = 16;
 
 /// From one place to before another, along a row.
 type Span = (i32, i32);
 
-/// Everything that is drawn on a canvas, and what is as near to that as the outline is thick.
-fn shape(canvas: &Canvas, thick: i32) -> Vec<Rect> {
-    let near = grown(&drawn(canvas), canvas.size(), thick);
-    let mut step = 1;
-    loop {
-        let parts = bands(&near, step);
-        // One of all rows is no more than half as many as there are pixels in a row.
-        if parts.len() <= MAX_PARTS || step >= near.len() {
-            return parts;
-        }
-        step = step.saturating_mul(2);
-    }
+/// The same texts on black and on white, put together with an outline.
+fn outlined(dark: &Canvas, light: &Canvas, thick: i32) -> Vec<Clear> {
+    let size = dark.size();
+    let width = usize::try_from(size.w()).unwrap_or(0).max(1);
+    let height = usize::try_from(size.h()).unwrap_or(0);
+    let dark = dark.rows(Rect::of(size)).as_chunks::<4>().0;
+    let light = light.rows(Rect::of(size)).as_chunks::<4>().0;
+    let covered = shared(size, height, &|part| {
+        let rows = dark.chunks_exact(width).zip(light.chunks_exact(width));
+        rows.skip(part.start).take(part.len()).map(|(dark, light)| uncovered(dark, light)).collect()
+    });
+    let spans: Vec<Vec<Span>> = covered.iter().map(|row| drawn(row)).collect();
+    let near = shared(size, height, &|part| grown(&spans, part, size.w(), thick));
+    let rows = shared(size, height, &|part| {
+        let row = |y: usize| {
+            let letters = covered.get(y).map_or(&[][..], |row| row);
+            let mut around = near.iter().take(y.saturating_add(2)).skip(y.saturating_sub(1));
+            if around.all(Vec::is_empty) {
+                return vec![[0; 4]; letters.len()];
+            }
+            let edge = softened(&near, y, width);
+            letters.iter().zip(edge).map(|(letter, edge)| over_outline(*letter, edge)).collect()
+        };
+        part.map(row).collect::<Vec<Vec<Clear>>>()
+    });
+    rows.concat()
 }
 
-/// Works out every row of a canvas of this size, a large one on several threads: at 60 pictures a second a program has 16 ms
+/// A row of letters freed of the black and the white behind them.
+fn uncovered(dark: &[Clear], light: &[Clear]) -> Vec<Clear> {
+    /// So many pixels with nothing on them, as canvases have them.
+    const BLACK: [Clear; MANY] = [[0, 0, 0, 0]; MANY];
+    const WHITE: [Clear; MANY] = [[0xff, 0xff, 0xff, 0]; MANY];
+    let mut row = Vec::with_capacity(dark.len());
+    for (dark, light) in dark.chunks(MANY).zip(light.chunks(MANY)) {
+        if dark == BLACK && light == WHITE {
+            row.extend(BLACK);
+        } else {
+            row.extend(dark.iter().zip(light).map(|(dark, light)| covering(*dark, *light)));
+        }
+    }
+    row
+}
+
+/// A share of a whole, both of 255.
+fn share(of: u8, whole: u8) -> u8 {
+    let product = u16::from(of).saturating_mul(whole.into()).saturating_add(127) / 255;
+    u8::try_from(product).unwrap_or(u8::MAX)
+}
+
+/// What is drawn on black and on white, freed of both.
+fn covering([blue, green, red, _]: Clear, light: Clear) -> Clear {
+    let [through_blue, through_green, through_red, _] = light;
+    // White comes through where nothing covers it. Of the three colours all say the same, but for rounding.
+    let through = through_blue
+        .saturating_sub(blue)
+        .min(through_green.saturating_sub(green))
+        .min(through_red.saturating_sub(red));
+    [blue, green, red, 0xff_u8.saturating_sub(through)]
+}
+
+/// A letter's pixel with the outline behind it.
+fn over_outline([blue, green, red, letter]: Clear, edge: u8) -> Clear {
+    if letter == 0xff || edge == 0 {
+        return [blue, green, red, letter];
+    }
+    let behind = share(edge, 0xff_u8.saturating_sub(letter));
+    let dark = share(DARK, behind);
+    [
+        blue.saturating_add(dark),
+        green.saturating_add(dark),
+        red.saturating_add(dark),
+        letter.saturating_add(behind),
+    ]
+}
+
+/// Where a letter is in a row.
+fn drawn(row: &[Clear]) -> Vec<Span> {
+    /// The palest edge of a letter that has an outline, out of 255.
+    const FAINT: u8 = 48;
+    let mut spans: Vec<Span> = Vec::new();
+    // Where the span began that goes on, if one does.
+    let mut start: Option<i32> = None;
+    let mut end = 0_i32;
+    for (x, &[.., opaque]) in (0..).zip(row) {
+        match (start, opaque >= FAINT) {
+            (None, true) => start = Some(x),
+            (Some(from), false) => {
+                spans.push((from, x));
+                start = None;
+            }
+            (None, false) | (Some(_), true) => {}
+        }
+        end = x.saturating_add(1);
+    }
+    spans.extend(start.map(|from| (from, end)));
+    spans
+}
+
+/// How dark the outline is in each pixel of a row: at its rim it is the mean of the pixels around.
+fn softened(near: &[Vec<Span>], y: usize, width: usize) -> Vec<u8> {
+    // How many of the three rows go in at a place, less those that go out: each counts for itself and both neighbours.
+    let mut turns = vec![0_i32; width.saturating_add(2)];
+    let mut turn = |place: i32, by: i32| {
+        let place = usize::try_from(place).unwrap_or(0).min(width);
+        if let Some(turn) = turns.get_mut(place) {
+            *turn = turn.saturating_add(by);
+        }
+    };
+    let first = y.saturating_sub(1);
+    for &(from, to) in near.iter().take(y.saturating_add(2)).skip(first).flatten() {
+        for aside in -1..=1 {
+            turn(from.saturating_add(aside), 1);
+            turn(to.saturating_add(aside), -1);
+        }
+    }
+    let mut count = 0_i32;
+    let level = |turn: &i32| {
+        count = count.saturating_add(*turn);
+        // Nine pixels: the mean of them is that of what is there.
+        u8::try_from(count.clamp(0, 9).saturating_mul(255) / 9).unwrap_or(u8::MAX)
+    };
+    turns.iter().take(width).map(level).collect()
+}
+
+/// Works out every row of a picture of this size, a large one on several threads: at 60 pictures a second a program has 16 ms
 /// for all it does.
-fn shared(
+fn shared<T: Send>(
     size: Size,
     rows: usize,
-    work: &(impl Fn(Range<usize>) -> Vec<Vec<Span>> + Sync),
-) -> Vec<Vec<Span>> {
+    work: &(impl Fn(Range<usize>) -> Vec<Vec<T>> + Sync),
+) -> Vec<Vec<T>> {
     /// Pixels that are not worth another thread, and how many threads there are at most.
-    const FEW: i32 = 1 << 18;
+    const FEW: i32 = 1 << 17;
     const THREADS: usize = 4;
     let threads = usize::try_from(size.w().saturating_mul(size.h()) / FEW).unwrap_or(0);
     let threads = threads.clamp(1, THREADS);
@@ -275,14 +364,8 @@ fn shared(
     })
 }
 
-/// The spans of each row with an outline around them that is so thick.
-fn grown(rows: &[Vec<Span>], size: Size, thick: i32) -> Vec<Vec<Span>> {
-    let count = rows.len();
-    shared(size, count, &|part| grown_part(rows, part, size.w(), thick))
-}
-
-/// The same for some of the rows.
-fn grown_part(rows: &[Vec<Span>], part: Range<usize>, width: i32, thick: i32) -> Vec<Vec<Span>> {
+/// The spans of some rows with an outline around them that is so thick.
+fn grown(rows: &[Vec<Span>], part: Range<usize>, width: i32, thick: i32) -> Vec<Vec<Span>> {
     let reach = usize::try_from(thick).unwrap_or(0);
     let across = usize::try_from(width).unwrap_or(0);
     // How many spans begin at each place, less those that end there.
@@ -333,89 +416,6 @@ fn grown_part(rows: &[Vec<Span>], part: Range<usize>, width: i32, thick: i32) ->
     part.map(near).collect()
 }
 
-/// Where something is drawn in each row.
-fn drawn(canvas: &Canvas) -> Vec<Vec<Span>> {
-    let size = canvas.size();
-    let all = canvas.rows(Rect::of(size)).as_chunks::<4>().0;
-    let width = usize::try_from(size.w()).unwrap_or(0).max(1);
-    let spans = |row: &[[u8; 4]]| {
-        let mut spans: Vec<Span> = Vec::new();
-        // Where the span began that goes on, if one does.
-        let mut start: Option<i32> = None;
-        for (at, pixels) in (0..).step_by(MANY).zip(row.chunks(MANY)) {
-            let is_same = |pixel: &[u8; 4]| is_drawn(*pixel) == start.is_some();
-            if pixels.iter().fold(true, |all, pixel| all & is_same(pixel)) {
-                continue;
-            }
-            for (x, pixel) in (at..).zip(pixels) {
-                match (start, is_drawn(*pixel)) {
-                    (None, true) => start = Some(x),
-                    (Some(from), false) => {
-                        spans.push((from, x));
-                        start = None;
-                    }
-                    (None, false) | (Some(_), true) => {}
-                }
-            }
-        }
-        spans.extend(start.map(|from| (from, size.w())));
-        spans
-    };
-    let rows = |part: Range<usize>| {
-        all.chunks_exact(width).skip(part.start).take(part.len()).map(spans).collect()
-    };
-    shared(size, usize::try_from(size.h()).unwrap_or(0), &rows)
-}
-
-/// Whether there is more of a letter in a pixel, given as blue, green and red, than of `NOTHING`.
-const fn is_drawn([blue, green, red, _]: [u8; 4]) -> bool {
-    /// The palest edge of a letter that counts, out of 255: what is fainter is within the outline of the rest.
-    const FAINT: u8 = 48;
-    green >= FAINT || blue <= 0xff - FAINT || red <= 0xff - FAINT
-}
-
-/// Puts spans in order, and those together that meet.
-fn join(spans: &mut Vec<Span>) {
-    spans.sort_unstable();
-    let mut joined: Vec<Span> = Vec::with_capacity(spans.len());
-    for &(from, to) in spans.iter() {
-        match joined.last_mut() {
-            Some(last) if from <= last.1 => last.1 = last.1.max(to),
-            _ => joined.push((from, to)),
-        }
-    }
-    *spans = joined;
-}
-
-/// Rectangles for these rows, so many rows high at least. Rows that are alike share theirs.
-fn bands(rows: &[Vec<Span>], step: usize) -> Vec<Rect> {
-    let height = i32::try_from(step).unwrap_or(i32::MAX);
-    let last = i32::try_from(rows.len()).unwrap_or(i32::MAX);
-    let mut parts: Vec<Rect> = Vec::new();
-    // Where the rectangles of the row before begin, and what they span.
-    let (mut open, mut before): (usize, Vec<Span>) = (0, Vec::new());
-    let mut y = 0_i32;
-    for band in rows.chunks(step.max(1)) {
-        let mut spans: Vec<Span> = band.iter().flatten().copied().collect();
-        join(&mut spans);
-        let end = y.saturating_add(height).min(last);
-        if spans == before {
-            for part in parts.iter_mut().skip(open) {
-                *part = Rect::new(part.x(), part.y(), part.w(), end.saturating_sub(part.y()));
-            }
-        } else {
-            open = parts.len();
-            let part = |&(from, to): &Span| {
-                Rect::new(from, y, to.saturating_sub(from), end.saturating_sub(y))
-            };
-            parts.extend(spans.iter().map(part));
-            before = spans;
-        }
-        y = end;
-    }
-    parts
-}
-
 /// Subtitles.
 impl<M: Clone + 'static> Ui<M> {
     /// Shows these over a film from now on, and no others: some at its top, and some at its bottom, each list from the top
@@ -444,8 +444,7 @@ impl<M: Clone + 'static> Ui<M> {
         let subtitles = &mut surface.subtitles;
         if (&subtitles.top, &subtitles.bottom) != (&top, &bottom) {
             (subtitles.top, subtitles.bottom) = (top, bottom);
-            let damage = subtitles.set(&mut self.fonts.get());
-            self.damage = self.damage.union(damage);
+            subtitles.set(&mut self.fonts.get());
         }
         Ok(())
     }
@@ -466,8 +465,7 @@ impl<M: Clone + 'static> Ui<M> {
         let mut fonts = self.fonts.get();
         let place = Place { free, film: film.size(), generation: fonts.generation };
         if let Some(Node { kind: Kind::Surface(surface), .. }) = self.tree.get_mut(raw) {
-            let damage = surface.subtitles.settle(place, &mut fonts);
-            self.damage = self.damage.union(damage);
+            surface.subtitles.settle(place, &mut fonts);
         }
     }
 }
@@ -479,57 +477,46 @@ mod tests {
     use super::*;
 
     proptest! {
-        /// Coarser shapes hold all of the finer ones, and at the finest nothing else.
+        /// The outline is dark where a letter is near, and nothing is where none is.
         #[test]
-        fn a_shape_is_what_was_drawn_and_what_is_near(
+        fn an_outline_is_as_thick_as_it_should_be(
             dots in prop::collection::vec((0..30_i32, 0..20_i32), 0..12),
             thick in 2..5_i32,
-            step in 1..9_usize,
         ) {
-            let mut canvas = Canvas::new(Size::new(30, 20)).unwrap();
-            canvas.fill(Rect::new(0, 0, 30, 20), NOTHING);
-            for &(x, y) in &dots {
-                canvas.fill(Rect::new(x, y, 1, 1), LETTERS);
-            }
-            let parts = shape(&canvas, thick);
-            let has = |parts: &[Rect], at: Point| parts.iter().filter(|part| part.contains(at)).count();
-            for at in (0..20).flat_map(|y| (0..30).map(move |x| Point::new(x, y))) {
-                let far = |&(x, y): &(i32, i32)| x.abs_diff(at.x).pow(2).saturating_add(y.abs_diff(at.y).pow(2));
-                let nearest = dots.iter().map(far).min();
-                let is_near = nearest.is_some_and(|far| far <= thick.unsigned_abs().pow(2));
-                let is_far = nearest.is_none_or(|far| far > thick.unsigned_abs().saturating_add(1).pow(2));
-                let count = has(&parts, at);
-                prop_assert!(count <= 1 && (!is_near || count == 1) && (!is_far || count == 0), "{at:?}");
-            }
-            let mut rows: Vec<Vec<Span>> = vec![Vec::new(); 20];
-            for part in &parts {
-                for y in part.y()..part.bottom() {
-                    rows[usize::try_from(y).unwrap()].push((part.x(), part.right()));
+            let size = Size::new(30, 20);
+            let on = |ground: Color| {
+                let mut canvas = Canvas::new(size).unwrap();
+                canvas.fill(Rect::of(size), ground);
+                for &(x, y) in &dots {
+                    canvas.fill(Rect::new(x, y, 1, 1), LETTERS);
                 }
+                canvas
+            };
+            let pixels = outlined(&on(Color::rgb(0, 0, 0)), &on(Color::rgb(255, 255, 255)), thick);
+            prop_assert_eq!(pixels.len(), 600);
+            let all = (0..20).flat_map(|y| (0..30).map(move |x| (x, y)));
+            for ((x, y), [_, green, _, opaque]) in all.zip(pixels) {
+                let far = |dot: &(i32, i32)| dot.0.abs_diff(x).pow(2).saturating_add(dot.1.abs_diff(y).pow(2));
+                let nearest = dots.iter().map(far).min();
+                let is_inside = (1..29).contains(&x) && (1..19).contains(&y);
+                let thick = thick.unsigned_abs();
+                if dots.contains(&(x, y)) {
+                    prop_assert!(opaque == 255 && green == 0xf4, "a letter at {x}, {y}");
+                } else if is_inside && nearest.is_some_and(|far| far <= thick.saturating_sub(1).pow(2)) {
+                    prop_assert!(opaque > 200 && green <= DARK, "{opaque} at {x}, {y}");
+                } else if nearest.is_none_or(|far| far > thick.saturating_add(3).pow(2)) {
+                    prop_assert_eq!(opaque, 0, "at {}, {}", x, y);
+                }
+                prop_assert!(green <= opaque, "weakened by how opaque it is");
             }
-            rows.iter_mut().for_each(join);
-            let coarse = bands(&rows, step);
-            for at in (0..20).flat_map(|y| (0..30).map(move |x| Point::new(x, y))) {
-                prop_assert!(has(&coarse, at) >= has(&parts, at));
-            }
-            prop_assert!(coarse.iter().all(|part| part.bottom() <= 20));
         }
     }
 
     #[test]
-    fn a_shape_that_needs_too_many_parts_is_made_coarser() {
-        let mut canvas = Canvas::new(Size::new(1200, 600)).unwrap();
-        canvas.fill(Rect::new(0, 0, 1200, 600), NOTHING);
-        for y in (0..600).step_by(6) {
-            for x in (0..1200).step_by(6) {
-                canvas.fill(Rect::new(x + y / 6 % 2 * 3, y, 1, 1), LETTERS);
-            }
+    fn several_threads_find_the_same_as_one() {
+        let rows = |part: Range<usize>| part.map(|row| vec![row; 3]).collect::<Vec<_>>();
+        for count in [0, 1, 7, 600] {
+            assert_eq!(shared(Size::new(4000, 600), count, &rows), rows(0..count));
         }
-        let rows = drawn(&canvas);
-        // On several threads it is the same.
-        let alone = grown_part(&rows, 0..600, 1200, 2);
-        assert!(alone == grown(&rows, canvas.size(), 2) && alone.iter().any(|row| row.len() > 100));
-        let parts = shape(&canvas, 2);
-        assert!((1..=MAX_PARTS).contains(&parts.len()), "{}", parts.len());
     }
 }

@@ -188,6 +188,8 @@ pub struct Display {
     startups: Startups,
     /// The id this program was started with, until it has appeared.
     started_with: Option<String>,
+    /// When the user asked for this program, if whoever started it said so. That outlasts the token.
+    started_at: Option<u32>,
     /// The drag that has the pointer.
     hand: Option<Hand>,
     corner: Option<Corner>,
@@ -255,6 +257,7 @@ impl Display {
             drags,
             startups,
             started_with: None,
+            started_at: None,
             hand: None,
             corner: None,
             tray,
@@ -372,6 +375,7 @@ impl Display {
     /// Notes the id this program was started with. Its first window has it.
     pub fn started_with(&mut self, id: &str) {
         self.started_with = checked(id).map(str::to_owned);
+        self.started_at = self.started_with.as_deref().and_then(time_of);
     }
 
     /// Tells whoever started this program that it has appeared, or runs without a window. It does so
@@ -498,7 +502,7 @@ impl Display {
         // 0 says that no input asked for the window (EWMH, _NET_WM_USER_TIME).
         let input = match options.asked {
             // When the user asked for this program, if whoever started it knew.
-            Asked::Start => self.started_with.as_deref().and_then(time_of),
+            Asked::Start => self.started_at,
             Asked::Input(time) => Some(time),
             Asked::Nobody => Some(0),
         };
@@ -910,7 +914,8 @@ impl Display {
         let Some((buffers, room)) = film else {
             return Ok(());
         };
-        let Some(support) = *self.film_support.get_or_init(|| Support::of(connection)) else {
+        let Some(support) = *self.film_support.get_or_init(|| Support::of(connection, self.depth))
+        else {
             return Ok(());
         };
         let film = match self.films.entry(id.0) {
@@ -923,12 +928,6 @@ impl Display {
             }
         };
         film.set_room(connection, room)
-    }
-
-    /// Whether `set_film` can have this room now. If not, that is for a moment: other letters over a film wait until the picture
-    /// that is under way has come, and the next one waits for them. Lay out and draw the window once more then.
-    pub fn makes_way(&mut self, id: WindowId, room: &Room) -> bool {
-        self.films.get_mut(&id.0).is_none_or(|film| film.makes_way(room))
     }
 
     /// Shows a picture in the part that `set_film` gave to a film, at the first refresh that is not before a time.

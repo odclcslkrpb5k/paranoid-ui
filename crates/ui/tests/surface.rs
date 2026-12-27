@@ -187,15 +187,20 @@ impl Desk {
     /// The rectangle that all letters are in.
     fn letters(&mut self, size: Size) -> Rect {
         self.ui.layout(size);
-        let letters = self.ui.film().unwrap().room.letters;
-        letters.iter().fold(Rect::default(), |all, &part| all.union(part))
+        self.seen().iter().fold(Rect::default(), |all, &(x, y, _)| all.union(Rect::new(x, y, 1, 1)))
     }
 
-    fn picture(&mut self, size: Size) -> Canvas {
-        let mut canvas = Canvas::new(size).unwrap();
-        self.ui.event(Event::Exposed(Rect::of(size)));
-        self.ui.paint(&mut canvas);
-        canvas
+    /// Every pixel that is not clear, and what is in it: blue, green, red and how opaque it is.
+    fn seen(&mut self) -> Vec<(i32, i32, [u8; 4])> {
+        let mut seen = Vec::new();
+        for letters in self.ui.film().unwrap().room.letters {
+            let place = letters.place();
+            let all = (place.y()..place.bottom())
+                .flat_map(|y| (place.x()..place.right()).map(move |x| (x, y)));
+            let pixels = all.zip(letters.pixels().unwrap());
+            seen.extend(pixels.filter(|(_, p)| p[3] > 0).map(|((x, y), p)| (x, y, p)));
+        }
+        seen
     }
 
     fn bar(&self) -> Rect {
@@ -203,36 +208,34 @@ impl Desk {
     }
 }
 
-fn colours(canvas: &Canvas) -> Vec<Option<Color>> {
-    let size = canvas.size();
-    let all = (0..size.h()).flat_map(|y| (0..size.w()).map(move |x| (x, y)));
-    all.map(|(x, y)| canvas.pixel(x, y)).collect()
-}
-
-const BLACK: Color = Color::rgb(0, 0, 0);
-
 #[test]
-fn letters_are_cut_out_of_the_film_and_nothing_else_is() {
+fn letters_are_light_with_a_dark_outline_and_nothing_around() {
     let mut desk = Desk::new();
     let place = desk.say(&[], &["Hello, there."]);
     let bar = desk.bar();
     assert!(!place.is_empty() && place.bottom() < bar.y() && place.y() > 200, "{place:?}");
     let middle = place.x() + place.w() / 2;
     assert!(middle.abs_diff(SCREEN.w() / 2) <= 2, "{place:?}");
-    // What is drawn is all of what is cut out, and no more.
-    let letters = desk.room().letters;
-    let canvas = desk.picture(SCREEN);
-    for (x, y) in (0..bar.y()).flat_map(|y| (0..SCREEN.w()).map(move |x| (x, y))) {
-        let is_cut = letters.iter().any(|part| part.contains(Point::new(x, y)));
-        assert_eq!(canvas.pixel(x, y) != Some(BLACK), is_cut, "at {x}, {y}");
-    }
-    assert!(colours(&canvas).iter().flatten().any(|color| color.luma() > 200));
-    // A press there is one on the film.
+    let seen = desk.seen();
+    let count = |is_it: &dyn Fn(&[u8; 4]) -> bool| seen.iter().filter(|(.., p)| is_it(p)).count();
+    let light = count(&|p| p[1] > 200 && p[3] == 255);
+    let dark = count(&|p| p[1] < 20 && p[3] == 255);
+    assert!(light > 50 && dark > light, "{light} {dark}");
+    assert!(count(&|p| p[3] < 255) > 20, "the rim is smooth");
+    let area = usize::try_from(place.w() * place.h()).unwrap();
+    assert!(seen.len() < area * 9 / 10, "the film is seen between them: {} of {area}", seen.len());
+    // The window itself is as it was, and a press there is one on the film.
+    let mut canvas = Canvas::new(SCREEN).unwrap();
+    desk.ui.paint(&mut canvas);
     let at = Point::new(middle, place.y() + place.h() / 2);
+    assert_eq!(canvas.pixel(at.x, at.y), Some(Color::rgb(0, 0, 0)));
     assert_eq!(desk.click(at), [Message::Press(MouseButton::Left, 1)]);
+    // The same text is the same picture, which the server has already.
+    let before = desk.room().letters;
+    desk.say(&[], &["Hello, there."]);
+    assert_eq!(desk.room().letters, before);
     assert!(desk.say(&[], &[]).is_empty());
-    assert_eq!(desk.picture(SCREEN).pixel(middle, at.y), Some(BLACK));
-    assert_eq!(desk.room().letters.len(), 0);
+    assert_eq!(desk.room().letters, []);
 }
 
 #[test]
@@ -285,12 +288,12 @@ fn a_subtitle_has_the_colour_and_the_slant_it_is_given() {
     let mut picture = |cue: Subtitle| {
         desk.ui.set_subtitles(desk.surface, vec![], vec![cue]).unwrap();
         desk.ui.layout(SCREEN);
-        colours(&desk.picture(SCREEN))
+        desk.seen()
     };
     let plain = picture(Subtitle::new("Hello"));
     assert_ne!(plain, picture(Subtitle::new("Hello").italic()));
-    let yellow = Color::rgb(255, 240, 0);
-    assert!(picture(Subtitle::new("Hello").color(yellow)).contains(&Some(yellow)));
+    let yellow = picture(Subtitle::new("Hello").color(Color::rgb(255, 240, 0)));
+    assert!(yellow.iter().any(|(.., pixel)| *pixel == [0, 240, 255, 255]));
     desk.ui.remove(desk.surface).unwrap();
     assert_eq!(desk.ui.set_subtitles(desk.surface, vec![], vec![]), Err(UiError::Gone));
 }
@@ -311,22 +314,18 @@ fn text() -> impl Strategy<Value = String> {
 proptest! {
     #![proptest_config(ProptestConfig { cases: 40, ..ProptestConfig::default() })]
 
-    /// Whatever they say and whatever the controls do: they stay in the film and off the controls, and what is drawn
-    /// again is enough.
+    /// Whatever they say and whatever the controls do: they stay in the film and off the controls.
     #[test]
     fn any_text_stays_in_its_place(
         steps in prop::collection::vec((text(), text(), text(), any::<bool>()), 1..5),
     ) {
         let mut desk = Desk::new();
-        let mut canvas = Canvas::new(SCREEN).unwrap();
-        desk.ui.paint(&mut canvas);
         for (first, second, third, has_controls) in steps {
             desk.ui.set_visible(desk.control, has_controls).unwrap();
             let place = desk.say(&[&first], &[&second, &third]);
             let floor = if has_controls { desk.bar().y() } else { SCREEN.h() };
             prop_assert!(place.is_empty() || place.intersect(Rect::new(0, 0, SCREEN.w(), floor)) == place);
-            desk.ui.paint(&mut canvas);
-            prop_assert!(colours(&canvas) == colours(&desk.picture(SCREEN)));
+            prop_assert!(desk.seen().iter().all(|(.., p)| p[0].max(p[1]).max(p[2]) <= p[3]));
         }
     }
 }

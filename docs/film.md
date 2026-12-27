@@ -55,24 +55,30 @@ two in one list. Line breaks stay, and a line that is too wide is broken as well
 
 - **They follow the film.** The letters are a 20th of its height. They lie above the controls, move when these come and go, and take
   nothing from the pointer. None of that is the application's to do.
-- **A picture costs what it does without them.** The letters are cut out of the film in their exact shape, some 5,000 rectangles
-  for two long lines. The X server is told those once for each text, and works with them by itself. So nothing is blended:
-  the outline is opaque, and its outer edge is not smooth. On a film that does not show.
-- **Another text does not make a picture late.** The picture under way was cut for the old letters. So the new ones wait for it, then the next
-  picture is handed over, cut for them, and then they are drawn.
+- **They are drawn once for each text,** into a picture of their own that says how opaque each pixel is. The X server keeps it, and
+  blends it onto a copy of each picture of the film (RENDER). What that costs does not depend on the letters: one copy and one
+  blend. The memory that the pictures come in is never drawn into.
+- **Another text** comes with the next picture. If the film stands still, it is drawn at once where the old one was.
 - **The text may be a stranger's.** Of one subtitle 1,000 characters are shown, and of each list eight. Thousands of marks on one letter
   are characters as all others. What has no room is left out, from the top.
 - **Not there yet:** Arabic, Hebrew and Hindi cannot be read, as in all text here. Letters go from left to right, one glyph for each
   character.
 
-Measured on Xvfb, which draws without a graphics card, with xfwm4 (2026-12-27). Pictures as large as the screen at 60 a second,
-and two long lines that are others four times a second, for 6 seconds each (`film 6 full` and `film 6 full subtitles`), twice:
+**What was tried first, and failed (2026-12-27):** to cut the letters out of the film in their exact shape, with nothing to blend. On Xvfb,
+which has no graphics card, that cost nothing. On the owner's laptop, 1920x1080 with xfwm4's compositor, it brought the film from 60 pictures a
+second to 12. The likely reason, seen in kind but not in size with the server's code for cards on a software card: the server sends a
+picture that lies in shared memory to the card once for each rectangle that is seen of it, and there were 6,000. So a number from Xvfb
+says little about a real screen, in either direction.
+
+The way it is now, on Xvfb with xfwm4: `film 6 full` against `film 6 full subtitles`, with two long lines that are others four times a
+second. It has no card to blend with, so large screens are where it is slow:
 
 | Screen | Compositor | Late without them | Late with them |
 | --- | --- | --- | --- |
-| 2560x1440 | off | 0 and 0 of 358 | 0 and 1 |
-| 2560x1440 | on | 1 and 0 of 357 | 1 and 0 |
-| 3840x2160 | off | 2 and 2 of 355 | 2 and 12 |
-| 3840x2160 | on, 30 a second is all it can do | 0 and 0 of 205 | 1 and 1 of 190 |
+| 1920x1080 | off and on | 0 of 418 | 0 of 418 |
+| 2560x1440 | off | 0 of 358 | 3 of 355 |
+| 2560x1440 | on | 1 of 356 | 38 of 319 |
+| 3840x2160 | off | 2 of 355 | half as many pictures |
 
-On a real screen it is still to be tried.
+**On a real screen it is still to be tried.** `film 20 full`, `film 20 full subtitles still` and `film 20 full subtitles` tell what showing them
+costs from what changing them does.

@@ -124,7 +124,8 @@ on a button. So the Enter that opened a dialog does not answer it as well. All o
   a menu, or for what `paste` brought.
 - When a thread was in between, `program.moment()` goes with the work and comes back to
   `Window::answers`.
-- The first windows of a program are left to the window manager, which knows how it was started.
+- The first windows of a program are left to the window manager, which knows how it was started: those opened at once, or else the
+  first one, if it comes within a minute. Later the user is at something else.
 - Any other window opens without the keyboard. `program.demand_attention(id)` says that it waits.
 - `program.focused()` is the window with the keyboard, and `program.last_used()` the one that had it
   last.

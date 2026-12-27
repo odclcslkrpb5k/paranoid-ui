@@ -189,6 +189,18 @@ fn we_say_once_that_we_appeared_and_when_we_were_asked_for() {
 }
 
 #[test]
+fn a_window_that_comes_late_still_says_when_the_program_was_asked_for() {
+    let desktop = Desktop::new();
+    let mut display = desktop.connect();
+    display.started_with("launcher-1_TIME4242");
+    // There was none at once, so nobody waits any more.
+    display.started().unwrap();
+    open(&mut display);
+    assert_eq!(desktop.heard(&mut display), [r#"remove: ID="launcher-1_TIME4242""#]);
+    assert_eq!(desktop.property("_NET_WM_USER_TIME"), 4242_u32.to_le_bytes());
+}
+
+#[test]
 fn a_program_with_no_window_and_one_that_did_not_start_are_not_waited_for() {
     let desktop = Desktop::new();
     let mut display = desktop.connect();
