@@ -6,6 +6,7 @@ use std::fmt;
 use paranoid_ui_base::{Button as MouseButton, Rect, Size};
 use paranoid_ui_x11::{Buffer, Buffers, FilmNews, Room, Time};
 
+use crate::subtitles::Subtitles;
 use crate::tree::{Id, Node, Raw, UiError};
 use crate::ui::Ui;
 use crate::widget::{Container, Kind};
@@ -28,6 +29,8 @@ pub struct Showing {
 /// It holds other widgets too: they lie over its lower edge, one below the other and as wide as it is. They
 /// are not transparent. Hide them, and the picture is there.
 ///
+/// `Ui::set_subtitles` shows text over it.
+///
 /// There is one to a window. If there are more, only the last that was added shows anything.
 ///
 /// ```ignore
@@ -44,6 +47,7 @@ pub struct Surface<M> {
     on_news: Option<OnNews<M>>,
     on_press: Option<OnPress<M>>,
     asked: Vec<Showing>,
+    pub(crate) subtitles: Subtitles,
     /// The room that the application knows of.
     told: Size,
 }
@@ -65,6 +69,7 @@ impl<M> Surface<M> {
             on_news: None,
             on_press: None,
             asked: Vec::new(),
+            subtitles: Subtitles::default(),
             told: Size::default(),
         }
     }
@@ -115,7 +120,7 @@ impl<M: Clone + 'static> Ui<M> {
     }
 
     /// The last surface there is, shown or not.
-    fn surface(&self) -> Option<Raw> {
+    pub(crate) fn surface(&self) -> Option<Raw> {
         let is_one = |raw: &Raw| {
             self.tree.get(*raw).is_some_and(|node| matches!(node.kind, Kind::Surface(_)))
         };
@@ -136,7 +141,10 @@ impl<M: Clone + 'static> Ui<M> {
         let nodes = children.iter().filter_map(|&child| self.tree.get(child));
         let covers = nodes.filter(|node| node.visible).map(|node| node.rect).collect();
         let rect = rect.intersect(Rect::of(self.size));
-        Some(FilmPlan { buffers, room: Room { rect, covers } })
+        Some(FilmPlan {
+            buffers,
+            room: Room { rect, covers, letters: surface.subtitles.letters() },
+        })
     }
 
     /// The pictures to be shown since the last call.

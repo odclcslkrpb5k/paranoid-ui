@@ -18,7 +18,7 @@ use crate::fonts::{FontChoice, Fonts, FontsError};
 use crate::launch::{Launch, VARIABLES};
 use crate::menu::PopupId;
 use crate::program::{App, Moment, Opening, Order, Program, WindowId};
-use crate::surface::Showing;
+use crate::surface::{FilmPlan, Showing};
 use crate::theme::{CLASSIC, Theme};
 use crate::tray::TrayPlan;
 use crate::tree::UiError;
@@ -362,26 +362,10 @@ impl Screen {
             ui.layout(size);
             // Before anything is drawn: that must not be over the film.
             let film = ui.film();
-            if film.is_some() || frame.has_film {
-                frame.has_film = film.is_some();
-                let film = film.as_ref().map(|film| (&film.buffers, film.room.clone()));
-                display.set_film(frame.shown, film)?;
-            }
-            if let Some(verdict) = ui.drag_again() {
-                display.answer_drag(frame.shown, verdict)?;
-            }
-            if !ui.damage(size).is_empty() {
-                let old = frame.canvas.take().filter(|canvas| canvas.size() == size);
-                let mut canvas = old.map_or_else(|| Canvas::new(size), Ok)?;
-                let damage = ui.paint(&mut canvas);
-                display.present(frame.shown, &canvas, damage)?;
-                frame.canvas = Some(canvas);
-                frame.is_unread = true;
-                let at = Instant::now();
-                let spent = at.saturating_duration_since(begun);
-                ui.framed(FrameNews::Sent { at, spent });
-            } else if !display.in_use(frame.shown) {
-                frame.canvas = None;
+            let is_now = |film: &FilmPlan| display.makes_way(frame.shown, &film.room);
+            // Other letters wait a moment for the picture that is under way, and the rest of the frame with them.
+            if film.as_ref().is_none_or(is_now) {
+                frame.draw(display, ui, film.as_ref(), begun)?;
             }
         }
         if frame.has_film {
@@ -418,6 +402,41 @@ impl Screen {
         if let (Some((shown, size)), Some((_, popups))) = (now, &mut self.tray) {
             ui.layout(size);
             popups.show(shown, &mut self.display, ui)?;
+        }
+        Ok(())
+    }
+}
+
+impl Frame {
+    /// Draws what changed, and tells the display of the room for a film.
+    fn draw<M: Clone + 'static>(
+        &mut self,
+        display: &mut Display,
+        ui: &mut Ui<M>,
+        film: Option<&FilmPlan>,
+        begun: Instant,
+    ) -> Result<(), RunError> {
+        let size = display.size(self.shown);
+        if film.is_some() || self.has_film {
+            self.has_film = film.is_some();
+            let film = film.map(|film| (&film.buffers, film.room.clone()));
+            display.set_film(self.shown, film)?;
+        }
+        if let Some(verdict) = ui.drag_again() {
+            display.answer_drag(self.shown, verdict)?;
+        }
+        if !ui.damage(size).is_empty() {
+            let old = self.canvas.take().filter(|canvas| canvas.size() == size);
+            let mut canvas = old.map_or_else(|| Canvas::new(size), Ok)?;
+            let damage = ui.paint(&mut canvas);
+            display.present(self.shown, &canvas, damage)?;
+            self.canvas = Some(canvas);
+            self.is_unread = true;
+            let at = Instant::now();
+            let spent = at.saturating_duration_since(begun);
+            ui.framed(FrameNews::Sent { at, spent });
+        } else if !display.in_use(self.shown) {
+            self.canvas = None;
         }
         Ok(())
     }

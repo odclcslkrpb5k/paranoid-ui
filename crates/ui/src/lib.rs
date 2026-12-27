@@ -27,6 +27,7 @@ mod secret;
 mod shuttle;
 mod split;
 mod store;
+mod subtitles;
 mod surface;
 mod table;
 mod tabs;
@@ -66,6 +67,7 @@ pub use program::{
 };
 pub use shuttle::{Shuttle, Shuttling, Stills};
 pub use split::{Panes, Split};
+pub use subtitles::Subtitle;
 pub use surface::{FilmPlan, Showing, Surface};
 pub use table::{
     ArrangedColumn, Pager, Pages, Paging, SortKey, Table, TableCell, TableColumn, TableData, Tree,

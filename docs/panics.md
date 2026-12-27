@@ -24,6 +24,10 @@ fonts in a `RefCell`, so the outer one must have let go of them before it calls 
 
 The same day the tree came, with 99 entries, sorted in the same way. No new kind.
 
+Subtitles came the same day, with 341 entries, sorted in the same way. Two things are new. Their shape is worked out on up to four threads that
+end before the call does: each is joined by hand, and what one does not bring back is done by the caller, so nothing of a thread's
+panic gets out. Regions of the X server are requests like all others (`x11rb`, below).
+
 ## What was found
 
 No line of ours was found that outside data can make panic. By kind:

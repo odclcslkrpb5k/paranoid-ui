@@ -127,6 +127,7 @@ Answers to what Jackstay, a clipboard history, asked for its own move are in [ja
   these was agreed with its session.
   - **A shuttle** with a film strip, done ([view.md](view.md)).
   - **A surface for pictures that the application did not draw,** with controls over it, done ([film.md](film.md)).
+  - **Subtitles over the film,** done, and to be tried on a real screen ([film.md](film.md#subtitles)).
   - **Fullscreen,** and a pointer that is hidden while it rests, done ([windows.md](windows.md)).
   - **Keeping the screen awake.** Capstan's own, by `paranoid-dbus` (owner, 2026-12-26). Whether it works on the owner's
     desktop is to be tried.

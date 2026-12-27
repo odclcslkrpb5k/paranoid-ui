@@ -134,8 +134,9 @@ pub(crate) fn paint<M: 'static>(
                 host.paint(canvas, fonts, theme, node.rect, attention, enabled);
             }
             Kind::Panel(panel) => edge(canvas, fonts, theme, node.rect, panel),
-            Kind::Surface(_) => {
+            Kind::Surface(surface) => {
                 canvas.fill(node.rect, BLACK);
+                surface.subtitles.paint(canvas, fonts);
                 for over in node.children.iter().filter_map(|&child| tree.get(child)) {
                     if over.visible {
                         canvas.fill(over.rect, theme.face);

@@ -1,7 +1,9 @@
 //! A player without a film: bars that move, drawn by a thread of its own into memory that only the X server
 //! reads, with controls over them. Space stops and goes on, F is for the whole monitor.
 //!
-//! `film SECONDS` ends after so long and says how steadily the pictures came.
+//! `film SECONDS` ends after so long and says how steadily the pictures came. `film SECONDS full` does so on the whole monitor
+//! with pictures as large as that, and `film SECONDS full subtitles` with two long lines over them, which are others four times
+//! a second: the most that subtitles can ask of a display.
 
 use std::fs::File;
 use std::io::Write as _;
@@ -13,8 +15,8 @@ use std::time::Duration;
 
 use paranoid_ui::{
     App, Buffer, Buffers, Button, FilmNews, Icon, Id, Key, Label, MouseButton, Options, Panel,
-    Program, Proxy, Row, Showing, Shuttle, Shuttling, Size, Surface, Time, UiError, Window,
-    WindowId, run,
+    Program, Proxy, Row, Showing, Shuttle, Shuttling, Size, Subtitle, Surface, Time, UiError,
+    Window, WindowId, run,
 };
 
 /// How large the pictures are: enough to see, and quickly drawn.
@@ -23,13 +25,26 @@ const PICTURE: Size = Size::new(640, 360);
 /// Pictures until the bars are where they were.
 const LENGTH: i64 = 600;
 
+/// What is said over it, two lines at a time.
+const WORDS: [&str; 3] = [
+    "The quick brown fox, she said, was never going to jump over the lazy dog again,\nand nobody at the harbour believed a word of it until the following Wednesday.",
+    "By then it was too late, of course: the dog had moved to another town by the sea,\nand had taken the only map with it, as well as the key to the boat house door.",
+    "What became of the fox is told in many ways, and most of them cannot be true,\nbut all agree on the hat, on the ladder, and on the forty jars of marmalade.",
+];
+
+/// How long each of them stays when the display is measured, and as a rule.
+const QUICK: Duration = Duration::from_millis(250);
+const SLOW: Duration = Duration::from_secs(4);
+
 /// The controls go with the pointer.
 const REST: Duration = Duration::from_secs(2);
 
 #[derive(Clone, Copy, Debug)]
 enum Message {
-    /// A buffer has this picture.
-    Drawn(Buffer, i64),
+    /// A buffer has this picture, of this size.
+    Drawn(Buffer, i64, Size),
+    /// Other subtitles, by their number.
+    Say(usize),
     Film(FilmNews),
     Shuttle(Shuttling),
     Rest(bool),
@@ -46,7 +61,10 @@ struct Player {
     shuttle: Id<Shuttle<Message>>,
     controls: Id<Panel>,
     pause: Id<Button<Message>>,
-    painter: Sender<(Buffer, i64)>,
+    painter: Sender<(Buffer, i64, Size)>,
+    /// How large the pictures are to be.
+    size: Size,
+    is_full: bool,
     free: Vec<Buffer>,
     /// The picture to be drawn next.
     next: i64,
@@ -67,15 +85,20 @@ impl Player {
             && let Some(buffer) = self.free.pop()
         {
             // The painter ends with the program.
-            self.painter.send((buffer, self.next)).unwrap_or_default();
+            self.painter.send((buffer, self.next, self.size)).unwrap_or_default();
             self.next = self.next.saturating_add(1).checked_rem(LENGTH).unwrap_or(0);
         }
     }
 
     fn heard(&mut self, news: FilmNews) {
         match news {
-            // The bars are always as large.
-            FilmNews::Room(_) => return,
+            FilmNews::Room(size) => {
+                // As a rule the bars are always as large.
+                if self.is_full {
+                    self.size = size;
+                }
+                return;
+            }
             FilmNews::Shown { at, .. } => self.shown.push(at),
             FilmNews::Free(buffer) => self.free.push(buffer),
             FilmNews::Refused(buffer) => {
@@ -97,8 +120,10 @@ impl Player {
         let middle = gaps.get(gaps.len() / 2).copied().unwrap_or(0);
         let longest = gaps.last().copied().unwrap_or(0);
         let (shown, refused) = (self.shown.len(), self.refused);
+        // Of a steady display none is.
+        let late = gaps.iter().filter(|&&gap| gap > middle.saturating_mul(3) / 2).count();
         let line = format!(
-            "{shown} shown, {refused} refused, {middle} us between them, {longest} at most"
+            "{shown} shown, {late} late, {refused} refused, {middle} us between them, {longest} at most"
         );
         // Whoever closed the pipe does not want to know.
         drop(writeln!(std::io::stdout(), "{line}"));
@@ -118,8 +143,12 @@ impl App for Player {
             return Ok(());
         };
         match message {
-            Message::Drawn(buffer, picture) => {
-                let showing = Showing { buffer, size: PICTURE, not_before: None };
+            Message::Say(number) => {
+                let said = WORDS.iter().cycle().nth(number).map(|text| Subtitle::new(text));
+                ui.set_subtitles(self.surface, vec![], said.into_iter().collect())?;
+            }
+            Message::Drawn(buffer, picture, size) => {
+                let showing = Showing { buffer, size, not_before: None };
                 ui.show_film(self.surface, showing)?;
                 ui.update_view(self.shuttle, |shuttle| shuttle.set_position(picture))?;
             }
@@ -154,24 +183,43 @@ impl App for Player {
 }
 
 /// Draws what is asked for. In a real player this is another process, which can do nothing else.
-fn paint(buffers: &Buffers, orders: &Receiver<(Buffer, i64)>, proxy: &Proxy<Message>) {
-    let width = i64::from(PICTURE.w());
-    for (buffer, picture) in orders {
+fn paint(buffers: &Buffers, orders: &Receiver<(Buffer, i64, Size)>, proxy: &Proxy<Message>) {
+    // Large pictures are drawn once, for it is the display that is measured, and this would take most of the time.
+    let mut large = [Size::default(); Buffer::ALL.len()];
+    for (buffer, picture, size) in orders {
+        let is_large = size != PICTURE;
+        if let Some(drawn) = large.get_mut(buffer.number()).filter(|_| is_large)
+            && std::mem::replace(drawn, size) == size
+        {
+            if proxy.send(Message::Drawn(buffer, picture, size)).is_err() {
+                return;
+            }
+            continue;
+        }
+        if buffers.make_room(size).is_err() {
+            return;
+        }
+        let width = i64::from(size.w());
         let row = (0..width).flat_map(|x| {
             let bar = x.saturating_add(picture.saturating_mul(4)).checked_div(40).unwrap_or(0);
             let light = if bar & 1 == 0 { 0xd0 } else { 0x30 };
             [light, light / 2, 0xff_u8.saturating_sub(light), 0]
         });
         let row: Vec<u8> = row.collect();
-        let rows = row.repeat(usize::try_from(PICTURE.h()).unwrap_or(0));
+        let rows = row.repeat(usize::try_from(size.h()).unwrap_or(0));
         let written = buffers
             .file(buffer)
             .try_clone_to_owned()
             .and_then(|file| File::from(file).write_all_at(&rows, 0));
-        if written.is_err() || proxy.send(Message::Drawn(buffer, picture)).is_err() {
+        if written.is_err() || proxy.send(Message::Drawn(buffer, picture, size)).is_err() {
             return;
         }
     }
+}
+
+/// Whether the program was started with this word.
+fn has(word: &str) -> bool {
+    std::env::args().skip(1).any(|given| given == word)
 }
 
 fn start(program: &mut Program<Message>, buffers: &Buffers) -> Result<Player, UiError> {
@@ -212,6 +260,21 @@ fn start(program: &mut Program<Message>, buffers: &Buffers) -> Result<Player, Ui
             proxy.send(Message::End).unwrap_or_default();
         }));
     }
+    let is_full = has("full");
+    if is_full && let Some(ui) = program.window(window) {
+        ui.set_fullscreen(true);
+    }
+    if has("subtitles") {
+        let (proxy, stay) = (program.proxy(), if is_full { QUICK } else { SLOW });
+        drop(thread::Builder::new().spawn(move || {
+            for number in 0..usize::MAX {
+                if proxy.send(Message::Say(number)).is_err() {
+                    return;
+                }
+                thread::sleep(stay);
+            }
+        }));
+    }
     let mut player = Player {
         window,
         surface,
@@ -219,6 +282,8 @@ fn start(program: &mut Program<Message>, buffers: &Buffers) -> Result<Player, Ui
         controls,
         pause,
         painter,
+        size: PICTURE,
+        is_full,
         free: Buffer::ALL.to_vec(),
         next: 0,
         is_paused: false,
@@ -227,6 +292,10 @@ fn start(program: &mut Program<Message>, buffers: &Buffers) -> Result<Player, Ui
     };
     player.go_on();
     player.go_on();
+    if is_full {
+        // One is always ready, as a player's is: it does no harm then if this program is busy for a moment.
+        player.go_on();
+    }
     Ok(player)
 }
 

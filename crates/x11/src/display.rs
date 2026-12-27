@@ -919,6 +919,12 @@ impl Display {
         film.set_room(connection, room)
     }
 
+    /// Whether `set_film` can have this room now. If not, that is for a moment: other letters over a film wait until the picture
+    /// that is under way has come, and the next one waits for them. Lay out and draw the window once more then.
+    pub fn makes_way(&mut self, id: WindowId, room: &Room) -> bool {
+        self.films.get_mut(&id.0).is_none_or(|film| film.makes_way(room))
+    }
+
     /// Shows a picture in the part that `set_film` gave to a film, at the first refresh that is not before a time.
     /// `Incoming::Film` says what becomes of it.
     ///
