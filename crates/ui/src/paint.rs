@@ -1,15 +1,15 @@
 //! Draws the widgets.
 
 use std::ops::Range;
-use std::sync::Arc;
 
-use paranoid_ui_base::{Canvas, Color, Edges, Image, Point, Rect, Size};
+use paranoid_ui_base::{Canvas, Color, Edges, Point, Rect};
 use paranoid_ui_text::{ELLIPSIS, Font};
 
 use crate::entry::Line;
 use crate::fonts::Fonts;
 use crate::host::Attention;
 use crate::host::Held;
+use crate::icons::{ButtonIcon, Shown};
 use crate::layout::{icon_gap, title_size};
 use crate::theme::Theme;
 use crate::tree::{Raw, Tree};
@@ -220,7 +220,7 @@ fn paragraph(canvas: &mut Canvas, font: &mut Font, rect: Rect, lines: &[String],
 struct Face<'a> {
     text: &'a str,
     letter: Option<char>,
-    icon: &'a Option<Arc<Image>>,
+    icon: &'a ButtonIcon,
 }
 
 /// A push button, or a toggle that looks like one.
@@ -242,16 +242,21 @@ fn push(
         canvas.bevel(rect, line);
     }
     canvas.thick_bevel(rect.inset(edge), edges, theme.bevel);
+    let size = icon.size(fonts);
     let font = if look.enabled { &mut fonts.bold } else { &mut fonts.italic };
-    let size = icon.as_ref().map_or_else(Size::default, |icon| icon.size());
     let width = font.width(text);
     let before = size.w().saturating_add(icon_gap(size.w(), width, theme));
     let left = rect.center(before.saturating_add(width));
     let (x, y) = (left.saturating_add(before), rect.middle(font.line_height()));
     canvas.clipped(rect.inset(theme.bevel.into()), |canvas| {
-        if let Some(icon) = icon {
-            let alpha = if look.enabled { u8::MAX } else { theme.disabled_alpha };
-            canvas.image(left, rect.middle(size.h()), icon, alpha);
+        let top = rect.middle(size.h());
+        match &icon.0 {
+            Shown::Nothing => {}
+            Shown::Picture(picture) => {
+                let alpha = if look.enabled { u8::MAX } else { theme.disabled_alpha };
+                canvas.image(left, top, picture, alpha);
+            }
+            Shown::Icon(icon) => icon.draw(canvas, Point::new(left, top), size.h(), ink),
         }
         font.draw(canvas, x, y, text, ink);
         if let Some(letter) = letter {

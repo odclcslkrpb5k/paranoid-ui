@@ -12,8 +12,9 @@ use std::thread;
 use std::time::Duration;
 
 use paranoid_ui::{
-    App, Buffer, Buffers, Button, FilmNews, Id, Key, Label, MouseButton, Options, Panel, Program,
-    Proxy, Row, Showing, Shuttle, Shuttling, Size, Surface, Time, UiError, Window, WindowId, run,
+    App, Buffer, Buffers, Button, FilmNews, Icon, Id, Key, Label, MouseButton, Options, Panel,
+    Program, Proxy, Row, Showing, Shuttle, Shuttling, Size, Surface, Time, UiError, Window,
+    WindowId, run,
 };
 
 /// How large the pictures are: enough to see, and quickly drawn.
@@ -44,6 +45,7 @@ struct Player {
     surface: Id<Surface<Message>>,
     shuttle: Id<Shuttle<Message>>,
     controls: Id<Panel>,
+    pause: Id<Button<Message>>,
     painter: Sender<(Buffer, i64)>,
     free: Vec<Buffer>,
     /// The picture to be drawn next.
@@ -54,6 +56,11 @@ struct Player {
 }
 
 impl Player {
+    /// What a press on the button would do.
+    const fn sign(&self) -> Icon {
+        if self.is_paused { Icon::Play } else { Icon::Pause }
+    }
+
     /// Has the next picture drawn, if there is a buffer for it.
     fn go_on(&mut self) {
         if !self.is_paused
@@ -127,12 +134,14 @@ impl App for Player {
             Message::Rest(is_hidden) => ui.set_visible(self.controls, !is_hidden)?,
             Message::Pause => {
                 self.is_paused = !self.is_paused;
+                ui.set_icon(self.pause, self.sign())?;
                 self.go_on();
             }
             Message::Fullscreen => ui.set_fullscreen(!ui.is_fullscreen()),
             Message::Twice => {
                 ui.set_fullscreen(!ui.is_fullscreen());
                 self.is_paused = !self.is_paused;
+                ui.set_icon(self.pause, self.sign())?;
                 self.go_on();
             }
             Message::End => {
@@ -179,7 +188,8 @@ fn start(program: &mut Program<Message>, buffers: &Buffers) -> Result<Player, Ui
         let surface = ui.add_expanding(ui.root(), surface)?;
         let controls = ui.add(surface, Panel::raised())?;
         let row = ui.add(controls, Row::new())?;
-        ui.add(row, Button::new("Stop", Message::Pause))?;
+        let pause = ui.add(row, Button::new("", Message::Pause).icon(Icon::Pause))?;
+        ui.set_tip(pause, "Stop or go on (Space)")?;
         let shuttle = Shuttle::new(LENGTH).on_move(Message::Shuttle);
         let shuttle = ui.add_view(row, shuttle, Size::new(100, 0))?;
         ui.add(row, Label::new("No film"))?;
@@ -189,9 +199,9 @@ fn start(program: &mut Program<Message>, buffers: &Buffers) -> Result<Player, Ui
             is_pause.or_else(|| (key == Key::Char('f')).then_some(Message::Fullscreen))
         });
         ui.hide_pointer(REST, |is_hidden| Some(Message::Rest(is_hidden)));
-        Ok((surface, shuttle, controls))
+        Ok((surface, shuttle, controls, pause))
     })?;
-    let (window, (surface, shuttle, controls)) = opened.ok_or(UiError::Gone)?;
+    let (window, (surface, shuttle, controls, pause)) = opened.ok_or(UiError::Gone)?;
     let (painter, orders) = channel();
     let (proxy, buffers) = (program.proxy(), buffers.clone());
     drop(thread::Builder::new().spawn(move || paint(&buffers, &orders, &proxy)));
@@ -207,6 +217,7 @@ fn start(program: &mut Program<Message>, buffers: &Buffers) -> Result<Player, Ui
         surface,
         shuttle,
         controls,
+        pause,
         painter,
         free: Buffer::ALL.to_vec(),
         next: 0,

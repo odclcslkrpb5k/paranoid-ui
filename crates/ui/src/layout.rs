@@ -1,8 +1,9 @@
 //! Where everything goes: natural sizes from the leaves up, then rectangles from the root down.
 
-use paranoid_ui_base::{Image, Rect, Size};
+use paranoid_ui_base::{Rect, Size};
 
 use crate::fonts::Fonts;
+use crate::icons::ButtonIcon;
 use crate::record::PROMPT;
 use crate::theme::Theme;
 use crate::tree::{Raw, Tree};
@@ -43,13 +44,16 @@ pub(crate) fn measure<M: 'static>(
             Size::new(least.w().max(over.w()), least.h().max(over.h()))
         }
         Kind::Button(button) => {
-            let size = push(&button.text, button.icon.as_deref(), fonts, theme);
+            let size = push(&button.text, &button.icon, fonts, theme);
             // Nothing moves when it begins to wait for a hotkey.
-            let prompt = button.recorder.as_ref().map(|_| push(PROMPT, None, fonts, theme));
+            let prompt = button
+                .recorder
+                .as_ref()
+                .map(|_| push(PROMPT, &ButtonIcon::default(), fonts, theme));
             Size::new(size.w().max(prompt.unwrap_or_default().w()), size.h())
         }
         Kind::Toggle(toggle) if toggle.style == ToggleStyle::Button => {
-            push(&toggle.text, toggle.icon.as_deref(), fonts, theme)
+            push(&toggle.text, &toggle.icon, fonts, theme)
         }
         Kind::Toggle(toggle) => {
             let text = fonts.regular.width(&toggle.text);
@@ -112,8 +116,8 @@ fn panel_edge(theme: &Theme, panel: &Panel) -> i32 {
 }
 
 /// The size of a push button.
-fn push(text: &str, icon: Option<&Image>, fonts: &mut Fonts, theme: &Theme) -> Size {
-    let icon = icon.map_or_else(Size::default, Image::size);
+fn push(text: &str, icon: &ButtonIcon, fonts: &mut Fonts, theme: &Theme) -> Size {
+    let icon = icon.size(fonts);
     let text = fonts.bold.width(text);
     let width = icon.w().saturating_add(icon_gap(icon.w(), text, theme)).saturating_add(text);
     let edge = i32::from(theme.padding).saturating_add(theme.bevel.into());

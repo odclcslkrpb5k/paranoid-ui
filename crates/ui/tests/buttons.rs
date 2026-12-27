@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use paranoid_ui::theme::CLASSIC;
 use paranoid_ui::{
-    App, Button, Canvas, Color, Column, Context, Desktop, Entry, Event, FontFiles, Fonts, Id,
+    App, Button, Canvas, Color, Column, Context, Desktop, Entry, Event, FontFiles, Fonts, Icon, Id,
     Image, Key, Label, Measure, Menu, MenuItem, Modifiers, MouseButton, Painter, Point, Pointer,
     Program, Rect, Response, Row, Size, TextSize, Toggle, Ui, UiError, View, ViewEvent, WindowId,
 };
@@ -93,6 +93,39 @@ fn a_button_has_a_picture_before_its_text_or_alone() {
     desk.ui.set_enabled(alone, false).unwrap();
     desk.rect(alone);
     assert_eq!(desk.red(), Rect::default(), "faded");
+}
+
+#[test]
+fn an_icon_has_the_ink_of_the_button_it_is_on() {
+    let mut desk = Desk::new();
+    let row = desk.ui.add(desk.ui.root(), Row::new()).unwrap();
+    let play = desk.ui.add(row, Button::new("", "").icon(Icon::Play)).unwrap();
+    let sound = desk.ui.add(row, Toggle::button("").icon(Icon::Sound)).unwrap();
+    let rect = desk.rect(play);
+    assert_eq!(rect.size(), Size::new(28, 28), "16 of its own");
+    // Within the triangle, and between the bars of the other sign.
+    let middle = |desk: &mut Desk| {
+        desk.rect(play);
+        desk.canvas.pixel(rect.x() + 6 + 8, rect.y() + 6 + 8)
+    };
+    assert_eq!(middle(&mut desk), Some(CLASSIC.text));
+    desk.ui.set_enabled(play, false).unwrap();
+    assert_eq!(middle(&mut desk), Some(CLASSIC.text_disabled));
+    desk.ui.set_enabled(play, true).unwrap();
+    desk.ui.set_icon(play, Icon::Pause).unwrap();
+    assert_eq!(middle(&mut desk), Some(CLASSIC.face));
+    assert_eq!(desk.rect(play), rect, "nothing moves");
+    desk.ui.set_on(sound, true).unwrap();
+    let rect = desk.rect(sound);
+    let ink = desk.canvas.pixel(rect.x() + 6 + 6, rect.y() + 6 + 8);
+    assert_eq!(ink, Some(CLASSIC.text_on_field));
+    // As large as the text is.
+    let fonts = Fonts::from_files(FILES, TextSize::pixels(26)).unwrap();
+    desk.ui = Ui::new(fonts).unwrap();
+    let large = desk.ui.add(desk.ui.root(), Column::new()).unwrap();
+    let row = desk.ui.add(large, Row::new()).unwrap();
+    let large = desk.ui.add(row, Button::new("", "").icon(Icon::Play)).unwrap();
+    assert!(desk.rect(large).w() >= 24 + 12);
 }
 
 #[test]

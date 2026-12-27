@@ -9,9 +9,10 @@ use std::process::{Command, ExitCode};
 
 use paranoid_ui::{
     Accept, Action, App, Button, Column, Dialog, DragEnd, Entry, FileAnswer, FileDialog, FileEvent,
-    FileRequest, Got, Grid, Id, Image, KeepAlive, Key, Label, Launch, LaunchToken, List, ListRow,
-    Menu, MenuItem, Offer, Options, Panel, Program, Progress, Rect, Row, Shuttle, Shuttling, Size,
-    Stills, TEXT, TabBar, TabId, Toggle, Tray, Ui, UiError, Want, Window, WindowId, run,
+    FileRequest, Got, Grid, Icon, Id, Image, KeepAlive, Key, Label, Launch, LaunchToken, List,
+    ListRow, Menu, MenuItem, Offer, Options, Panel, Program, Progress, Rect, Row, Shuttle,
+    Shuttling, Size, Stills, TEXT, TabBar, TabId, Toggle, Tray, Ui, UiError, Want, Window,
+    WindowId, run,
 };
 
 use rows::Rows;
@@ -480,6 +481,9 @@ fn build(ui: &mut Ui<Message>) -> Result<Handles, UiError> {
     ui.set_progress(some, 2, 5)?;
     ui.add(page, Progress::busy())?;
     let row = ui.add(page, Row::new())?;
+    let play = Button::new("", Message::Said("Nothing is played.")).icon(Icon::Play);
+    let play = ui.add(row, play)?;
+    ui.set_tip(play, "Play")?;
     let shuttle = Shuttle::new(DAY).steps(60, 3600).film_strip(Size::new(48, 27));
     let shuttle = shuttle.on_move(Message::Shuttle).on_stills(Message::Stills);
     let shuttle = ui.add_view(row, shuttle, Size::new(100, 0))?;

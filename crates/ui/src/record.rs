@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use paranoid_ui_base::Hotkey;
 
+use crate::icons::ButtonIcon;
 use crate::tree::{Id, Node, Raw, UiError};
 use crate::ui::Ui;
 use crate::widget::{Button, Kind};
@@ -55,7 +56,7 @@ impl<M> Button<M> {
             message: None,
             closes: false,
             letter: None,
-            icon: None,
+            icon: ButtonIcon::default(),
             recorder: Some(recorder),
         }
     }

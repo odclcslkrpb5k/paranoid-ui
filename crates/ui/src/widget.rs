@@ -10,6 +10,7 @@ use paranoid_ui_text::Font;
 use crate::entry::{Line, MAX_BYTES};
 use crate::fonts::Fonts;
 use crate::host::Host;
+use crate::icons::ButtonIcon;
 use crate::number::Number;
 use crate::record::Recorder;
 use crate::surface::Surface;
@@ -149,7 +150,7 @@ pub struct Button<M> {
     pub(crate) message: Option<M>,
     pub(crate) closes: bool,
     pub(crate) letter: Option<char>,
-    pub(crate) icon: Option<Arc<Image>>,
+    pub(crate) icon: ButtonIcon,
     pub(crate) recorder: Option<Recorder<M>>,
 }
 
@@ -161,15 +162,16 @@ impl<M> Button<M> {
             message: Some(message),
             closes: false,
             letter: None,
-            icon: None,
+            icon: ButtonIcon::default(),
             recorder: None,
         }
     }
 
-    /// A picture before the text, or alone if that is empty.
+    /// A picture before the text, or alone if that is empty: one of your own, or an `Icon` in the colour of the text.
+    /// Without text, give it a tip.
     #[must_use]
-    pub fn icon(mut self, icon: impl Into<Arc<Image>>) -> Self {
-        self.icon = Some(icon.into());
+    pub fn icon(mut self, icon: impl Into<ButtonIcon>) -> Self {
+        self.icon = icon.into();
         self
     }
 
@@ -202,19 +204,26 @@ pub struct Toggle<M> {
     pub(crate) on: bool,
     pub(crate) on_change: Option<OnToggle<M>>,
     pub(crate) letter: Option<char>,
-    pub(crate) icon: Option<Arc<Image>>,
+    pub(crate) icon: ButtonIcon,
 }
 
 impl<M> Toggle<M> {
     fn new(text: impl Into<String>, style: ToggleStyle) -> Self {
-        Self { text: text.into(), style, on: false, on_change: None, letter: None, icon: None }
+        Self {
+            text: text.into(),
+            style,
+            on: false,
+            on_change: None,
+            letter: None,
+            icon: ButtonIcon::default(),
+        }
     }
 
     /// A picture before the text, or alone if that is empty. A toggle shows it only if it looks like a
     /// button.
     #[must_use]
-    pub fn icon(mut self, icon: impl Into<Arc<Image>>) -> Self {
-        self.icon = Some(icon.into());
+    pub fn icon(mut self, icon: impl Into<ButtonIcon>) -> Self {
+        self.icon = icon.into();
         self
     }
 

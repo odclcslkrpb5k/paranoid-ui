@@ -15,6 +15,7 @@ use crate::drag::{Drag, Guest, Rule};
 use crate::entry::Outcome;
 use crate::fonts::{Fonts, SharedFonts};
 use crate::host::{Hold, Timer};
+use crate::icons::ButtonIcon;
 use crate::layout::{arrange, measure};
 use crate::menu::{Open, menu_of};
 use crate::number::Spin;
@@ -446,20 +447,20 @@ impl<M: Clone + 'static> Ui<M> {
         Ok(())
     }
 
-    /// Changes the picture of a button or toggle, or takes it away.
+    /// Changes the picture of a button or toggle: to another, to an `Icon`, or to `None`.
     ///
     /// # Errors
     /// When the widget was removed.
     pub fn set_icon<W: Pictured>(
         &mut self,
         id: Id<W>,
-        icon: Option<Arc<Image>>,
+        icon: impl Into<ButtonIcon>,
     ) -> Result<(), UiError> {
         let node = self.tree.get_mut(id.raw).ok_or(UiError::Gone)?;
         if let Kind::Button(Button { icon: shown, .. }) | Kind::Toggle(Toggle { icon: shown, .. }) =
             &mut node.kind
         {
-            *shown = icon;
+            *shown = icon.into();
         }
         self.touch();
         self.redraw(id.raw);

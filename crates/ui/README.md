@@ -112,7 +112,8 @@ fn main() -> Result<(), RunError> {
 - **Tables:** `Table` shows rows and columns of data that you keep, however many: headings to sort by, columns to drag wider,
   move and hide.
 - **Hints and notes:** `Entry::hint` shows in an empty field, and `Label::dim` steps back.
-- **Pictures in buttons:** `.icon(image)` and `ui.set_icon`, before the text or alone.
+- **Pictures in buttons:** `.icon(image)` and `ui.set_icon`, before the text or alone. `.icon(Icon::Play)` is one that the toolkit
+  draws, in the colour and size of the text: for play, pause, sound and the like. Give a button without text a tip.
 - **Menus on widgets:** `ui.on_menu(id, message)` tells of a right press or the Menu key on a widget,
   or on anything in a container. Then `ui.open_menu`.
 - **The desktop's settings:** `program.desktop()`, the names of the theme and the icon theme among them, and

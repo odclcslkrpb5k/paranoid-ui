@@ -109,6 +109,26 @@ impl OutlinePen for Outline {
     }
 }
 
+/// Polygons with whole pixels to a side of `square` in `side`: the mask, and where its left and top edges are. Y goes down, and
+/// polygons that go round the same way add up.
+#[must_use]
+pub fn shape(polygons: &[&[(f32, f32)]], side: i32, square: i32) -> (i32, i32, Mask) {
+    let small = |n: i32| u16::try_from(n).map_or(0.0, f32::from);
+    let scale = small(side) / small(square).max(1.0);
+    let mut outline = Outline::default();
+    for polygon in polygons {
+        let mut corners = polygon.iter().map(|&(x, y)| (x * scale, y * scale));
+        if let Some((x, y)) = corners.next() {
+            // As a font would say it, where y goes up.
+            outline.move_to(x, -y);
+            corners.for_each(|(x, y)| outline.line_to(x, -y));
+        }
+    }
+    outline.close();
+    let Drawn { left, top, mask } = outline.draw();
+    (left, top, mask)
+}
+
 fn between(a: Point, b: Point, t: f32) -> Point {
     ((b.0 - a.0).mul_add(t, a.0), (b.1 - a.1).mul_add(t, a.1))
 }
