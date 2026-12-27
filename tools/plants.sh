@@ -185,6 +185,7 @@ plant_touchpad_is_a_wheel() { sed -i 's/\[atoms.TAPPING, atoms.SYNAPTICS\]/[atom
 plant_slider_turns_the_film() { sed -i 's/let is_its_own = matches!(&node.kind, Kind::View(_) | Kind::Tabs(_))/let is_its_own = matches!(\&node.kind, Kind::Tabs(_))/' crates/ui/src/surface.rs; }
 plant_late_window_gets_no_keyboard() { sed -i 's/(self.last == 1 \&\& is_new(self.begun.elapsed()))/(self.last == 0 \&\& is_new(self.begun.elapsed()))/' "$program"; }
 plant_chinese_letter_by_letter() { sed -i 's/            self.learn_all(text);/            self.learn_all("");/' crates/text/src/font.rs; }
+plant_turn_changes_over() { sed -i 's/let before = self.turning.filter(goes_on);/let before = self.turning.filter(goes_on).filter(|_| at.x < 0);/' "$ui"; }
 plant_popup_keys_go_astray() { sed -i 's/let is_held = self.grab(id, Shared { mouse: true, keys: false })?;/let is_held = self.grab(id, Shared { mouse: true, keys: true })?;/' "$window"; }
 plant_window_stays_too_small() { sed -i 's/fixed.unwrap_or_else(|| now.max(min))/fixed.unwrap_or_else(|| now.max(now))/' "$window"; }
 plant_number_past_its_range() { sed -i 's/number.value = to.clamp(number.least, number.most);/number.value = to.clamp(number.least, number.most.max(9999));/' crates/ui/src/number.rs; }

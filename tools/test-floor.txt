@@ -43,7 +43,7 @@ paranoid-ui::rich 2
 paranoid-ui::select 8
 paranoid-ui::shuttle 12
 paranoid-ui::split 7
-paranoid-ui::surface 14
+paranoid-ui::surface 15
 paranoid-ui::table 18
 paranoid-ui::tabs 12
 paranoid-ui::tips 6

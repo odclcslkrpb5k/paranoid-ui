@@ -29,6 +29,10 @@ end before the call does: each is joined by hand, and what one does not bring ba
 panic gets out. What is asked of the X server for them are requests like all others
 (`x11rb`, below).
 
+When `paranoid-font` came in the place of `skrifa` (the same day), 158 entries came and 272 went. The new ones name two checks of the
+standard library, `panic_bounds_check` and `slice_index_fail`, below `Face::parse`. Its source has no index and no slice. In
+the list of its own release build neither is there: the compiler had found that they cannot fail, and left them out.
+
 ## What was found
 
 No line of ours was found that outside data can make panic. By kind:

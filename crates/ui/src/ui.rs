@@ -89,6 +89,18 @@ struct Click {
     count: u8,
 }
 
+/// A wheel that goes on with no longer a rest than this is still at the same thing. Firefox waits as long.
+const TURN: Duration = Duration::from_millis(1500);
+
+/// A wheel being turned, or fingers that scroll.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Turning {
+    raw: Raw,
+    /// Where the pointer was at the first step.
+    from: Point,
+    until: Duration,
+}
+
 /// The widgets of one window. `M` is the application's message type.
 #[expect(clippy::struct_excessive_bools, reason = "independent facts, not one state")]
 pub struct Ui<M> {
@@ -144,6 +156,8 @@ pub struct Ui<M> {
     title: Option<String>,
     /// Around everything, if it is not the theme's.
     margin: Option<u8>,
+    /// What a wheel is being turned over.
+    pub(crate) turning: Option<Turning>,
     /// What scrolls is fingers on a touchpad.
     pub(crate) by_fingers: bool,
     /// The key that types is held, and did so before.
@@ -243,6 +257,7 @@ impl<M: Clone + 'static> Ui<M> {
             on_frame: None,
             title: None,
             margin: None,
+            turning: None,
             by_fingers: false,
             is_repeat: false,
             on_no_hold: None,
@@ -1186,8 +1201,25 @@ impl<M: Clone + 'static> Ui<M> {
         }
     }
 
+    /// What a wheel is turned over. A turn stays with what had its first step, though something else comes under the
+    /// pointer meanwhile: controls that were hidden, or another part of what scrolls.
+    fn turned_over(&mut self, at: Point) -> Option<Raw> {
+        let far = self.habits.drag_threshold;
+        let goes_on = |turning: &Turning| {
+            let is_near = turning.from.x.abs_diff(at.x).max(turning.from.y.abs_diff(at.y)) <= far;
+            is_near && self.clock <= turning.until && self.tree.usable(turning.raw)
+        };
+        let before = self.turning.filter(goes_on);
+        let until = self.clock.saturating_add(TURN);
+        self.turning = match before {
+            Some(turning) => Some(Turning { until, ..turning }),
+            None => self.under(at).map(|raw| Turning { raw, from: at, until }),
+        };
+        self.turning.map(|turning| turning.raw)
+    }
+
     fn wheel(&mut self, at: Point, amount: i32, held: Modifiers, aside: bool) {
-        if let Some(raw) = self.under(at) {
+        if let Some(raw) = self.turned_over(at) {
             if self.is_tabs(raw) {
                 self.scroll_tabs(raw, amount.signum());
             }

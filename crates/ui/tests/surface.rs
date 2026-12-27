@@ -374,3 +374,42 @@ fn a_wheel_over_the_film_is_told_and_one_over_a_slider_is_not() {
     assert_eq!(turn(middle(button)), [wheel(120, false, false)], "a button has no use for it");
     assert_eq!(turn(middle(bar)), []);
 }
+
+#[test]
+fn a_turn_stays_with_what_it_began_on() {
+    let mut desk = Desk::new();
+    let slider = Shuttle::new(100).wheel(5).on_move(|_| Message::Control);
+    let slider = desk.ui.add_view(desk.surface, slider, Size::new(50, 0)).unwrap();
+    desk.ui.set_visible(slider, false).unwrap();
+    desk.ui.layout(SCREEN);
+    desk.ui.set_visible(slider, true).unwrap();
+    desk.ui.layout(SCREEN);
+    let place = desk.ui.rect(slider).unwrap();
+    let at = Point::new(place.x() + 100, place.y() + place.h() / 2);
+    let step = |desk: &mut Desk, at: Point| {
+        desk.ui.event(Event::Wheel(at, -120, PLAIN));
+        desk.ui.layout(SCREEN);
+        desk.ui.take_messages()
+    };
+    let film = [Message::Wheel { amount: -120, is_aside: false, by_fingers: false }];
+    let own = [Message::Control];
+    // The controls are hidden, and come with the first step.
+    desk.ui.set_visible(slider, false).unwrap();
+    desk.ui.layout(SCREEN);
+    assert_eq!(step(&mut desk, at), film);
+    desk.ui.set_visible(slider, true).unwrap();
+    desk.ui.layout(SCREEN);
+    for _ in 0..3 {
+        desk.ui.advance(std::time::Duration::from_millis(1400));
+        assert_eq!(step(&mut desk, Point::new(at.x + 2, at.y)), film, "a hand is not still");
+    }
+    // After a rest it is a new one, and so it is where the pointer has gone on.
+    desk.ui.advance(std::time::Duration::from_millis(1600));
+    assert_eq!(step(&mut desk, at), own);
+    assert_eq!(step(&mut desk, Point::new(at.x, 50)), film);
+    assert_eq!(step(&mut desk, at), own);
+    // What is gone has no more of it.
+    desk.ui.set_visible(slider, false).unwrap();
+    desk.ui.layout(SCREEN);
+    assert_eq!(step(&mut desk, at), film);
+}
