@@ -6,16 +6,21 @@ use std::borrow::Cow;
 use std::fmt;
 use std::ops::Range;
 
-use paranoid_ui_base::{Button, Color, Image, Key, Modifiers, Point, Pointer, Rect, Size};
+use paranoid_ui_base::{Image, Modifiers, Point, Pointer, Rect, Size};
 
 pub use self::columns::{ArrangedColumn, TableColumn};
 use self::columns::{Columns, Placed};
+use self::order::Order;
+pub use self::order::SortKey;
+pub use self::pager::{Pager, Pages, Paging};
 use self::picked::Picked;
-use crate::menu::{Menu, MenuItem};
-use crate::scrollbar::arrow;
 use crate::view::{Axis, Context, Measure, Painter, Response, Scroll, TextStyle, View, ViewEvent};
 
 mod columns;
+mod input;
+mod order;
+mod pager;
+mod paint;
 mod picked;
 
 /// Above and below what is in a row, and at both sides of what is in a cell.
@@ -51,6 +56,17 @@ pub trait TableData: 'static {
     /// Where the row with this key is now.
     fn find(&self, _key: u64) -> Option<usize> {
         None
+    }
+
+    /// What a table that sorts by itself goes by. Without this it is what the cell shows: its text, or its check mark.
+    /// Give a number where the text is one with a point, a unit or a sign, and a date as an integer.
+    fn sort_key(&self, row: usize, column: usize) -> SortKey<'_> {
+        let cell = self.cell(row, column);
+        match cell.check {
+            _ if !cell.text.is_empty() => SortKey::Text(cell.text),
+            Some(is_on) => SortKey::Integer(is_on.into()),
+            None => SortKey::Nothing,
+        }
     }
 }
 
@@ -138,6 +154,9 @@ enum Hand {
 
 /// Rows and columns with headings that stay when the rows scroll. The first row is selected at the start.
 ///
+/// A click on the heading of a column that `sorts` sorts the rows by it, and another click the other way round. That shows
+/// the rows in another order, and leaves the data as it is: every row number here is one of the data's.
+///
 /// ```
 /// use paranoid_ui::{Table, TableCell, TableColumn, TableData};
 ///
@@ -163,20 +182,30 @@ enum Hand {
 pub struct Table<D, M> {
     data: D,
     columns: Columns,
+    /// How the rows are sorted, if the table does that. What follows here counts places: the first row shown is in place 0,
+    /// whichever row of the data that is.
+    order: Option<Order>,
+    /// With pages: how many rows each has, and the one shown.
+    paging: Option<usize>,
+    page: usize,
     /// Where the keyboard is.
     selected: usize,
-    /// With `several`: all that are selected, and the row that Shift selects from.
+    /// The heading that has the keyboard instead, by its column.
+    at_heading: Option<usize>,
+    /// With `several`: all that are selected, and the place that Shift selects from.
     chosen: Option<(Picked, usize)>,
     position: i64,
     aside: i64,
     room: Size,
     line: i32,
     /// The height of a row, and the least that was asked for.
-    row: i32,
+    line_step: i32,
     least: i32,
     /// The height of the headings.
     head: i32,
-    /// By which column the application has sorted, and whether from the largest down.
+    /// The side of a check mark, as the theme has it.
+    mark: i32,
+    /// By which column the rows are sorted, and whether from the largest down.
     sorted: Option<(usize, bool)>,
     empty: String,
     on_select: Option<OnNumber<M>>,
@@ -185,9 +214,10 @@ pub struct Table<D, M> {
     on_turn: Option<OnNumber<M>>,
     on_arrange: Option<Box<dyn Fn() -> M>>,
     on_sight: Option<OnSight<M>>,
+    on_page: Option<OnNumber<M>>,
     told_sight: Range<usize>,
     hand: Option<Hand>,
-    /// The row last clicked on, and what it stood for.
+    /// The place last clicked on, and what was there.
     clicked: Option<(usize, Option<u64>)>,
     /// The data has changed since it was drawn: the first row that the user sees, and what those from there on stand for.
     seen: Option<(usize, Vec<Option<u64>>)>,
@@ -207,15 +237,20 @@ impl<D: TableData, M: 'static> Table<D, M> {
         Self {
             data,
             columns: Columns::new(columns),
+            order: None,
+            paging: None,
+            page: 0,
             selected: 0,
+            at_heading: None,
             chosen: None,
             position: 0,
             aside: 0,
             room: Size::default(),
             line: 0,
-            row: 0,
+            line_step: 0,
             least: 0,
             head: 0,
+            mark: 0,
             sorted: None,
             empty: String::new(),
             on_select: None,
@@ -224,6 +259,7 @@ impl<D: TableData, M: 'static> Table<D, M> {
             on_turn: None,
             on_arrange: None,
             on_sight: None,
+            on_page: None,
             told_sight: 0..0,
             hand: None,
             clicked: None,
@@ -268,11 +304,27 @@ impl<D: TableData, M: 'static> Table<D, M> {
         self
     }
 
-    /// The message at a click on the heading of a column that `sorts`. The table sorts nothing: it knows neither numbers
-    /// nor dates nor languages. Sort with `change`, and say so with `sorted_by`.
+    /// Has the application sort, for data that it does not have all of: a query, say. The message is for a click on the
+    /// heading of a column that `sorts`. Sort with `change`, and say so with `sort_by`.
     #[must_use]
     pub fn on_sort(mut self, message: impl Fn(usize) -> M + 'static) -> Self {
         self.on_sort = Some(Box::new(message));
+        self
+    }
+
+    /// Shows this many rows at a time, one page after another. `show_page` turns to another, and a `Pager` has the buttons
+    /// for it. For what people count in pages, such as results: a table without pages is as fast.
+    #[must_use]
+    pub fn pages_of(mut self, rows: usize) -> Self {
+        self.paging = Some(rows.max(1));
+        self
+    }
+
+    /// The message when the user has turned to another page by the keyboard: Page Down on the last row of one, and Page Up
+    /// on the first. It is for whatever shows the number.
+    #[must_use]
+    pub fn on_page(mut self, message: impl Fn(usize) -> M + 'static) -> Self {
+        self.on_page = Some(Box::new(message));
         self
     }
 
@@ -284,14 +336,16 @@ impl<D: TableData, M: 'static> Table<D, M> {
         self
     }
 
-    /// The message when the user has moved a column or changed its width, for `arrangement` to be kept.
+    /// The message when the user has moved a column, changed its width, or had the table sort, for `arrangement` and
+    /// `sorted` to be kept.
     #[must_use]
     pub fn on_arrange(mut self, message: impl Fn() -> M + 'static) -> Self {
         self.on_arrange = Some(Box::new(message));
         self
     }
 
-    /// The message when other rows came in sight, for data that has to be fetched first.
+    /// The message when other rows came in sight, for data that has to be fetched first. Not for a table that sorts by
+    /// itself, which has to have it all.
     #[must_use]
     pub fn on_sight(mut self, message: impl Fn(Range<usize>) -> M + 'static) -> Self {
         self.on_sight = Some(Box::new(message));
@@ -310,46 +364,89 @@ impl<D: TableData, M: 'static> Table<D, M> {
     pub fn change(&mut self, change: impl FnOnce(&mut D)) -> Response<M> {
         if self.seen.is_none() {
             let sight = self.in_sight();
-            let keys = sight.clone().map(|row| self.data.key(row)).collect();
+            let keys = sight.clone().map(|place| self.key_at(place)).collect();
             self.seen = Some((sight.start, keys));
         }
-        let key = |data: &D, row: usize| if row < data.rows() { data.key(row) } else { None };
-        let selected = key(&self.data, self.selected);
-        let has_keys = selected.is_some();
-        let chosen = self.chosen.as_ref().filter(|_| has_keys).map(|(picked, from)| {
-            let rows = picked.ranges().iter().cloned().flatten();
-            let keys: Vec<_> = rows.filter_map(|row| key(&self.data, row)).collect();
-            (keys, key(&self.data, *from))
+        let is_to_sort = self.sorted.is_some() && self.on_sort.is_none();
+        if self.order.is_none() && !is_to_sort && self.key_at(self.selected).is_none() {
+            // The places are the rows' numbers and stay so, and there is nothing else to go by.
+            change(&mut self.data);
+            if let Some((picked, _)) = &mut self.chosen {
+                picked.cut(self.data.rows());
+            }
+            return self.settle();
+        }
+        let of = |place: usize| self.row(place).map(|row| (row, self.data.key(row)));
+        let selected = of(self.selected);
+        let chosen = self.chosen.as_ref().map(|(picked, from)| {
+            let places = picked.ranges().iter().cloned().flatten();
+            (places.filter_map(of).collect::<Vec<_>>(), of(*from))
         });
         change(&mut self.data);
-        let end = self.data.rows();
-        let find = |key: u64| self.data.find(key).filter(|&row| row < end);
-        let go = |key: Option<u64>, old: usize| {
-            key.and_then(find).unwrap_or_else(|| old.min(end.saturating_sub(1)))
+        self.resort();
+        let find = |(row, key): (usize, Option<u64>)| {
+            self.place(key.map_or(Some(row), |key| self.data.find(key))?)
         };
-        let new = go(selected, self.selected);
-        if let Some((picked, from)) = &mut self.chosen {
-            if let Some((keys, from_key)) = chosen {
-                *picked = Picked::from_rows(keys.into_iter().filter_map(find).collect());
-                *from = go(from_key, *from);
-            } else {
-                picked.cut(end);
-                *from = go(None, *from);
-            }
+        // One that is gone leaves the keyboard where it was.
+        let new = selected.and_then(find).unwrap_or(self.selected);
+        let chosen = chosen.map(|(rows, from)| {
+            let picked = Picked::from_rows(rows.into_iter().filter_map(find).collect());
+            (picked, from.and_then(find).unwrap_or(new))
+        });
+        (self.selected, self.chosen) = (new, chosen);
+        self.settle()
+    }
+
+    /// Works out the order anew, if the table has one of its own.
+    fn resort(&mut self) {
+        let sorted = self.sorted.filter(|_| self.on_sort.is_none());
+        self.order = sorted.map(|(column, is_down)| Order::new(&self.data, column, is_down));
+    }
+
+    /// After other rows: nothing is left that points behind the last.
+    fn settle(&mut self) -> Response<M> {
+        let last = self.data.rows().saturating_sub(1);
+        self.selected = self.selected.min(last);
+        if let Some((_, from)) = &mut self.chosen {
+            *from = last.min(*from);
         }
-        self.selected = new;
+        self.page = self.page.min(self.pages().count().saturating_sub(1));
         Response::none().layout()
     }
 
-    /// Shows by which column the rows are sorted, and whether from the largest down.
-    pub fn sorted_by(&mut self, column: Option<(usize, bool)>) -> Response<M> {
+    /// Sorts by a column, from the largest down if that is said, or by none. With `on_sort` it only shows that the
+    /// application has done so.
+    pub fn sort_by(&mut self, column: Option<(usize, bool)>) -> Response<M> {
         self.sorted = column;
-        Response::none().redraw()
+        if self.on_sort.is_some() {
+            return Response::none().redraw();
+        }
+        self.change(|_| {})
     }
 
+    /// By which column the rows are sorted, and whether from the largest down.
     #[must_use]
     pub const fn sorted(&self) -> Option<(usize, bool)> {
         self.sorted
+    }
+
+    /// Which page is shown, and of how many. A table without pages is one page.
+    #[must_use]
+    pub fn pages(&self) -> Pages {
+        let rows = self.data.rows();
+        Pages::new(self.page, self.paging.unwrap_or(rows), rows)
+    }
+
+    /// Turns to a page, or to the last there is, and shows its first rows. What is selected stays so, and the next key goes
+    /// on from the page shown.
+    pub fn show_page(&mut self, page: usize) -> Response<M> {
+        let page = page.min(self.pages().count().saturating_sub(1));
+        if page == self.page {
+            return Response::none();
+        }
+        (self.page, self.position, self.is_to_reveal) = (page, 0, false);
+        self.hand = None;
+        Response::none().layout()
     }
 
     /// Shows a column that is hidden, or hides it. One is always left.
@@ -375,67 +472,112 @@ impl<D: TableData, M: 'static> Table<D, M> {
     /// The row where the keyboard is; nothing when there are no rows.
     #[must_use]
     pub fn selected(&self) -> Option<usize> {
-        (self.selected < self.data.rows()).then_some(self.selected)
+        self.row(self.selected)
     }
 
-    /// Every selected row, from the top, as ranges: of a million rows all may be.
+    /// Every selected row, on whatever page, as ranges in the order of the data: of a million rows all may be.
     #[must_use]
     pub fn chosen(&self) -> Vec<Range<usize>> {
-        match (&self.chosen, self.selected()) {
-            (Some((picked, _)), Some(_)) => picked.ranges().to_vec(),
-            (None, Some(row)) => Picked::between(row, row).ranges().to_vec(),
-            (_, None) => Vec::new(),
+        let Some((picked, _)) = &self.chosen else {
+            let rows = self.selected().into_iter().collect();
+            return Picked::from_rows(rows).ranges().to_vec();
+        };
+        if self.order.is_none() {
+            return picked.ranges().to_vec();
         }
+        let places = picked.ranges().iter().cloned().flatten();
+        Picked::from_rows(places.filter_map(|place| self.row(place)).collect()).ranges().to_vec()
     }
 
     /// Selects a row, or the last there is, and brings it in sight. Sends no message.
     pub fn select(&mut self, row: usize) -> Response<M> {
-        self.selected = row.min(self.data.rows().saturating_sub(1));
+        let row = row.min(self.data.rows().saturating_sub(1));
+        self.selected = self.place(row).unwrap_or(0);
         if let Some(chosen) = &mut self.chosen {
-            *chosen = (Picked::between(self.selected, self.selected), self.selected);
+            let end = self.selected.saturating_add(1).min(self.data.rows());
+            *chosen = (Picked::of(self.selected..end), self.selected);
         }
+        self.at_heading = None;
         self.is_to_reveal = true;
         Response::none().layout()
     }
 
-    fn is_chosen(&self, row: usize) -> bool {
-        self.chosen.as_ref().map_or(row == self.selected, |(picked, _)| picked.has(row))
+    fn is_chosen(&self, place: usize) -> bool {
+        self.chosen.as_ref().map_or(place == self.selected, |(picked, _)| picked.has(place))
     }
 }
 
 /// Where things are.
 impl<D: TableData, M: 'static> Table<D, M> {
+    /// The row of the data in a place.
+    fn row(&self, place: usize) -> Option<usize> {
+        match &self.order {
+            Some(order) => order.row(place),
+            None => (place < self.data.rows()).then_some(place),
+        }
+    }
+
+    /// The place that a row of the data has.
+    fn place(&self, row: usize) -> Option<usize> {
+        match &self.order {
+            Some(order) => order.place(row),
+            None => (row < self.data.rows()).then_some(row),
+        }
+    }
+
+    fn key_at(&self, place: usize) -> Option<u64> {
+        self.data.key(self.row(place)?)
+    }
+
+    fn cell_at(&self, place: usize, column: usize) -> TableCell<'_> {
+        self.row(place).map_or_else(TableCell::default, |row| self.data.cell(row, column))
+    }
+
+    /// The places on the page shown: all of them without pages.
+    fn window(&self) -> Range<usize> {
+        match self.paging {
+            Some(_) => self.pages().rows(),
+            None => 0..self.data.rows(),
+        }
+    }
+
     /// What the rows have, below the headings.
     fn body(&self) -> Rect {
         Rect::of(self.room).skip_top(self.head)
     }
 
     fn length(&self) -> i64 {
-        i64::try_from(self.data.rows()).unwrap_or(i64::MAX).saturating_mul(self.row.into())
+        i64::try_from(self.window().len()).unwrap_or(i64::MAX).saturating_mul(self.line_step.into())
     }
 
-    /// The row at this height in the view, or one past the last.
-    fn row_at(&self, y: i32) -> usize {
+    /// The place at this height in the view, or one past the last.
+    fn place_at(&self, y: i32) -> usize {
+        let window = self.window();
         let down = i64::from(y.saturating_sub(self.head)).max(0);
         let down = self.scroll().position.saturating_add(down);
-        let row = down.checked_div(self.row.into()).unwrap_or(0);
-        usize::try_from(row).unwrap_or(0).min(self.data.rows())
+        let line = down.checked_div(self.line_step.into()).unwrap_or(0);
+        window.start.saturating_add(usize::try_from(line).unwrap_or(0)).min(window.end)
     }
 
     fn in_sight(&self) -> Range<usize> {
         let body = self.body();
-        if body.is_empty() || self.row <= 0 {
+        if body.is_empty() || self.line_step <= 0 {
             return 0..0;
         }
-        let last = self.row_at(body.bottom().saturating_sub(1));
-        self.row_at(body.y())..last.saturating_add(1).min(self.data.rows())
+        let last = self.place_at(body.bottom().saturating_sub(1));
+        self.place_at(body.y())..last.saturating_add(1).min(self.window().end)
     }
 
-    /// Where a row is in the view, or far outside it.
-    fn place(&self, row: usize) -> Rect {
-        let top = i64::try_from(row).unwrap_or(i64::MAX).saturating_mul(self.row.into());
-        let y = small(top.saturating_sub(self.scroll().position)).saturating_add(self.head);
-        Rect::new(0, y, self.room.w(), self.row)
+    /// How far below the first of its page a place is.
+    fn top(&self, place: usize) -> i64 {
+        let of = |place: usize| i64::try_from(place).unwrap_or(i64::MAX);
+        of(place).saturating_sub(of(self.window().start)).saturating_mul(self.line_step.into())
+    }
+
+    /// Where a place is in the view, or far outside it.
+    fn rect(&self, place: usize) -> Rect {
+        let top = self.top(place).saturating_sub(self.scroll().position);
+        Rect::new(0, small(top).saturating_add(self.head), self.room.w(), self.line_step)
     }
 
     /// A distance from the left edge of the first column, for one in the view, and back.
@@ -451,9 +593,13 @@ impl<D: TableData, M: 'static> Table<D, M> {
         Rect::new(self.back(placed.left), 0, placed.width, self.head)
     }
 
+    /// Brings the selected row in sight, and its page before that.
     fn reveal(&mut self) {
-        let start = i64::try_from(self.selected).unwrap_or(0).saturating_mul(self.row.into());
-        let end = start.saturating_add(self.row.into());
+        if let Some(rows) = self.paging {
+            self.page = self.selected.checked_div(rows).unwrap_or(0);
+        }
+        let start = self.top(self.selected);
+        let end = start.saturating_add(self.line_step.into());
         let page = i64::from(self.body().h());
         self.position = self.position.max(end.saturating_sub(page)).min(start);
         self.position = self.scroll().position;
@@ -463,7 +609,7 @@ impl<D: TableData, M: 'static> Table<D, M> {
     fn sighted(&mut self, response: Response<M>) -> Response<M> {
         let sight = self.in_sight();
         match &self.on_sight {
-            Some(message) if sight != self.told_sight => {
+            Some(message) if self.order.is_none() && sight != self.told_sight => {
                 self.told_sight = sight.clone();
                 response.message(message(sight))
             }
@@ -472,7 +618,7 @@ impl<D: TableData, M: 'static> Table<D, M> {
     }
 
     /// Finds the widths of columns that have none, by what is in sight.
-    fn fit(&mut self, cx: &Context<'_>, text: &mut Measure<'_>) {
+    fn fit(&mut self, text: &mut Measure<'_>) {
         let to_fit = self.columns.to_fit();
         let sight = self.in_sight();
         for column in to_fit {
@@ -481,10 +627,9 @@ impl<D: TableData, M: 'static> Table<D, M> {
             let title = text.width(TextStyle::Regular, title).saturating_add(self.line);
             let grows = self.columns.get(column).is_some_and(|column| column.grows);
             let rows = if grows { 0 } else { FITTED };
-            let widths = sight.clone().take(rows).map(|row| {
-                let cell = self.data.cell(row, column);
-                let before = cell.before(cx.theme.indicator.into());
-                text.width(cell.style(), &cell.text).saturating_add(before)
+            let widths = sight.clone().take(rows).map(|place| {
+                let cell = self.cell_at(place, column);
+                text.width(cell.style(), &cell.text).saturating_add(cell.before(self.mark))
             });
             let width = widths.max().unwrap_or(0).max(title);
             // And one for the line at its right.
@@ -492,6 +637,22 @@ impl<D: TableData, M: 'static> Table<D, M> {
             self.columns.fit(column, width);
         }
     }
+
+    /// The part of a heading's room for its title: all but that for the arrow.
+    fn title_room(&self, placed: Placed) -> Rect {
+        let inside = room_in(self.heading(placed));
+        let is_sorted = self.sorted.is_some_and(|sorted| sorted.0 == placed.column);
+        let sign = if is_sorted { self.line.min(inside.w()) } else { 0 };
+        Rect::new(inside.x(), inside.y(), inside.w().saturating_sub(sign), inside.h())
+    }
+}
+
+/// The room for what is in a cell or a heading, which has this rectangle.
+fn room_in(rect: Rect) -> Rect {
+    // Not under the line at its right.
+    let around = ASIDE.saturating_mul(2).saturating_add(1);
+    let w = rect.w().saturating_sub(around).max(0);
+    Rect::new(rect.x().saturating_add(ASIDE), rect.y(), w, rect.h())
 }
 
 /// Where a turn of the wheel leads.
@@ -506,10 +667,10 @@ fn small(n: i64) -> i32 {
 
 impl<D: TableData, M: 'static> View<M> for Table<D, M> {
     fn layout(&mut self, cx: &Context<'_>, text: &mut Measure<'_>) -> Response<M> {
-        self.room = cx.size;
+        (self.room, self.mark) = (cx.size, cx.theme.indicator.into());
         self.line = text.line_height(TextStyle::Regular).max(text.line_height(TextStyle::Bold));
         let around = PADDING.saturating_mul(2);
-        self.row = self.line.saturating_add(around).max(self.least).max(1);
+        self.line_step = self.line.saturating_add(around).max(self.least).max(1);
         let edges = i32::from(cx.theme.bevel).saturating_mul(2);
         self.head = self.line.saturating_add(around).saturating_add(edges);
         self.seen = None;
@@ -518,7 +679,7 @@ impl<D: TableData, M: 'static> View<M> for Table<D, M> {
         }
         // Of a table without rows the widths are found once it has some.
         if self.data.rows() > 0 && !self.body().is_empty() {
-            self.fit(cx, text);
+            self.fit(text);
         }
         self.columns.place(self.room.w());
         self.sighted(Response::none())
@@ -529,7 +690,7 @@ impl<D: TableData, M: 'static> View<M> for Table<D, M> {
             axis: Axis::Vertical,
             length: self.length(),
             page: self.body().h().into(),
-            step: self.row.into(),
+            step: self.line_step.into(),
             position: self.position,
         };
         Scroll { position: scroll.clamp(self.position), ..scroll }
@@ -555,6 +716,23 @@ impl<D: TableData, M: 'static> View<M> for Table<D, M> {
         if is_border { Pointer::Sideways } else { Pointer::Arrow }
     }
 
+    /// The whole of a text that is cut.
+    fn tip_measured(&self, at: Point, text: &mut Measure<'_>) -> Option<(Rect, String)> {
+        let placed = self.columns.at(self.along(at.x)).filter(|_| self.hand.is_none())?;
+        if at.y < self.head {
+            let title = &self.columns.get(placed.column)?.title;
+            let is_cut = text.width(TextStyle::Regular, title) > self.title_room(placed).w();
+            return is_cut.then(|| (self.heading(placed), title.clone()));
+        }
+        let place = Some(self.place_at(at.y)).filter(|&place| place < self.window().end)?;
+        let row = self.rect(place);
+        let rect = Rect::new(self.back(placed.left), row.y(), placed.width, row.h());
+        let cell = self.cell_at(place, placed.column);
+        let room = room_in(rect).w().saturating_sub(cell.before(self.mark));
+        let is_cut = text.width(cell.style(), &cell.text) > room;
+        is_cut.then(|| (rect.intersect(self.body()), cell.text.into_owned()))
+    }
+
     fn event(&mut self, cx: &Context<'_>, event: ViewEvent) -> Response<M> {
         // The user goes on from where they are.
         self.is_to_reveal = false;
@@ -565,438 +743,5 @@ impl<D: TableData, M: 'static> View<M> for Table<D, M> {
         let body = self.body();
         painter.clipped(body, |painter| self.paint_rows(cx, painter));
         self.paint_headings(cx, painter);
-    }
-}
-
-/// What the user does.
-impl<D: TableData, M: 'static> Table<D, M> {
-    fn take(&mut self, cx: &Context<'_>, event: ViewEvent) -> Response<M> {
-        match event {
-            ViewEvent::Pressed { at, button: Button::Left, count, .. } if at.y < self.head => {
-                self.press_heading(at, count)
-            }
-            ViewEvent::Pressed { at, button: Button::Middle, .. } if at.y < self.head => {
-                Response::none()
-            }
-            ViewEvent::Pressed { at, button: Button::Right, .. } if at.y < self.head => {
-                self.heading_menu(at)
-            }
-            ViewEvent::Pressed { at, button, count, held } => self.press(at, button, count, held),
-            ViewEvent::Moved { at, .. } => self.moved(cx, at),
-            ViewEvent::Released { at, button: Button::Left } => self.released(at),
-            ViewEvent::Cancelled => self.cancelled(),
-            ViewEvent::Wheel { amount, .. } => self.scroll_to(wheeled(amount, self.scroll())),
-            ViewEvent::WheelAside { amount, .. } => {
-                self.scroll_aside_to(wheeled(amount, self.scroll_aside()))
-            }
-            ViewEvent::ScrollTo(position) => self.scroll_to(position),
-            ViewEvent::ScrollAsideTo(position) => self.scroll_aside_to(position),
-            // Enter held goes no further than the first.
-            ViewEvent::Key(Key::Enter, held) if held.types() && cx.is_repeat => Response::none(),
-            ViewEvent::Key(key, held) if held.types() => self.key(key, held),
-            ViewEvent::Key(Key::Char('a'), held) if held.ctrl && !held.alt => self.all(),
-            ViewEvent::Key(..) => Response::unused(),
-            ViewEvent::Focus(_) => Response::none().redraw(),
-            ViewEvent::Released { .. } | ViewEvent::Hover(_) | ViewEvent::Timer(_) => {
-                Response::none()
-            }
-        }
-    }
-
-    fn scroll_to(&mut self, position: i64) -> Response<M> {
-        self.position = position;
-        self.sighted(Response::none().redraw())
-    }
-
-    fn scroll_aside_to(&mut self, position: i64) -> Response<M> {
-        self.aside = position;
-        Response::none().redraw()
-    }
-
-    fn arranged(&self) -> Response<M> {
-        let response = Response::none().layout();
-        self.on_arrange.iter().fold(response, |response, message| response.message(message()))
-    }
-
-    fn press_heading(&mut self, at: Point, count: u8) -> Response<M> {
-        let along = self.along(at.x);
-        // A press without a release before it may be of a device that was unplugged.
-        self.hand = None;
-        if let Some(placed) = self.columns.border(along) {
-            let Placed { column, width, .. } = placed;
-            if count == 2 {
-                // As wide as it needs to be.
-                self.columns.drag(column, None);
-                return self.arranged();
-            }
-            let old = self.columns.width(column);
-            self.hand = Some(Hand::Border { column, from: along, width, old });
-            return Response::none().redraw();
-        }
-        let Some(Placed { column, .. }) = self.columns.at(along) else {
-            return Response::none().redraw();
-        };
-        self.hand = Some(Hand::Heading { column, from: at.x, is_on: true });
-        Response::none().redraw()
-    }
-
-    fn heading_menu(&self, at: Point) -> Response<M> {
-        let Some(message) = &self.on_turn else {
-            return Response::none();
-        };
-        let mut menu = Menu::new();
-        for ArrangedColumn { column, is_shown, .. } in self.columns.arrangement() {
-            let title = self.columns.get(column).map_or("", |column| &column.title);
-            // The last has to stay.
-            let can_turn = !is_shown || self.columns.placed().len() > 1;
-            menu =
-                menu.item(MenuItem::new(title, message(column)).check(is_shown).enabled(can_turn));
-        }
-        Response::none().menu(Rect::new(at.x, at.y, 1, 1), menu)
-    }
-
-    fn is_on_heading(&self, column: usize, at: Point) -> bool {
-        let is_it = |placed: Placed| placed.column == column;
-        (0..self.head).contains(&at.y) && self.columns.at(self.along(at.x)).is_some_and(is_it)
-    }
-
-    fn moved(&mut self, cx: &Context<'_>, at: Point) -> Response<M> {
-        match self.hand {
-            Some(Hand::Border { column, from, width, .. }) => {
-                let by = small(self.along(at.x).saturating_sub(from));
-                self.columns.drag(column, Some(width.saturating_add(by)));
-                Response::none().layout()
-            }
-            Some(Hand::Heading { column, from, .. })
-                if i64::from(at.x.abs_diff(from)) < i64::from(cx.drag_threshold)
-                    || self.columns.placed().len() < 2 =>
-            {
-                let is_on = self.is_on_heading(column, at);
-                self.hand = Some(Hand::Heading { column, from, is_on });
-                Response::none().redraw()
-            }
-            Some(Hand::Heading { column, .. } | Hand::Moving { column, .. }) => {
-                let slot = self.columns.slot(self.along(at.x));
-                self.hand = Some(Hand::Moving { column, slot });
-                Response::none().redraw()
-            }
-            None => Response::none(),
-        }
-    }
-
-    fn released(&mut self, at: Point) -> Response<M> {
-        match self.hand.take() {
-            Some(Hand::Border { width, column, .. }) => {
-                if self.columns.width(column) == Some(width) {
-                    Response::none()
-                } else {
-                    self.arranged()
-                }
-            }
-            Some(Hand::Moving { column, slot }) => {
-                if self.columns.bring(column, slot) {
-                    self.arranged()
-                } else {
-                    Response::none().redraw()
-                }
-            }
-            Some(Hand::Heading { column, .. }) => {
-                let response = Response::none().redraw();
-                // Let go elsewhere, it was not meant.
-                let is_there = self.is_on_heading(column, at);
-                let sorts = self.columns.get(column).is_some_and(|column| column.sorts);
-                match &self.on_sort {
-                    Some(message) if is_there && sorts => response.message(message(column)),
-                    _ => response,
-                }
-            }
-            None => Response::none(),
-        }
-    }
-
-    fn cancelled(&mut self) -> Response<M> {
-        if let Some(Hand::Border { column, old, .. }) = self.hand.take() {
-            self.columns.drag(column, old);
-        }
-        Response::none().layout()
-    }
-
-    fn press(&mut self, at: Point, button: Button, count: u8, held: Modifiers) -> Response<M> {
-        let row = self.row_at(at.y);
-        if row >= self.data.rows() || self.row <= 0 {
-            return Response::none();
-        }
-        let key = self.data.key(row);
-        // Of data that changed since, only what the user sees there was meant.
-        if let Some((first, keys)) = &self.seen {
-            let saw = row.checked_sub(*first).and_then(|at| keys.get(at)).copied().flatten();
-            if key.is_none() || saw != key {
-                return Response::none();
-            }
-        }
-        if button == Button::Right {
-            // The menu that follows is about what is selected.
-            return if self.is_chosen(row) {
-                Response::none()
-            } else {
-                self.choose(row, Modifiers::default())
-            };
-        }
-        if button != Button::Left {
-            return Response::none();
-        }
-        let before = self.clicked.replace((row, key));
-        let response = self.choose(row, held);
-        let is_same = before.is_some_and(|(old, old_key)| match (old_key, key) {
-            (Some(old), Some(new)) => old == new,
-            (None, _) | (_, None) => old == row,
-        });
-        let is_double = count == 2 && is_same && !held.ctrl && !held.shift;
-        if is_double { self.activate(response, held) } else { response }
-    }
-
-    fn activate(&self, response: Response<M>, held: Modifiers) -> Response<M> {
-        match (&self.on_activate, self.selected()) {
-            (Some(message), Some(row)) => response.message(message(row, held)),
-            _ => response,
-        }
-    }
-
-    /// Selects a row as Ctrl and Shift say, and sends the message if that changed anything.
-    fn choose(&mut self, row: usize, held: Modifiers) -> Response<M> {
-        let before = (self.selected, self.chosen.clone());
-        self.selected = row.min(self.data.rows().saturating_sub(1));
-        let row = self.selected;
-        if let Some((picked, from)) = &mut self.chosen {
-            if held.shift {
-                *picked = Picked::between(*from, row);
-            } else {
-                *from = row;
-                if held.ctrl {
-                    picked.turn(row);
-                } else {
-                    *picked = Picked::between(row, row);
-                }
-            }
-        }
-        self.reveal();
-        self.tell(&before)
-    }
-
-    fn tell(&mut self, before: &(usize, Option<(Picked, usize)>)) -> Response<M> {
-        let response = Response::none().redraw();
-        let response = match &self.on_select {
-            Some(message) if *before != (self.selected, self.chosen.clone()) => {
-                response.message(message(self.selected))
-            }
-            _ => response,
-        };
-        self.sighted(response)
-    }
-
-    fn all(&mut self) -> Response<M> {
-        let before = (self.selected, self.chosen.clone());
-        let rows = self.data.rows();
-        let Some((picked, _)) = &mut self.chosen else {
-            return Response::unused();
-        };
-        *picked = Picked::of(0..rows);
-        self.tell(&before)
-    }
-
-    fn key(&mut self, key: Key, held: Modifiers) -> Response<M> {
-        let page = self.body().h().checked_div(self.row).unwrap_or(1).max(1);
-        let page = usize::try_from(page).unwrap_or(1);
-        let to = if key == Key::Up {
-            self.selected.saturating_sub(1)
-        } else if key == Key::Down {
-            self.selected.saturating_add(1)
-        } else if key == Key::PageUp {
-            self.selected.saturating_sub(page)
-        } else if key == Key::PageDown {
-            self.selected.saturating_add(page)
-        } else if key == Key::Home {
-            0
-        } else if key == Key::End {
-            usize::MAX
-        } else if key == Key::Enter && self.on_activate.is_some() {
-            return self.activate(Response::none(), held);
-        } else if matches!(key, Key::Left | Key::Right) {
-            let scroll = self.scroll_aside();
-            let by = if key == Key::Left { STEP_ASIDE.saturating_neg() } else { STEP_ASIDE };
-            let to = scroll.clamp(scroll.position.saturating_add(by));
-            // Of no use where there is nothing at the side.
-            return if scroll.end() > 0 { self.scroll_aside_to(to) } else { Response::unused() };
-        } else {
-            return Response::unused();
-        };
-        self.choose(to, held)
-    }
-}
-
-/// How it looks.
-impl<D: TableData, M: 'static> Table<D, M> {
-    fn paint_rows(&self, cx: &Context<'_>, painter: &mut Painter<'_>) {
-        let (theme, exposed) = (cx.theme, painter.exposed());
-        if exposed.is_empty() {
-            return;
-        }
-        if self.data.rows() == 0 {
-            let width = painter.measure().width(TextStyle::Regular, &self.empty);
-            let body = self.body();
-            let at = Point::new(body.center(width), body.middle(self.line));
-            painter.text(at, TextStyle::Regular, &self.empty, theme.text_on_view);
-            return;
-        }
-        let first = self.row_at(exposed.y());
-        let end = self.row_at(exposed.bottom().saturating_sub(1)).saturating_add(1);
-        let (left, right) = (self.along(exposed.x()), self.along(exposed.right()));
-        let columns: Vec<Placed> = self.columns.within(left, right).collect();
-        for row in first..end.min(self.data.rows()) {
-            let place = self.place(row);
-            let (mut ink, mut behind) = (theme.text_on_view, theme.view);
-            if self.is_chosen(row) {
-                behind = if cx.focused { theme.selected } else { theme.selected_inactive };
-                ink = theme.text_on_selected;
-                painter.fill(place, behind);
-            }
-            for &placed in &columns {
-                let room = Rect::new(self.back(placed.left), place.y(), placed.width, self.row);
-                let is_right = self.columns.get(placed.column).is_some_and(|c| c.is_right);
-                let cell = self.data.cell(row, placed.column);
-                let ink = if cell.is_dim { ink.over(behind, 0xa0) } else { ink };
-                self.paint_cell(cx, painter, room, &cell, (is_right, ink));
-            }
-            if row == self.selected && cx.focus_visible {
-                painter.dotted(place, ink);
-            }
-        }
-        // Between the columns, down to the end of the rows.
-        let line = theme.text_on_view.over(theme.view, 0x30);
-        let bottom = self.place(self.data.rows()).y().min(exposed.bottom());
-        let height = bottom.saturating_sub(exposed.y());
-        for placed in columns {
-            let x = self.back(placed.right()).saturating_sub(1);
-            painter.fill(Rect::new(x, exposed.y(), 1, height.max(0)), line);
-        }
-    }
-
-    fn paint_cell(
-        &self,
-        cx: &Context<'_>,
-        painter: &mut Painter<'_>,
-        room: Rect,
-        cell: &TableCell<'_>,
-        (is_right, ink): (bool, Color),
-    ) {
-        let theme = cx.theme;
-        // Not under the line at its right.
-        let around = ASIDE.saturating_mul(2).saturating_add(1);
-        let w = room.w().saturating_sub(around).max(0);
-        let inside = Rect::new(room.x().saturating_add(ASIDE), room.y(), w, room.h());
-        let before = cell.before(theme.indicator.into());
-        let left = inside.w().saturating_sub(before).max(0);
-        let text = painter.measure().cut(cell.style(), &cell.text, left);
-        let width = painter.measure().width(cell.style(), &text);
-        let free = if is_right { left.saturating_sub(width).max(0) } else { 0 };
-        let mut x = inside.x().saturating_add(free);
-        if cell.check.is_some() || cell.picture.is_some() {
-            painter.clipped(inside, |painter| {
-                if let Some(is_on) = cell.check {
-                    let side = i32::from(theme.indicator);
-                    let mark = Rect::new(x, inside.middle(side), side, side);
-                    let fill = if is_on { theme.field } else { theme.face };
-                    let edges = if is_on { theme.sunken() } else { theme.raised() };
-                    painter.fill(mark, fill);
-                    painter.edge(mark, edges, theme.bevel);
-                    x = x.saturating_add(side).saturating_add(ASIDE);
-                }
-                if let Some(picture) = cell.picture {
-                    painter.image(Point::new(x, inside.middle(picture.size().h())), picture);
-                    x = x.saturating_add(picture.size().w()).saturating_add(ASIDE);
-                }
-            });
-        }
-        // A sign for what is left out may be wider than a very narrow column.
-        painter.clipped(inside, |painter| {
-            painter.text(Point::new(x, inside.middle(self.line)), cell.style(), &text, ink);
-        });
-    }
-
-    fn paint_headings(&self, cx: &Context<'_>, painter: &mut Painter<'_>) {
-        let theme = cx.theme;
-        let all = Rect::new(0, 0, self.room.w(), self.head);
-        if painter.exposed().intersect(all).is_empty() {
-            return;
-        }
-        painter.clipped(all, |painter| {
-            painter.fill(all, theme.face);
-            for &placed in self.columns.placed() {
-                let place = self.heading(placed);
-                if !place.intersect(painter.exposed()).is_empty() {
-                    self.paint_heading(cx, painter, placed, place);
-                }
-            }
-            // What is beside them is of the same kind, and has nothing to press.
-            let end = self.back(self.columns.length());
-            let rest = all.skip_left(end.max(0));
-            painter.edge(rest, theme.raised(), theme.bevel);
-            if let Some(Hand::Moving { slot, .. }) = self.hand {
-                let x = self.back(self.columns.line(slot)).min(self.room.w().saturating_sub(2));
-                painter.fill(Rect::new(x.max(0), 0, 2, self.head), theme.text);
-            }
-        });
-    }
-
-    fn paint_heading(
-        &self,
-        cx: &Context<'_>,
-        painter: &mut Painter<'_>,
-        placed: Placed,
-        place: Rect,
-    ) {
-        let theme = cx.theme;
-        let Some(column) = self.columns.get(placed.column) else {
-            return;
-        };
-        // One that can be pressed goes in, and only while the pointer is on it, as a button does.
-        let is_held = match self.hand {
-            Some(Hand::Heading { column, is_on, .. }) => column == placed.column && is_on,
-            Some(Hand::Moving { column, .. }) => column == placed.column,
-            Some(Hand::Border { .. }) | None => false,
-        };
-        let is_in = is_held && (column.sorts || matches!(self.hand, Some(Hand::Moving { .. })));
-        let (fill, edges, ink) = if is_in {
-            (theme.active, theme.sunken(), theme.text_on_active)
-        } else {
-            (theme.face, theme.raised(), theme.text)
-        };
-        painter.fill(place, fill);
-        painter.edge(place, edges, theme.bevel);
-        let w = place.w().saturating_sub(ASIDE.saturating_mul(2)).max(0);
-        let mut inside = Rect::new(place.x().saturating_add(ASIDE), place.y(), w, place.h());
-        if let Some((_, is_down)) = self.sorted.filter(|sorted| sorted.0 == placed.column) {
-            let side = self.line.min(inside.w());
-            let left = inside.w().saturating_sub(side);
-            let sign = inside.skip_left(left);
-            painter.arrow(sign, Axis::Vertical, is_down, ink);
-            inside = Rect::new(inside.x(), inside.y(), left, inside.h());
-        }
-        let text = painter.measure().cut(TextStyle::Regular, &column.title, inside.w());
-        let width = painter.measure().width(TextStyle::Regular, &text);
-        let free = if column.is_right { inside.w().saturating_sub(width).max(0) } else { 0 };
-        let at = Point::new(inside.x().saturating_add(free), inside.middle(self.line));
-        painter.clipped(inside, |painter| painter.text(at, TextStyle::Regular, &text, ink));
-    }
-}
-
-/// What a table draws and other views have no need of.
-impl Painter<'_> {
-    fn edge(&mut self, rect: Rect, edges: paranoid_ui_base::Edges, width: u8) {
-        self.canvas.thick_bevel(self.placed(rect), edges, width);
-    }
-
-    fn arrow(&mut self, rect: Rect, axis: Axis, forward: bool, ink: Color) {
-        arrow(self.canvas, self.placed(rect), axis, forward, ink);
     }
 }

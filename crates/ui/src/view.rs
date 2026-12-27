@@ -57,6 +57,11 @@ pub trait View<M>: Any {
         None
     }
 
+    /// The same for a view that has to measure for it: whether a text is cut, say. Without this it is `tip`.
+    fn tip_measured(&self, at: Point, _text: &mut Measure<'_>) -> Option<(Rect, String)> {
+        self.tip(at)
+    }
+
     /// Paints what meets `painter.exposed()`. The background is already there.
     fn paint(&self, cx: &Context<'_>, painter: &mut Painter<'_>);
 

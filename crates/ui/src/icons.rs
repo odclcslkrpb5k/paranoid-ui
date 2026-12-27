@@ -23,6 +23,9 @@ pub enum Icon {
     /// To the one before, and to the next: a triangle that runs into a bar.
     Previous,
     Next,
+    /// One step back, and on: `Previous` and `Next` without the bar.
+    Back,
+    Forward,
     /// A loudspeaker, and one that is silent.
     Sound,
     Muted,
@@ -50,6 +53,10 @@ const NEXT: &[&[Corner]] = &[
     &[(3.0, 3.0), (11.0, 8.0), (3.0, 13.0)],
     &[(11.0, 3.0), (13.0, 3.0), (13.0, 13.0), (11.0, 13.0)],
 ];
+
+/// The triangles of those two, in the middle.
+const BACK: &[&[Corner]] = &[&[(11.0, 3.0), (11.0, 13.0), (4.0, 8.0)]];
+const FORWARD: &[&[Corner]] = &[&[(5.0, 3.0), (12.0, 8.0), (5.0, 13.0)]];
 
 /// The loudspeaker without what comes out of it.
 const SPEAKER: &[Corner] =
@@ -112,6 +119,8 @@ impl Icon {
             Self::Stop => STOP,
             Self::Previous => PREVIOUS,
             Self::Next => NEXT,
+            Self::Back => BACK,
+            Self::Forward => FORWARD,
             Self::Sound => SOUND,
             Self::Muted => MUTED,
             Self::Fullscreen => FULLSCREEN,
@@ -188,12 +197,14 @@ impl From<Option<Arc<Image>>> for ButtonIcon {
 mod tests {
     use super::*;
 
-    const ALL: [Icon; 9] = [
+    const ALL: [Icon; 11] = [
         Icon::Play,
         Icon::Pause,
         Icon::Stop,
         Icon::Previous,
         Icon::Next,
+        Icon::Back,
+        Icon::Forward,
         Icon::Sound,
         Icon::Muted,
         Icon::Fullscreen,

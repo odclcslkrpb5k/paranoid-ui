@@ -171,7 +171,6 @@ Everything is drawn in the pixels of the screen, for some 100 to the inch. The o
 - The file dialogs mount drives (gvfs's service on the session's bus) and cannot let them go again. Phones are not among them. Bookmarks to
   other computers (`sftp://`) are kept and not shown. GNOME's switch for recent files, which it does not
   keep in `settings.ini`, is not followed. Previews are of pictures only.
-- A text that a table cuts is not shown whole anywhere, and the keyboard cannot reach a table's headings.
 - Pictures can be made smaller (`Image::fitted`), and no widget does it by itself.
 - The tray icon is X11's own kind (XEMBED; owner, 2026-12-22). Wayland will need the D-Bus kind, and
   the interface would do for both.

@@ -1,6 +1,8 @@
-//! The table of the gallery: the planets, sorted by a click on a heading.
+//! The table of the gallery: the planets, on two pages, sorted by a click on a heading.
 
-use paranoid_ui::{Id, Response, Size, Table, TableCell, TableColumn, TableData, Ui, UiError};
+use paranoid_ui::{
+    Id, Pager, Paging, Size, SortKey, Table, TableCell, TableColumn, TableData, Ui, UiError,
+};
 
 use crate::Message;
 
@@ -43,6 +45,20 @@ impl TableData for Planets {
         }
     }
 
+    fn sort_key(&self, row: usize, column: usize) -> SortKey<'_> {
+        let Some(&(number, name, diameter, day, moons, has_rings)) = self.0.get(row) else {
+            return SortKey::Nothing;
+        };
+        match column {
+            0 => SortKey::Text(name.into()),
+            1 => SortKey::Integer(diameter.into()),
+            2 => SortKey::Number(day),
+            3 => SortKey::Integer(moons.into()),
+            4 => SortKey::Integer(has_rings.into()),
+            _ => SortKey::Integer(i64::try_from(number).unwrap_or(i64::MAX)),
+        }
+    }
+
     fn key(&self, row: usize) -> Option<u64> {
         self.0.get(row).map(|planet| planet.0)
     }
@@ -55,8 +71,11 @@ impl TableData for Planets {
 /// What the user wants of the columns.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Wanted {
-    Sort(usize),
+    /// Show or hide a column.
     Turn(usize),
+    Page(Paging),
+    /// Another page is shown, by the keyboard.
+    Paged,
 }
 
 pub(crate) type PlanetTable = Table<Planets, Message>;
@@ -68,41 +87,24 @@ pub(crate) fn planets() -> (PlanetTable, Size) {
         TableColumn::new("Day, h").right().sorts(),
         TableColumn::new("Moons").right().sorts(),
         TableColumn::new("Rings").sorts(),
-        TableColumn::new("Place").grows(),
+        TableColumn::new("Place").grows().sorts(),
     ];
     let table = Table::new(columns, Planets(PLANETS.to_vec()))
         .several()
-        .on_sort(|column| Message::Table(Wanted::Sort(column)))
+        .pages_of(5)
+        .on_page(|_| Message::Table(Wanted::Paged))
         .on_turn_column(|column| Message::Table(Wanted::Turn(column)));
     (table, LEAST)
 }
 
 pub(crate) fn change(
     ui: &mut Ui<Message>,
-    table: Id<PlanetTable>,
+    (table, pager): (Id<PlanetTable>, Pager<Message>),
     wanted: Wanted,
 ) -> Result<(), UiError> {
-    ui.update_view(table, |table| match wanted {
-        Wanted::Turn(column) => table.turn_column(column),
-        Wanted::Sort(column) => sort(table, column),
-    })
-}
-
-/// By this column, and at the second click the other way round.
-fn sort(table: &mut PlanetTable, column: usize) -> Response<Message> {
-    let is_down = table.sorted() == Some((column, false));
-    // What this has to say is all in what `change` says.
-    let _arrow = table.sorted_by(Some((column, is_down)));
-    table.change(|Planets(planets)| {
-        planets.sort_by(|a, b| {
-            let order = match column {
-                0 => a.1.cmp(b.1),
-                1 => a.2.cmp(&b.2),
-                2 => a.3.total_cmp(&b.3),
-                3 => a.4.cmp(&b.4),
-                _ => a.5.cmp(&b.5),
-            };
-            if is_down { order.reverse() } else { order }
-        });
-    })
+    match wanted {
+        Wanted::Turn(column) => ui.update_view(table, |table| table.turn_column(column)),
+        Wanted::Page(what) => pager.turn(ui, table, what),
+        Wanted::Paged => pager.follow(ui, table),
+    }
 }

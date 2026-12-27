@@ -146,6 +146,14 @@ heading_left_pressed|tests|FAIL .*(a_heading_asks_for_sorting|partial_drawing_of
 volume_goes_the_wrong_way|tests|FAIL .*a_wheel_steps_if_it_may
 volume_as_long_as_the_window|tests|FAIL .*in_a_wide_row_it_is_no_longer
 icon_ignores_the_button|tests|FAIL .*an_icon_has_the_ink_of_the_button
+numbers_sorted_as_letters|tests|FAIL .*(texts_are_sorted_as_people_do|bytes_have_the_order)
+nothing_comes_first|tests|FAIL .*texts_are_sorted_as_people_do
+place_told_for_a_row|tests|FAIL .*a_table_sorts_by_itself
+unseen_page_selected|tests|FAIL .*a_page_has_so_many_rows
+unseen_row_opened|tests|FAIL .*a_page_has_so_many_rows
+pager_loses_the_keyboard|tests|FAIL .*a_pager_turns_the_pages_of_a_table
+whole_text_never_told|tests|FAIL .*a_text_that_is_cut_is_told
+headings_out_of_reach|tests|FAIL .*the_keyboard_reaches_the_headings
 popup_keys_go_astray|tests|FAIL .*a_popup_window_is_typed_in
 window_stays_too_small|tests|FAIL .*a_window_grows_when_its_widgets_need
 number_past_its_range|tests|FAIL .*(arrows_and_keys_step_a_number|no_typing_leads_out)

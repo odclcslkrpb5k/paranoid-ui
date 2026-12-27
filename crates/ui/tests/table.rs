@@ -5,8 +5,8 @@ use std::ops::Range;
 
 use paranoid_ui::theme::CLASSIC;
 use paranoid_ui::{
-    Canvas, Event, FontFiles, Fonts, Id, Image, Key, Modifiers, MouseButton, Point, Pointer, Rect,
-    Response, Size, Table, TableCell, TableColumn, TableData, TextSize, Ui,
+    Canvas, Event, FontFiles, Fonts, Id, Image, Key, Modifiers, MouseButton, Pager, Pages, Paging,
+    Point, Pointer, Rect, Response, Size, Table, TableCell, TableColumn, TableData, TextSize, Ui,
 };
 use proptest::prelude::*;
 
@@ -31,6 +31,7 @@ enum Message {
     Turn(usize),
     Arranged,
     Sight(Range<usize>),
+    Paged(usize),
 }
 
 /// Numbers in some order, which are their own keys if they are to have some.
@@ -317,7 +318,7 @@ fn a_heading_asks_for_sorting_and_shows_it() {
     desk.event(Event::Released(Point::new(20, 60), MouseButton::Left));
     let mut arrows = vec![before];
     for sorted in [Some((1, false)), Some((1, true)), Some((0, true))] {
-        desk.change(|table| table.sorted_by(sorted));
+        desk.change(|table| table.sort_by(sorted));
         assert_eq!(desk.view().sorted(), sorted);
         let now = desk.picture();
         assert!(!arrows.contains(&now));
@@ -469,6 +470,243 @@ fn columns_without_a_width_get_one_from_what_is_in_sight() {
     assert_eq!(late.columns(), few.columns());
 }
 
+/// The same table, which sorts by itself.
+fn own(rows: Vec<u64>, has_keys: bool) -> Numbered {
+    let columns = vec![
+        TableColumn::new("Name").width(150).sorts(),
+        TableColumn::new("Number").width(60).right().sorts(),
+        TableColumn::new("Even").width(100),
+    ];
+    Table::new(columns, numbers(rows, has_keys))
+        .on_select(Message::Selected)
+        .on_activate(|row, _| Message::Opened(row))
+        .on_arrange(|| Message::Arranged)
+}
+
+#[test]
+fn a_table_sorts_by_itself_and_speaks_of_the_rows_of_the_data() {
+    for has_keys in [true, false] {
+        let mut desk = Desk::new(own(vec![30, 4, 100, 20], has_keys).several());
+        // By the text, in which a number is one: 4, 20, 30, 100.
+        assert_eq!(desk.click(Desk::head(20), PLAIN, 0), [Message::Arranged]);
+        assert_eq!(desk.view().sorted(), Some((0, false)));
+        assert_eq!(desk.view().selected(), Some(0), "the thirty, as before");
+        desk.ui.layout(SCREEN);
+        assert_eq!(desk.click(Desk::row(0), PLAIN, 5000), [Message::Selected(1)], "the four");
+        assert_eq!(desk.click(Desk::row(2), SHIFT, 10_000), [Message::Selected(0)]);
+        assert_eq!(desk.view().chosen(), [0..2, 3..4]);
+        desk.click(Desk::head(20), PLAIN, 15_000);
+        assert_eq!(desk.view().sorted(), Some((0, true)));
+        assert_eq!(desk.view().chosen(), [0..2, 3..4], "the same three");
+        assert_eq!(desk.key(Key::Down, PLAIN), [Message::Selected(3)], "the twenty is below");
+        // One more, and it goes where it belongs.
+        desk.change(|table| table.change(|data| data.rows.push(25)));
+        assert_eq!(desk.key(Key::Up, PLAIN), [Message::Selected(4)]);
+        assert_eq!(desk.view().data().rows, [30, 4, 100, 20, 25], "the data is as it was");
+        desk.change(|table| table.select(2));
+        assert_eq!(desk.key(Key::Enter, PLAIN), [Message::Opened(2)]);
+        desk.change(|table| table.sort_by(None));
+        assert_eq!(desk.key(Key::Down, PLAIN), [Message::Selected(3)]);
+        // A column that does not sort.
+        desk.ui.layout(SCREEN);
+        assert_eq!(desk.click(Desk::head(250), PLAIN, 20_000), []);
+        assert_eq!(desk.view().sorted(), None);
+    }
+}
+
+#[test]
+fn a_page_has_so_many_rows_and_the_keyboard_turns_it() {
+    let table = own((0..23).collect(), true).several().pages_of(10).on_page(Message::Paged);
+    let mut desk = Desk::new(table);
+    let pages = |desk: &Desk| (desk.view().pages().page(), desk.view().pages().rows());
+    assert_eq!((pages(&desk), desk.view().pages().count()), ((0, 0..10), 3));
+    desk.key(Key::End, PLAIN);
+    assert_eq!(desk.view().selected(), Some(9));
+    assert_eq!(desk.key(Key::Down, PLAIN), [], "not over the edge by accident");
+    let told = desk.key(Key::PageDown, PLAIN);
+    assert_eq!(told, [Message::Selected(10), Message::Paged(1)]);
+    assert_eq!(desk.key(Key::PageUp, PLAIN), [Message::Selected(9), Message::Paged(0)]);
+    // Only what is there to be seen.
+    desk.key(Key::Char('a'), CTRL);
+    assert_eq!(desk.chosen(), (0..10).collect::<Vec<_>>());
+    desk.change(|table| table.show_page(99));
+    desk.ui.layout(SCREEN);
+    assert_eq!(pages(&desk), (2, 20..23));
+    assert_eq!(desk.chosen().len(), 10, "still selected");
+    assert_eq!(desk.key(Key::Enter, PLAIN), [], "but what is not seen is not opened");
+    assert_eq!(desk.key(Key::Down, PLAIN), [Message::Selected(20)], "from here on");
+    assert_eq!(desk.click(Desk::row(2), PLAIN, 0), [Message::Selected(22)]);
+    assert_eq!(desk.click(Desk::row(3), PLAIN, 5000), [], "there is no more");
+    desk.key(Key::Char('a'), CTRL);
+    assert_eq!(desk.chosen(), [20, 21, 22], "nor what is before it");
+    assert_eq!(
+        [desk.key(Key::PageDown, PLAIN), desk.key(Key::Home, PLAIN)].concat(),
+        [Message::Selected(22), Message::Selected(20)],
+        "there is no further page: only the last row is left of the three"
+    );
+    // The row is on another page then, and fewer rows have fewer pages.
+    desk.change(|table| table.select(3));
+    desk.ui.layout(SCREEN);
+    assert_eq!(pages(&desk), (0, 0..10));
+    desk.change(|table| table.show_page(2));
+    desk.change(|table| table.change(|data| data.rows.truncate(12)));
+    assert_eq!(pages(&desk), (1, 10..12));
+    desk.change(|table| table.change(|data| data.rows.clear()));
+    assert_eq!((pages(&desk), desk.view().pages().count()), ((0, 0..0), 1));
+}
+
+#[test]
+fn a_pager_turns_the_pages_of_a_table() {
+    let mut ui: Ui<Paging> =
+        Ui::new(Fonts::from_files(FILES, TextSize::pixels(13)).unwrap()).unwrap();
+    let columns = vec![TableColumn::new("Name")];
+    let table = Table::new(columns, numbers((0..95).collect(), true)).pages_of(10);
+    let table = ui.add_view(ui.root(), table, Size::new(100, 80)).unwrap();
+    let root = ui.root();
+    let pager = Pager::add(&mut ui, root, |what| what).unwrap();
+    pager.follow(&mut ui, table).unwrap();
+    let screen = Size::new(500, 300);
+    let press = |ui: &mut Ui<Paging>, key: Key| {
+        ui.event(Event::Key(key, PLAIN));
+        for what in ui.take_messages() {
+            pager.turn(ui, table, what).unwrap();
+        }
+        ui.layout(screen);
+        ui.view(table).unwrap().pages().page()
+    };
+    // The first two buttons lead nowhere yet, so Tab goes from the table to the number.
+    for _ in 0..2 {
+        press(&mut ui, Key::Tab);
+    }
+    for key in [Key::End, Key::Backspace, Key::Char('7')] {
+        assert_eq!(press(&mut ui, key), 0, "only at Enter");
+    }
+    assert_eq!(press(&mut ui, Key::Enter), 6);
+    press(&mut ui, Key::Tab);
+    assert_eq!(press(&mut ui, Key::Char(' ')), 7);
+    press(&mut ui, Key::Tab);
+    assert_eq!(press(&mut ui, Key::Char(' ')), 9);
+    // That button is off now, and the keyboard is at the number.
+    press(&mut ui, Key::End);
+    press(&mut ui, Key::Backspace);
+    press(&mut ui, Key::Backspace);
+    press(&mut ui, Key::Char('3'));
+    assert_eq!(press(&mut ui, Key::Enter), 2);
+}
+
+#[test]
+fn a_pager_asks_only_for_pages_there_are() {
+    let mut ui: Ui<Paging> =
+        Ui::new(Fonts::from_files(FILES, TextSize::pixels(13)).unwrap()).unwrap();
+    let root = ui.root();
+    let pager = Pager::add(&mut ui, root, |what| what).unwrap();
+    ui.layout(SCREEN);
+    let asked = |ui: &mut Ui<Paging>, pages: Pages| {
+        pager.show(ui, &pages).unwrap();
+        let all = [Paging::First, Paging::Previous, Paging::Next, Paging::Last, Paging::Typed];
+        all.map(|what| pager.asked(ui, what, &pages).unwrap())
+    };
+    assert_eq!(asked(&mut ui, Pages::new(3, 10, 95)), [0, 2, 4, 9, 3]);
+    assert_eq!(asked(&mut ui, Pages::new(9, 10, 95)), [0, 8, 9, 9, 9]);
+    assert_eq!(asked(&mut ui, Pages::new(5, 10, 0)), [0; 5]);
+    assert_eq!(asked(&mut ui, Pages::new(5, 0, 3)), [0, 1, 2, 2, 2], "one at least on each");
+    let type_text = |ui: &mut Ui<Paging>, text: &str| {
+        let fourth = Pages::new(3, 10, 95);
+        pager.show(ui, &fourth).unwrap();
+        ui.event(Event::Key(Key::Char('a'), CTRL));
+        for c in text.chars() {
+            ui.event(Event::Key(Key::Char(c), PLAIN));
+        }
+        pager.asked(ui, Paging::Typed, &fourth).unwrap()
+    };
+    // From the first button that is on to the number.
+    pager.show(&mut ui, &Pages::new(3, 10, 95)).unwrap();
+    for _ in 0..3 {
+        ui.event(Event::Key(Key::Tab, PLAIN));
+    }
+    let typed = ["1", "0", "10", "11", "99999999999999999999", "x", " 5 ", "-2"];
+    assert_eq!(typed.map(|text| type_text(&mut ui, text)), [0, 0, 9, 9, 9, 3, 4, 3]);
+}
+
+#[test]
+fn the_keyboard_reaches_the_headings() {
+    let mut desk = Desk::new(own((0..50).collect(), true).on_turn_column(Message::Turn));
+    let plain = desk.picture();
+    assert_eq!(desk.key(Key::Up, PLAIN), []);
+    assert_ne!(desk.picture(), plain, "it is to be seen there");
+    assert_eq!(desk.key(Key::Enter, PLAIN), [Message::Arranged]);
+    assert_eq!(desk.view().sorted(), Some((0, false)));
+    desk.ui.layout(SCREEN);
+    desk.key(Key::Right, PLAIN);
+    assert_eq!(desk.key(Key::Char(' '), PLAIN), [Message::Arranged]);
+    assert_eq!(desk.view().sorted(), Some((1, false)));
+    desk.ui.layout(SCREEN);
+    assert_eq!(desk.key(Key::Right, SHIFT), [Message::Arranged]);
+    assert_eq!(desk.columns(), [(0, 150), (1, 68), (2, 100)]);
+    desk.ui.layout(SCREEN);
+    assert_eq!(desk.key(Key::Right, CTRL), [Message::Arranged]);
+    desk.ui.layout(SCREEN);
+    assert_eq!(desk.key(Key::Right, CTRL), [], "it is the last");
+    assert_eq!(desk.key(Key::Left, CTRL), [Message::Arranged]);
+    desk.ui.layout(SCREEN);
+    assert_eq!(desk.key(Key::Left, CTRL), [Message::Arranged]);
+    desk.ui.layout(SCREEN);
+    assert_eq!(desk.columns(), [(1, 68), (0, 150), (2, 100)]);
+    desk.key(Key::Menu, PLAIN);
+    assert_eq!(desk.ui.popups().len(), 1);
+    desk.key(Key::Escape, PLAIN);
+    // Back to the rows, where Enter opens.
+    desk.key(Key::Down, PLAIN);
+    assert!(matches!(desk.key(Key::Enter, PLAIN)[..], [Message::Opened(_)]));
+    // Held, Up stops at the first row.
+    desk.key(Key::Home, PLAIN);
+    desk.key(Key::Down, PLAIN);
+    desk.event(Event::KeyRepeats);
+    desk.key(Key::Up, PLAIN);
+    desk.event(Event::KeyRepeats);
+    desk.key(Key::Up, PLAIN);
+    desk.event(Event::KeyDown(None));
+    assert!(matches!(desk.key(Key::Enter, PLAIN)[..], [Message::Opened(_)]));
+}
+
+#[test]
+fn a_text_that_is_cut_is_told_when_the_pointer_rests_on_it() {
+    let mut desk = Desk::new(table((0..50).collect(), true));
+    let tip = |desk: &mut Desk, at: Point| {
+        desk.event(Event::PointerLeft);
+        desk.event(Event::PointerMoved(at));
+        desk.ui.advance(std::time::Duration::from_secs(1));
+        desk.ui.popups().len()
+    };
+    let (long, short) = (Point::new(260, Desk::row(1).y), Desk::row(1));
+    assert_eq!([tip(&mut desk, long), tip(&mut desk, short)], [1, 0]);
+    assert_eq!(tip(&mut desk, Desk::head(20)), 0);
+    desk.drag(Desk::head(149), Desk::head(20), 0);
+    desk.ui.layout(SCREEN);
+    let narrow = Point::new(10, short.y);
+    assert_eq!([tip(&mut desk, narrow), tip(&mut desk, Desk::head(8))], [1, 1]);
+    let below = Point::new(20, SCREEN.h() - 3);
+    desk.change(|table| table.change(|data| data.rows.truncate(2)));
+    desk.ui.layout(SCREEN);
+    assert_eq!(tip(&mut desk, below), 0, "there is no row");
+}
+
+#[test]
+fn a_column_held_beyond_the_edge_scrolls_there() {
+    let columns = (0..4).map(|at| TableColumn::new(format!("Column {at}")).width(300));
+    let mut desk = Desk::new(Table::new(columns.collect(), numbers(vec![1], true)));
+    desk.event(Event::Pressed(Desk::head(20), MouseButton::Left, PLAIN, 0));
+    desk.event(Event::PointerMoved(Desk::head(200)));
+    desk.event(Event::PointerMoved(Point::new(SCREEN.w() + 30, 8)));
+    for _ in 0..60 {
+        desk.ui.advance(std::time::Duration::from_millis(60));
+    }
+    desk.event(Event::Released(Point::new(SCREEN.w() + 30, 8), MouseButton::Left));
+    let order: Vec<usize> = desk.columns().iter().map(|column| column.0).collect();
+    assert_eq!(order, [1, 2, 3, 0]);
+    assert_eq!(desk.ui.next_due(), None, "it has stopped");
+}
+
 #[derive(Clone, Copy, Debug)]
 enum Step {
     Event(Event),
@@ -476,6 +714,8 @@ enum Step {
     Fewer(usize),
     Turn(usize),
     Select(usize),
+    Sort(usize, bool),
+    Page(usize),
 }
 
 fn point() -> impl Strategy<Value = Point> {
@@ -488,7 +728,17 @@ fn step() -> impl Strategy<Value = Step> {
     let button =
         prop_oneof![Just(MouseButton::Left), Just(MouseButton::Left), Just(MouseButton::Right)];
     let held = prop_oneof![Just(PLAIN), Just(SHIFT), Just(CTRL)];
-    let keys = [Key::Up, Key::Down, Key::PageDown, Key::End, Key::Home, Key::Left, Key::Right];
+    let keys = [
+        Key::Up,
+        Key::Down,
+        Key::PageDown,
+        Key::End,
+        Key::Home,
+        Key::Left,
+        Key::Right,
+        Key::PageUp,
+        Key::Enter,
+    ];
     prop_oneof![
         4 => (point(), button, held.clone(), prop::sample::select(vec![0_u32, 300, 600]))
             .prop_map(|(at, button, held, time)| Step::Event(Event::Pressed(at, button, held, time))),
@@ -503,6 +753,8 @@ fn step() -> impl Strategy<Value = Step> {
         1 => (0..60_usize).prop_map(Step::Fewer),
         1 => (0..4_usize).prop_map(Step::Turn),
         1 => (0..80_usize).prop_map(Step::Select),
+        1 => (0..3_usize, any::<bool>()).prop_map(|(column, down)| Step::Sort(column, down)),
+        1 => (0..9_usize).prop_map(Step::Page),
     ]
 }
 
@@ -514,8 +766,14 @@ proptest! {
     fn partial_drawing_of_a_table_equals_drawing_everything(
         steps in prop::collection::vec(step(), 1..25),
         has_keys in any::<bool>(),
+        sorts in any::<bool>(),
+        page in prop::option::of(1..30_usize),
     ) {
-        let mut desk = Desk::new(table((0..60).collect(), has_keys).several());
+        let one = if sorts { own } else { table }((0..60).collect(), has_keys).several();
+        let mut desk = Desk::new(match page {
+            Some(rows) => one.pages_of(rows),
+            None => one,
+        });
         let mut canvas = Canvas::new(SCREEN).unwrap();
         desk.ui.paint(&mut canvas);
         for step in steps {
@@ -525,6 +783,10 @@ proptest! {
                 Step::Fewer(rows) => desk.change(|table| table.change(|data| data.rows.truncate(rows))),
                 Step::Turn(column) => desk.change(|table| table.turn_column(column)),
                 Step::Select(row) => desk.change(|table| table.select(row)),
+                Step::Sort(column, down) => {
+                    desk.change(|table| table.sort_by(Some((column, down))));
+                }
+                Step::Page(page) => desk.change(|table| table.show_page(page)),
             }
             desk.ui.layout(SCREEN);
             desk.ui.paint(&mut canvas);

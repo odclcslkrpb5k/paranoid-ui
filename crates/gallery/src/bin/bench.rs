@@ -44,7 +44,8 @@ impl TableData for Million {
     }
 
     fn cell(&self, row: usize, column: usize) -> TableCell<'_> {
-        format!("Cell {column} of {row}").into()
+        // In no order.
+        format!("Cell {column} of {}", row.wrapping_mul(7919) % 1_000_003).into()
     }
 }
 
@@ -68,6 +69,11 @@ fn scroll_a_table(fonts: Fonts) -> Result<(), Box<dyn std::error::Error>> {
         ui.paint(&mut canvas);
     }
     say(&format!("{FRAMES} frames of a table that scrolls by a page"), start);
+    let columns = vec![TableColumn::new("Text").sorts()];
+    let mut table: Table<Million, ()> = Table::new(columns, Million);
+    let start = Instant::now();
+    drop(table.sort_by(Some((0, true))));
+    say("sorting a million rows by their texts", start);
     Ok(())
 }
 

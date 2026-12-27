@@ -112,8 +112,11 @@ impl<M: 'static> Host<M> {
     }
 
     /// What the view has to say about a point of the window, and which part of the window it means.
-    pub(crate) fn tip(&self, at: Point) -> Option<(Rect, String)> {
-        let (part, text) = self.view.tip(self.local(at)).filter(|_| self.inside.contains(at))?;
+    pub(crate) fn tip(&self, at: Point, fonts: &mut Fonts) -> Option<(Rect, String)> {
+        if !self.inside.contains(at) {
+            return None;
+        }
+        let (part, text) = self.view.tip_measured(self.local(at), &mut Measure { fonts })?;
         let part = part.moved(self.inside.x(), self.inside.y()).intersect(self.inside);
         (!text.is_empty()).then_some((part, text))
     }

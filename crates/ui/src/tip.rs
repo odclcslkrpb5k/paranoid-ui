@@ -78,7 +78,7 @@ impl<M: Clone + 'static> Ui<M> {
                 return Some((Subject { part: Some(eye), ..subject }, eye, text));
             }
             if let Kind::View(host) = &node.kind
-                && let Some((part, text)) = host.tip(at)
+                && let Some((part, text)) = host.tip(at, &mut self.fonts.get())
             {
                 return Some((Subject { part: Some(part), ..subject }, part, text));
             }

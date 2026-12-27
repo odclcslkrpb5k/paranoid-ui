@@ -63,7 +63,9 @@ pub use program::{
 };
 pub use shuttle::{Shuttle, Shuttling, Stills};
 pub use surface::{FilmPlan, Showing, Surface};
-pub use table::{ArrangedColumn, Table, TableCell, TableColumn, TableData};
+pub use table::{
+    ArrangedColumn, Pager, Pages, Paging, SortKey, Table, TableCell, TableColumn, TableData,
+};
 pub use tabs::{TabBar, TabId};
 pub use theme::Theme;
 pub use tray::{Tray, TrayPlan};

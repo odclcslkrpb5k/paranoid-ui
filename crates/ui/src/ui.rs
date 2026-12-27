@@ -575,6 +575,10 @@ impl<M: Clone + 'static> Ui<M> {
         Ok(())
     }
 
+    pub(crate) fn has_focus<W>(&self, id: Id<W>) -> bool {
+        self.focus == Some(id.raw)
+    }
+
     /// Where a widget is in the window. Up to date after `layout`.
     ///
     /// # Errors

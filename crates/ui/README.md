@@ -110,7 +110,7 @@ fn main() -> Result<(), RunError> {
 - **Lists:** `List` is a ready `View`: rows with a text, something short at the right and room for a
   picture. Steer it from a search field with `ui.update_view(list, |list| list.step(1))`.
 - **Tables:** `Table` shows rows and columns of data that you keep, however many: headings to sort by, columns to drag wider,
-  move and hide.
+  move and hide, and pages if you want them. `Pager` turns those, or pages of anything else.
 - **Hints and notes:** `Entry::hint` shows in an empty field, and `Label::dim` steps back.
 - **Pictures in buttons:** `.icon(image)` and `ui.set_icon`, before the text or alone. `.icon(Icon::Play)` is one that the toolkit
   draws, in the colour and size of the text: for play, pause, sound and the like. Give a button without text a tip.

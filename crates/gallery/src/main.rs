@@ -10,7 +10,7 @@ use std::process::{Command, ExitCode};
 use paranoid_ui::{
     Accept, Action, App, Button, Column, Dialog, DragEnd, Entry, FileAnswer, FileDialog, FileEvent,
     FileRequest, Got, Grid, Icon, Id, Image, KeepAlive, Key, Label, Launch, LaunchToken, List,
-    ListRow, Menu, MenuItem, Offer, Options, Panel, Program, Progress, Rect, Row, Shuttle,
+    ListRow, Menu, MenuItem, Offer, Options, Pager, Panel, Program, Progress, Rect, Row, Shuttle,
     Shuttling, Size, Stills, TEXT, TabBar, TabId, Toggle, Tray, Ui, UiError, Want, Window,
     WindowId, run,
 };
@@ -49,7 +49,7 @@ enum Message {
     Shuttle(Shuttling),
     Stills(Stills),
     Fullscreen,
-    /// Sort the table, or turn a column of it on or off.
+    /// Turn a page of the table, or a column of it on or off.
     Table(Wanted),
     /// Start this program once more, and then with the token for it.
     NewProcess,
@@ -79,7 +79,7 @@ struct Handles {
     list: Id<Rows>,
     tabs: Id<TabBar<Message>>,
     shuttle: Id<Shuttle<Message>>,
-    table: Id<PlanetTable>,
+    table: (Id<PlanetTable>, Pager<Message>),
 }
 
 /// What happens to the popup window, which has colours to search in and choose from.
@@ -518,12 +518,18 @@ fn build(ui: &mut Ui<Message>) -> Result<Handles, UiError> {
     Ok(Handles { name, greet, status, details, list, tabs, shuttle, table })
 }
 
-fn add_table(ui: &mut Ui<Message>, tabs: Id<TabBar<Message>>) -> Result<Id<PlanetTable>, UiError> {
+fn add_table(
+    ui: &mut Ui<Message>,
+    tabs: Id<TabBar<Message>>,
+) -> Result<(Id<PlanetTable>, Pager<Message>), UiError> {
     let tab = ui.add_tab(tabs, "A table")?;
     let page = ui.add(ui.root(), Column::new())?;
     ui.set_tab_page(tabs, tab, page)?;
     let (table, least) = planets();
-    ui.add_view(page, table, least)
+    let table = ui.add_view(page, table, least)?;
+    let pager = Pager::add(ui, page, |what| Message::Table(Wanted::Page(what)))?;
+    pager.follow(ui, table)?;
+    Ok((table, pager))
 }
 
 /// The seconds of a day, which the shuttle goes along.

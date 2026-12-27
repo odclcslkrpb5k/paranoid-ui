@@ -1,6 +1,6 @@
 # The fewest tests each test binary may have (TS-8). Raise one when tests are added; the commit that
 # lowers one says why. A 0 records a binary with no tests of its own.
-paranoid-ui 70
+paranoid-ui 73
 paranoid-ui-base 8
 paranoid-ui-base::canvas 14
 paranoid-ui-gallery::bin/bench 0
@@ -41,7 +41,7 @@ paranoid-ui::rich 2
 paranoid-ui::select 8
 paranoid-ui::shuttle 12
 paranoid-ui::surface 6
-paranoid-ui::table 11
+paranoid-ui::table 18
 paranoid-ui::tabs 12
 paranoid-ui::tips 6
 paranoid-ui::tray 6

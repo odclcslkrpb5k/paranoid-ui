@@ -9,6 +9,7 @@ host=crates/ui/src/host.rs
 menu=crates/ui/src/menu.rs
 program=crates/ui/src/program.rs
 table=crates/ui/src/table.rs
+table_input=crates/ui/src/table/input.rs
 tabs=crates/ui/src/tabs.rs
 selection=crates/x11/src/selection.rs
 ui=crates/ui/src/ui.rs
@@ -144,15 +145,23 @@ plant_panel_changes_colour_unheard() { sed -i 's/        if ink != self.ink {/  
 plant_icon_drawn_over_the_last() { sed -i 's/connection.clear_area(false, window, 0, 0, 0, 0)/connection.clear_area(false, window, 0, 0, 1, 1)/' crates/x11/src/tray.rs; }
 plant_second_bar_takes_no_room() { sed -i 's/if is_below { thickness }/if is_below \&\& !is_beside { thickness }/' "$host"; }
 plant_wheel_to_the_side_goes_down() { sed -i 's/let is_aside = aside \&\& /let is_aside = !aside \&\& /' "$ui"; }
-plant_table_asks_for_every_cell() { sed -i 's/        for row in first..end.min(self.data.rows()) {/        for row in first..end.max(self.data.rows()) {/' "$table"; }
-plant_sorting_selects_another() { sed -i 's/let new = go(selected, self.selected);/let new = go(None, self.selected);/' "$table"; }
-plant_click_on_what_came_since() { sed -i 's/            if key.is_none() || saw != key {/            if key.is_none() || saw.is_none() {/' "$table"; }
-plant_double_click_opens_another() { sed -i 's/            (Some(old), Some(new)) => old == new,/            (Some(old), Some(new)) => old == new || row > 0,/' "$table"; }
-plant_border_dragged_untold() { sed -i 's/if self.columns.width(column) == Some(width) {/if self.columns.width(column).is_some() || width == 0 {/' "$table"; }
-plant_heading_left_pressed() { sed -i 's/                let is_on = self.is_on_heading(column, at);/                let is_on = self.is_on_heading(column, at) || from >= 0;/' "$table"; }
+plant_table_asks_for_every_cell() { sed -i 's/        for place in first..end.min(window.end) {/        for place in first..end.max(window.end) {/' crates/ui/src/table/paint.rs; }
+plant_sorting_selects_another() { sed -i 's/(self.selected, self.chosen) = (new, chosen);/(self.selected, self.chosen) = (new.min(self.selected), chosen);/' "$table"; }
+plant_click_on_what_came_since() { sed -i 's/            if key.is_none() || saw != key {/            if key.is_none() || saw.is_none() {/' "$table_input"; }
+plant_double_click_opens_another() { sed -i 's/            (Some(old), Some(new)) => old == new,/            (Some(old), Some(new)) => old == new || place > 0,/' "$table_input"; }
+plant_border_dragged_untold() { sed -i 's/if self.columns.width(column) == Some(width) {/if self.columns.width(column).is_some() || width == 0 {/' "$table_input"; }
+plant_heading_left_pressed() { sed -i 's/                let is_on = self.is_on_heading(column, at);/                let is_on = self.is_on_heading(column, at) || from >= 0;/' "$table_input"; }
 plant_volume_goes_the_wrong_way() { sed -i 's/i64::from(all \/ NOTCH).saturating_neg();/i64::from(all \/ NOTCH);/' crates/ui/src/shuttle.rs; }
 plant_volume_as_long_as_the_window() { sed -i 's/            let more = match node.most.filter(|_| across) {/            let more = match node.most.filter(|_| !across) {/' crates/ui/src/layout.rs; }
 plant_icon_ignores_the_button() { sed -i 's/Point::new(left, top), size.h(), ink),/Point::new(left, top), size.h(), theme.text),/' crates/ui/src/paint.rs; }
+plant_numbers_sorted_as_letters() { sed -i 's/            bytes.extend(u32::try_from(digits.len()).unwrap_or(u32::MAX).to_be_bytes());/            bytes.extend(0_u32.to_be_bytes());/' crates/ui/src/table/order.rs; }
+plant_nothing_comes_first() { sed -i 's/            (a, b) => a.is_none().cmp(&b.is_none()),/            (a, b) => b.is_none().cmp(\&a.is_none()),/' crates/ui/src/table/order.rs; }
+plant_place_told_for_a_row() { sed -i 's/            Some(order) => order.row(place),/            Some(order) => order.row(place).map(|_| place),/' "$table"; }
+plant_unseen_page_selected() { sed -i 's/        \*picked = Picked::of(window);/        *picked = Picked::of(0..window.end);/' "$table_input"; }
+plant_unseen_row_opened() { sed -i 's/let is_here = window.contains(&self.selected);/let is_here = window.end > self.selected;/' "$table_input"; }
+plant_pager_loses_the_keyboard() { sed -i 's/            if !on \&\& ui.has_focus(button) {/            if on \&\& ui.has_focus(button) {/' crates/ui/src/table/pager.rs; }
+plant_whole_text_never_told() { sed -i 's/        let is_cut = text.width(cell.style(), &cell.text) > room;/        let is_cut = text.width(cell.style(), \&cell.text) < room;/' "$table"; }
+plant_headings_out_of_reach() { sed -i 's/if cx.is_repeat { Response::none() } else { self.go_to_heading(0) }/if cx.is_repeat { self.go_to_heading(0) } else { Response::none() }/' "$table_input"; }
 plant_popup_keys_go_astray() { sed -i 's/let is_held = self.grab(id, Shared { mouse: true, keys: false })?;/let is_held = self.grab(id, Shared { mouse: true, keys: true })?;/' "$window"; }
 plant_window_stays_too_small() { sed -i 's/fixed.unwrap_or_else(|| now.max(min))/fixed.unwrap_or_else(|| now.max(now))/' "$window"; }
 plant_number_past_its_range() { sed -i 's/number.value = to.clamp(number.least, number.most);/number.value = to.clamp(number.least, number.most.max(9999));/' crates/ui/src/number.rs; }

@@ -54,17 +54,26 @@ screenful does. Its documentation has an example, and the gallery another.
 
 - **Change the data** with `table.change(|data| ...)`. With `key` and `find` what is selected stays so when rows come, go or
   are sorted, and a click counts for the row that the user saw: a table that changes every second is safe to click in.
-- **It sorts nothing.** `on_sort` says which heading was clicked. Sort in `change`, and show it with `sorted_by`.
+- **It sorts by itself.** A click on the heading of a column that `sorts` sorts by what its cells show, and the next click the
+  other way round. Texts are sorted as people do: "file 9" before "File 10". `TableData::sort_key` gives a number or a date
+  where the text will not do: "1.10", "-5", "896 MiB" beside "2 GiB". Rows without anything come last. The data stays as it is, and
+  all row numbers are the data's.
+- **Or the application sorts,** what it does not have all of: with `on_sort`, which says the column. It then shows that with `sort_by`.
+- **Pages:** `pages_of(100)` shows so many rows at a time, and a `Pager` has the buttons and the number for it. Page Down on the last row
+  goes on to the next page. Ctrl+A selects what is on the page, and what was selected on others stays so: `chosen` has all.
+  A table needs none to be fast. They are for what people count in pages, and for what comes from elsewhere in pages: `Pager`
+  works without a `Table` too, for that.
 - **Columns** are dragged wider at their right border, made to fit there by a double click, and moved by their headings.
   `on_turn_column` gives the headings a menu to hide some. `arrangement` is all of that to be kept, and `arrange` has it back.
 - **A column without a width** gets one from its title and the rows in sight, once. One that `grows` takes the room left over.
 - **Data that takes time** may give empty cells first: `on_sight` says which rows are wanted, and `change` brings them.
-- **All rows are as high,** in one line. A text that has no room is cut at its end.
-- **The keyboard** has what it has in a `List`, and Left and Right scroll to the side. It cannot reach the headings: offer sorting
-  in a menu too.
+- **All rows are as high,** in one line. A text that has no room is cut at its end, and shown whole when the pointer rests on it.
+- **The keyboard** has what it has in a `List`, and Left and Right scroll to the side. Up on the first row goes to the headings:
+  there Enter sorts, the arrows go to the others, with Shift they change the width and with Ctrl move the column, and the Menu key
+  opens the menu of columns. Down goes back.
 
 Measured with `bench` (2026-12-27, a shared machine): a screen of 2560x1440 with some 1,700 cells, all of them others at each step, takes
-6 ms to draw.
+6 ms to draw. Sorting a million rows by their texts takes 0.7 s, in which the window does nothing else.
 
 ## Layout and scrolling
 
@@ -170,6 +179,7 @@ painter.image(at, &read.image);
   button down, and again when a scroll, a layout or a release may have put something else under it. After
   `Hover(None)` it is elsewhere. While a button is down there is none, and while a menu is open neither: what
   the menu is about stays lit. Answer with a redraw of what changed, and with nothing if nothing did.
+- **`tip_measured`** is `tip` for a view that has to measure for it, such as whether a text is cut.
 - **`tip(point)`** gives a line of text about a part of the view, and that part: where a link leads. It is shown
   below the part once the pointer rests there. It needs no `hovers`.
 - **`cx.drag_threshold`** is how far the pointer moves before a press is a drag. `Response::drag`
