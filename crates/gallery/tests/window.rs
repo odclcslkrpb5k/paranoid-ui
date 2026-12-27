@@ -407,11 +407,17 @@ fn a_program_without_a_window_opens_one_for_a_worker_and_ends_with_it() {
     let time = numbers(&screen.x, late, "_NET_WM_USER_TIME");
     // 0 would keep it from the keyboard. Without any the window manager decides, as for one that opens at once.
     assert_eq!(time, [0_u32; 0], "the user has just started it, and waits for that window");
+    // But one more, which nobody waits for, is not to take it.
+    let later = wait_for("the other", || titled(&screen.x, screen.root, "Later").pop());
+    assert_eq!(numbers(&screen.x, later, "_NET_WM_USER_TIME"), [0], "nobody asked for it");
     let atom = |name: &[u8]| screen.x.intern_atom(false, name).unwrap().reply().unwrap().atom;
-    let data = [atom(b"WM_DELETE_WINDOW"), 0, 0, 0, 0];
-    let message = ClientMessageEvent::new(32, late, atom(b"WM_PROTOCOLS"), data);
-    screen.x.send_event(false, late, EventMask::NO_EVENT, message).unwrap();
-    screen.x.sync().unwrap();
+    for window in [late, later] {
+        assert!(program.try_wait().unwrap().is_none(), "it runs for as long as it has one");
+        let data = [atom(b"WM_DELETE_WINDOW"), 0, 0, 0, 0];
+        let message = ClientMessageEvent::new(32, window, atom(b"WM_PROTOCOLS"), data);
+        screen.x.send_event(false, window, EventMask::NO_EVENT, message).unwrap();
+        screen.x.sync().unwrap();
+    }
     let status = wait_for("the end", || program.try_wait().unwrap());
     assert!(status.success());
 }

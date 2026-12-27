@@ -1,5 +1,5 @@
-//! A program that starts without a window and opens one when a worker says so, for the tests. It
-//! ends once that window is closed.
+//! A program that starts without a window and opens two when a worker says so, for the tests. It
+//! ends once both are closed.
 
 use std::process::ExitCode;
 use std::thread;
@@ -42,8 +42,10 @@ impl App for Latecomer {
         _from: Option<WindowId>,
         Message::Done: Message,
     ) -> Result<(), UiError> {
-        program.open(Window::new("Late"), |ui| ui.add(ui.root(), Label::new("Done.")))?;
-        // The window keeps the program from here on.
+        for title in ["Late", "Later"] {
+            program.open(Window::new(title), |ui| ui.add(ui.root(), Label::new("Done.")))?;
+        }
+        // The windows keep the program from here on.
         self.0 = None;
         Ok(())
     }
