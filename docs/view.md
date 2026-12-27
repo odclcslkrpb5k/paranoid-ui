@@ -41,7 +41,7 @@ It is made for films (owner, 2026-12-26).
   does, and `set_position` does not take it out of the hand.
 - **Only what it moves over is drawn again.**
 - **For a volume:** `Shuttle::new(100).wheel(5)` goes up by 5 with a notch of the wheel. `set_position` sends no message, and the room
-  that `add_view` is told is the least it gets.
+  that `add_view` is told is the least it gets. `ui.limit_width(volume, 150)` keeps it short in a wide window.
 - **`film_strip(size)`** paints what it moves over with stills. The strip works out how many it has room for and asks for
   those, by the places they show: `on_stills`. They may come one by one, in any order and late. Until one is
   there, one from close by stands in, if there is any, and never one from further away.

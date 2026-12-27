@@ -236,6 +236,37 @@ fn visible<M>(tree: &Tree<M>, raw: Raw) -> Vec<Raw> {
         .map_or_else(Vec::new, |node| node.children.iter().copied().filter(shown).collect())
 }
 
+/// Shares out what is left over: as much for each, but for none more than it may have.
+fn shares(mut left_over: i32, more: &[i32]) -> Vec<i32> {
+    let mut shares: Vec<Option<i32>> = more.iter().map(|&more| (more == 0).then_some(0)).collect();
+    loop {
+        let takers = i32::try_from(shares.iter().filter(|share| share.is_none()).count());
+        let mut takers = takers.unwrap_or(i32::MAX);
+        let equal = left_over.checked_div(takers).unwrap_or(0);
+        let open = || more.iter().copied();
+        if shares.iter().zip(open()).any(|(share, more)| share.is_none() && more <= equal) {
+            // Those have all they may, and leave the rest to the others.
+            for (share, more) in shares.iter_mut().zip(open()) {
+                if share.is_none() && more <= equal {
+                    *share = Some(more);
+                    left_over = left_over.saturating_sub(more);
+                }
+            }
+            continue;
+        }
+        // The last one takes any odd pixels.
+        let last = |share: Option<i32>| {
+            share.unwrap_or_else(|| {
+                let share = left_over.checked_div(takers).unwrap_or(0);
+                left_over = left_over.saturating_sub(share);
+                takers = takers.saturating_sub(1);
+                share
+            })
+        };
+        return shares.into_iter().map(last).collect();
+    }
+}
+
 /// Gives `raw` its rectangle and places its children in it. Returns what has to be drawn again.
 pub(crate) fn arrange<M>(
     tree: &mut Tree<M>,
@@ -248,6 +279,8 @@ pub(crate) fn arrange<M>(
     let Some(node) = tree.get_mut(raw) else {
         return Rect::default();
     };
+    let width = node.most.map_or(rect.w(), |most| rect.w().min(most.max(node.natural.w())));
+    let rect = Rect::new(rect.x(), rect.y(), width, rect.h());
     let mut damage = Rect::default();
     if node.rect != rect {
         damage = node.rect.union(rect);
@@ -284,20 +317,24 @@ pub(crate) fn arrange<M>(
     let length = |size: Size| if across { size.w() } else { size.h() };
     let sizes: Vec<_> = children
         .iter()
-        .filter_map(|&raw| tree.get(raw).map(|node| (raw, length(node.natural), node.expand)))
+        .filter_map(|&raw| {
+            let node = tree.get(raw)?;
+            let wants = length(node.natural);
+            // How much more it may have.
+            let more = match node.most.filter(|_| across) {
+                _ if !node.expand => 0,
+                Some(most) => most.saturating_sub(wants).max(0),
+                None => i32::MAX,
+            };
+            Some((raw, wants, more))
+        })
         .collect();
     let wanted = sizes.iter().fold(gaps(spacing, sizes.len()), |sum, s| sum.saturating_add(s.1));
     let room = if across { inside.w() } else { inside.h() };
-    let mut left_over = room.saturating_sub(wanted).max(0);
-    let mut takers = i32::try_from(sizes.iter().filter(|s| s.2).count()).unwrap_or(i32::MAX);
+    let more: Vec<i32> = sizes.iter().map(|size| size.2).collect();
+    let shares = shares(room.saturating_sub(wanted).max(0), &more);
     let mut free = inside;
-    for (child, wants, expand) in sizes {
-        // Each taker gets an equal share of what is left, so the last one takes any odd pixels.
-        let share = if expand { left_over.checked_div(takers).unwrap_or(0) } else { 0 };
-        if expand {
-            left_over = left_over.saturating_sub(share);
-            takers = takers.saturating_sub(1);
-        }
+    for ((child, wants, _), share) in sizes.into_iter().zip(shares) {
         let given = wants.saturating_add(share);
         let place = if across {
             Rect::new(free.x(), free.y(), given.min(free.w()), free.h())
@@ -309,4 +346,35 @@ pub(crate) fn arrange<M>(
         free = if across { free.skip_left(used) } else { free.skip_top(used) };
     }
     damage
+}
+
+#[cfg(test)]
+mod tests {
+    use proptest::prelude::*;
+
+    use super::*;
+
+    #[test]
+    fn what_one_may_not_have_goes_to_the_others() {
+        const ANY: i32 = i32::MAX;
+        assert_eq!(shares(100, &[ANY, 0, ANY, ANY]), [33, 0, 33, 34]);
+        assert_eq!(shares(100, &[ANY, 10]), [90, 10]);
+        assert_eq!(shares(100, &[60, 10, ANY]), [45, 10, 45]);
+        assert_eq!(shares(100, &[20, 40]), [20, 40], "and nobody has the rest");
+        assert_eq!(shares(0, &[ANY, 5]), [0, 0]);
+        assert_eq!(shares(100, &[]), []);
+    }
+
+    proptest! {
+        #[test]
+        fn nobody_has_more_than_they_may_and_nothing_is_wasted(
+            left_over in 0..5000_i32,
+            more in prop::collection::vec(prop_oneof![0..300_i32, Just(i32::MAX)], 0..9),
+        ) {
+            let shares = shares(left_over, &more);
+            prop_assert!(shares.iter().zip(&more).all(|(share, more)| (0..=*more).contains(share)));
+            let all = more.iter().fold(0_i32, |sum, &more| sum.saturating_add(more));
+            prop_assert_eq!(shares.iter().sum::<i32>(), left_over.min(all));
+        }
+    }
 }

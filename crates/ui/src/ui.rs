@@ -537,6 +537,17 @@ impl<M: Clone + 'static> Ui<M> {
         Ok(())
     }
 
+    /// Gives a widget no more width than this, however much there is: what it leaves in a `Row` goes to the others that take
+    /// a share. It still gets what it needs. For a volume in a wide window, say.
+    ///
+    /// # Errors
+    /// When the widget was removed.
+    pub fn limit_width<W>(&mut self, id: Id<W>, most: i32) -> Result<(), UiError> {
+        self.tree.get_mut(id.raw).ok_or(UiError::Gone)?.most = Some(most);
+        self.touch();
+        Ok(())
+    }
+
     /// A widget and all it holds never take the keyboard, by a click or by Tab: it stays where it is, and with nobody
     /// every key goes to `on_key`. For the controls of a player, where Space is to pause whatever was clicked last.
     /// Their letters with Alt still work. Whoever uses no mouse needs a key of the program's own for each.

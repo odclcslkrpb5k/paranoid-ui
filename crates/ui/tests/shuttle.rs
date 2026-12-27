@@ -218,6 +218,26 @@ fn a_wheel_steps_if_it_may_and_up_is_more() {
 }
 
 #[test]
+fn in_a_wide_row_it_is_no_longer_than_it_may_be() {
+    let fonts = Fonts::from_files(FILES, TextSize::pixels(13)).unwrap();
+    let mut ui: Ui<Message> = Ui::new(fonts).unwrap();
+    let row = ui.add(ui.root(), paranoid_ui::Row::new()).unwrap();
+    let label = ui.add_expanding(row, paranoid_ui::Label::new("Film")).unwrap();
+    let volume = ui.add_view(row, Shuttle::new(100), Size::new(50, 0)).unwrap();
+    ui.limit_width(volume, 150).unwrap();
+    let least = ui.natural_size().w();
+    let mut widths = |w| {
+        ui.layout(Size::new(w, 40));
+        (ui.rect(label).unwrap().w(), ui.rect(volume).unwrap().w())
+    };
+    let (long, most) = widths(1834);
+    assert!(long > 1600 && most == 150, "{long} {most}");
+    let (_, narrow) = widths(180);
+    assert!((50..150).contains(&narrow), "{narrow}");
+    assert_eq!(widths(least).1, 50, "in the smallest window");
+}
+
+#[test]
 fn nothing_can_be_moved_along_nothing() {
     for end in [0, -5] {
         let mut desk = Desk::new(Shuttle::new(end).steps(1, 10));

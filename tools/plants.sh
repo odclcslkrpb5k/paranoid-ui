@@ -151,6 +151,7 @@ plant_double_click_opens_another() { sed -i 's/            (Some(old), Some(new)
 plant_border_dragged_untold() { sed -i 's/if self.columns.width(column) == Some(width) {/if self.columns.width(column).is_some() || width == 0 {/' "$table"; }
 plant_heading_left_pressed() { sed -i 's/                let is_on = self.is_on_heading(column, at);/                let is_on = self.is_on_heading(column, at) || from >= 0;/' "$table"; }
 plant_volume_goes_the_wrong_way() { sed -i 's/i64::from(all \/ NOTCH).saturating_neg();/i64::from(all \/ NOTCH);/' crates/ui/src/shuttle.rs; }
+plant_volume_as_long_as_the_window() { sed -i 's/            let more = match node.most.filter(|_| across) {/            let more = match node.most.filter(|_| !across) {/' crates/ui/src/layout.rs; }
 plant_popup_keys_go_astray() { sed -i 's/let is_held = self.grab(id, Shared { mouse: true, keys: false })?;/let is_held = self.grab(id, Shared { mouse: true, keys: true })?;/' "$window"; }
 plant_window_stays_too_small() { sed -i 's/fixed.unwrap_or_else(|| now.max(min))/fixed.unwrap_or_else(|| now.max(now))/' "$window"; }
 plant_number_past_its_range() { sed -i 's/number.value = to.clamp(number.least, number.most);/number.value = to.clamp(number.least, number.most.max(9999));/' crates/ui/src/number.rs; }

@@ -94,6 +94,8 @@ pub(crate) struct Node<M> {
     pub(crate) has_no_keyboard: bool,
     /// Takes a share of the room its container has left.
     pub(crate) expand: bool,
+    /// It is given no more width than this, unless it needs more.
+    pub(crate) most: Option<i32>,
     pub(crate) natural: Size,
     pub(crate) rect: Rect,
     /// What to show when the pointer rests on it.
@@ -150,6 +152,7 @@ impl<M> Tree<M> {
             visible: true,
             has_no_keyboard: false,
             expand,
+            most: None,
             natural: Size::default(),
             rect: Rect::default(),
             tip: String::new(),
