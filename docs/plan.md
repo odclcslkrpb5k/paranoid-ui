@@ -137,6 +137,20 @@ Answers to what Jackstay, a clipboard history, asked for its own move are in [ja
   Two panes with a bar between them that is dragged (`Split`). Drop-down lists: fixed, editable, to search in, fetched, and of
   several with chips. A tree, with columns or without. Both are in [view.md](view.md) too.
 
+## The queue
+
+In this order (owner, 2026-12-27). What a project needs meanwhile goes before it.
+
+1. **Arabic, Hebrew, Hindi and other scripts that need shaping, in text that is shown:** labels, lists, names of files, subtitles.
+   `paranoid-font` and `paranoid-unicode` in paranoid-codecs have the shaping and the bidirectional algorithm; what is to be done here is
+   to use them without making other text slower. With it a **fuzz target for fonts in the gate** (TS-16).
+2. **An editor for text of many lines** ([wishlist.md](wishlist.md)), with undo, finding and replacing, and a caret that works in both
+   directions. With it **input methods**, for Chinese and Japanese, in an `Entry` as well.
+3. **The spreadsheet's next parts:** selecting cells and ranges, then editing.
+4. **Charts,** and before them slanted lines with smooth edges.
+
+Not in it, and missing: an accessibility interface, which nobody has asked for and which gets harder to add with each widget.
+
 ## WebAssembly, a stretch goal
 
 A program made with this toolkit, in a browser. To be explored once the projects now moving to the toolkit have moved
