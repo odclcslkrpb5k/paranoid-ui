@@ -181,6 +181,8 @@ plant_picture_goes_over_new_letters() { sed -i 's/^        !is_in_the_way$/     
 plant_old_letters_stay() { sed -i 's/self.draw(connection, Some(&before.letters))/self.draw(connection, Some(\&self.room.letters.clone()))/' crates/x11/src/film.rs; }
 plant_compact_is_as_high() { sed -i 's/^    if is_compact {$/    if is_compact \&\& icon.w() > 99 {/' crates/ui/src/layout.rs; }
 plant_path_icon_has_no_room() { sed -i 's/width(label).saturating_add(icon.map_or(0, /width(label).max(icon.map_or(0, /' crates/ui/src/path_bar.rs; }
+plant_touchpad_is_a_wheel() { sed -i 's/\[atoms.TAPPING, atoms.SYNAPTICS\]/[atoms.SYNAPTICS, atoms.SYNAPTICS]/' crates/x11/src/display.rs; }
+plant_slider_turns_the_film() { sed -i 's/let is_its_own = matches!(&node.kind, Kind::View(_) | Kind::Tabs(_))/let is_its_own = matches!(\&node.kind, Kind::Tabs(_))/' crates/ui/src/surface.rs; }
 plant_popup_keys_go_astray() { sed -i 's/let is_held = self.grab(id, Shared { mouse: true, keys: false })?;/let is_held = self.grab(id, Shared { mouse: true, keys: true })?;/' "$window"; }
 plant_window_stays_too_small() { sed -i 's/fixed.unwrap_or_else(|| now.max(min))/fixed.unwrap_or_else(|| now.max(now))/' "$window"; }
 plant_number_past_its_range() { sed -i 's/number.value = to.clamp(number.least, number.most);/number.value = to.clamp(number.least, number.most.max(9999));/' crates/ui/src/number.rs; }

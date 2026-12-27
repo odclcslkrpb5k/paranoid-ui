@@ -443,6 +443,7 @@ impl<M: Clone + 'static> Ui<M> {
             | Event::Active(_)
             | Event::Fullscreen(_)
             | Event::NoHold
+            | Event::Fingers(_)
             | Event::PointerLeft => {}
             Event::Pressed(to, ..) => {
                 let is_inside =

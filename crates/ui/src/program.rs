@@ -821,6 +821,7 @@ impl<M: Clone + 'static> Program<M> {
             | Event::Resized(_)
             | Event::Exposed(_)
             | Event::Fullscreen(_)
+            | Event::Fingers(_)
             | Event::NoHold => {}
         }
         if let Some(ui) = self.window(id) {

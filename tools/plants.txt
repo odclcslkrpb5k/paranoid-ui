@@ -173,6 +173,8 @@ picture_goes_over_new_letters|tests|FAIL .*other_letters_wait_for_the_picture_un
 old_letters_stay|tests|FAIL .*letters_stay_over_every_picture_and_leave_nothing_behind
 compact_is_as_high|tests|FAIL .*a_compact_button_is_lower_and_otherwise_the_same
 path_icon_has_no_room|tests|FAIL .*a_part_may_have_an_icon_beside_its_label_or_alone
+touchpad_is_a_wheel|tests|FAIL .*a_touchpad_is_told_from_a_wheel_by_what_its_driver_says
+slider_turns_the_film|tests|FAIL .*a_wheel_over_the_film_is_told_and_one_over_a_slider_is_not
 popup_keys_go_astray|tests|FAIL .*a_popup_window_is_typed_in
 window_stays_too_small|tests|FAIL .*a_window_grows_when_its_widgets_need
 number_past_its_range|tests|FAIL .*(arrows_and_keys_step_a_number|no_typing_leads_out)

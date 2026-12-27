@@ -23,6 +23,7 @@ use crate::number::Spin;
 use crate::paint::{State, before, field_inside, paint, scroll};
 use crate::record::Recording;
 use crate::rest::Rest;
+use crate::surface::Turn;
 use crate::theme::{CLASSIC, Theme};
 use crate::tip::Tip;
 use crate::tree::{Id, Node, Raw, Tree, UiError};
@@ -143,6 +144,8 @@ pub struct Ui<M> {
     title: Option<String>,
     /// Around everything, if it is not the theme's.
     margin: Option<u8>,
+    /// What scrolls is fingers on a touchpad.
+    pub(crate) by_fingers: bool,
     /// The key that types is held, and did so before.
     pub(crate) is_repeat: bool,
     pub(crate) on_no_hold: Option<M>,
@@ -240,6 +243,7 @@ impl<M: Clone + 'static> Ui<M> {
             on_frame: None,
             title: None,
             margin: None,
+            by_fingers: false,
             is_repeat: false,
             on_no_hold: None,
             is_fullscreen: false,
@@ -822,6 +826,10 @@ impl<M: Clone + 'static> Ui<M> {
     /// Takes one event from the window.
     pub fn event(&mut self, event: Event) {
         self.rest_event(event);
+        if let Event::Fingers(is_so) = event {
+            self.by_fingers = is_so;
+            return;
+        }
         if self.key_news(event) {
             return;
         }
@@ -858,7 +866,7 @@ impl<M: Clone + 'static> Ui<M> {
             Event::Wheel(at, amount, held) => self.wheel(at, amount, held, held.shift),
             Event::WheelAside(at, amount, held) => self.wheel(at, amount, held, true),
             // The next `layout` is given the new size, and a key was seen to above.
-            Event::Resized(_) | Event::KeyDown(_) | Event::KeyRepeats => {}
+            Event::Resized(_) | Event::KeyDown(_) | Event::KeyRepeats | Event::Fingers(_) => {}
             Event::NoHold => match self.on_no_hold.take() {
                 Some(message) => self.messages.push(message),
                 // Nobody could use it.
@@ -963,7 +971,11 @@ impl<M: Clone + 'static> Ui<M> {
                 self.dismiss_menu();
                 return false;
             }
-            Event::Active(true) | Event::Resized(_) | Event::Exposed(_) | Event::Fullscreen(_) => {
+            Event::Active(true)
+            | Event::Resized(_)
+            | Event::Exposed(_)
+            | Event::Fullscreen(_)
+            | Event::Fingers(_) => {
                 return false;
             }
         }
@@ -1186,6 +1198,10 @@ impl<M: Clone + 'static> Ui<M> {
             let has_aside =
                 |node: &Node<M>| matches!(&node.kind, Kind::View(host) if host.has_aside());
             let is_aside = aside && self.tree.get(raw).is_some_and(has_aside);
+            self.turn_surface(
+                raw,
+                Turn { amount, is_aside: aside, by_fingers: self.by_fingers, held },
+            );
             let event = ViewEvent::Wheel { amount, held };
             let sideways = ViewEvent::WheelAside { amount, held };
             self.tell(raw, if is_aside { sideways } else { event });

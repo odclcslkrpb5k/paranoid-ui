@@ -4,7 +4,8 @@
 use paranoid_ui::theme::CLASSIC;
 use paranoid_ui::{
     Buffer, Buffers, Button, Canvas, Color, Event, FilmNews, FontFiles, Fonts, Id, Key, Modifiers,
-    MouseButton, Point, Rect, Room, Showing, Size, Subtitle, Surface, TextSize, Ui, UiError,
+    MouseButton, Point, Rect, Room, Showing, Shuttle, Size, Subtitle, Surface, TextSize, Turn, Ui,
+    UiError,
 };
 use proptest::prelude::*;
 
@@ -23,6 +24,7 @@ enum Message {
     Press(MouseButton, u8),
     Control,
     Key(Key),
+    Wheel { amount: i32, is_aside: bool, by_fingers: bool },
 }
 
 struct Desk {
@@ -38,6 +40,10 @@ impl Desk {
         ui.set_margin(0);
         let surface = Surface::new(&Buffers::new().unwrap()).least(Size::new(160, 90));
         let surface = surface.on_news(Message::Film);
+        let surface = surface.on_wheel(|turn| {
+            let Turn { amount, is_aside, by_fingers, .. } = turn;
+            (!turn.held.ctrl).then_some(Message::Wheel { amount, is_aside, by_fingers })
+        });
         let surface = surface.on_press(|button, count| Some(Message::Press(button, count)));
         let surface = ui.add_expanding(ui.root(), surface).unwrap();
         let control = ui.add(surface, Button::new("Stop", Message::Control)).unwrap();
@@ -335,4 +341,37 @@ fn a_text_made_to_be_slow_is_cut() {
     desk.letters(Size::new(3840, 2160));
     let spent = begun.elapsed();
     assert!(spent < std::time::Duration::from_secs(5), "{spent:?}");
+}
+
+#[test]
+fn a_wheel_over_the_film_is_told_and_one_over_a_slider_is_not() {
+    let mut desk = Desk::new();
+    let slider = desk.ui.add_view(desk.surface, Shuttle::new(100), Size::new(50, 0)).unwrap();
+    desk.ui.layout(SCREEN);
+    let wheel = |amount, is_aside, by_fingers| Message::Wheel { amount, is_aside, by_fingers };
+    let mut turn = |event: Event| {
+        desk.ui.event(event);
+        desk.ui.take_messages()
+    };
+    let film = Point::new(50, 50);
+    assert_eq!(turn(Event::Wheel(film, -120, PLAIN)), [wheel(-120, false, false)]);
+    let shift = Modifiers { shift: true, ..PLAIN };
+    assert_eq!(turn(Event::Wheel(film, 120, shift)), [wheel(120, true, false)]);
+    // Fingers: every little amount as it comes.
+    assert_eq!(turn(Event::Fingers(true)), []);
+    for by in [1, 3, -2] {
+        assert_eq!(turn(Event::WheelAside(film, by, PLAIN)), [wheel(by, true, true)]);
+    }
+    assert_eq!(turn(Event::Fingers(false)), []);
+    assert_eq!(turn(Event::Wheel(film, 15, PLAIN)), [wheel(15, false, false)], "a fine wheel");
+    let ctrl = Modifiers { ctrl: true, ..PLAIN };
+    assert_eq!(turn(Event::Wheel(film, 120, ctrl)), [], "the application wants none");
+    let middle = |rect: Rect| Point::new(rect.x() + rect.w() / 2, rect.y() + rect.h() / 2);
+    let (button, bar) = (desk.bar(), desk.ui.rect(slider).unwrap());
+    let mut turn = |at| {
+        desk.ui.event(Event::Wheel(at, 120, PLAIN));
+        desk.ui.take_messages()
+    };
+    assert_eq!(turn(middle(button)), [wheel(120, false, false)], "a button has no use for it");
+    assert_eq!(turn(middle(bar)), []);
 }

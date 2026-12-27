@@ -87,6 +87,9 @@ pub enum Event {
     /// two means anything.
     Pressed(Point, Button, Modifiers, u32),
     Released(Point, Button),
+    /// What scrolls from here on is fingers on a touchpad, or for `false` a wheel. It is told when that is news to the window,
+    /// before the first of them.
+    Fingers(bool),
     /// A turn of the wheel, in 120ths of a step, positive for further down.
     Wheel(Point, i32, Modifiers),
     /// The same to the side, positive for further right: a second wheel, one that tilts, or two fingers.

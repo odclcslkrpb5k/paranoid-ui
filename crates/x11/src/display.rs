@@ -21,7 +21,7 @@ use x11rb::protocol::shm::ConnectionExt as _;
 use x11rb::protocol::xfixes::ConnectionExt as _;
 use x11rb::protocol::xinput::{
     ConnectionExt as _, Device, EventMask as XiMask, GrabOwner, ModifierInfo, PointerEventFlags,
-    XIEventMask,
+    XIDeviceInfo, XIEventMask,
 };
 use x11rb::protocol::xproto::{
     Atom, AtomEnum, ChangeWindowAttributesAux, ClientMessageEvent, ConfigureWindowAux,
@@ -50,6 +50,9 @@ use crate::wheel::Wheels;
 x11rb::atom_manager! {
     Atoms: AtomsCookie {
         WM_PROTOCOLS,
+        // What the two drivers for touchpads say of one, and of no other device.
+        TAPPING: b"libinput Tapping Enabled",
+        SYNAPTICS: b"Synaptics Off",
         WM_DELETE_WINDOW,
         _NET_WM_PING,
         _NET_WM_NAME,
@@ -191,6 +194,8 @@ pub struct Display {
     tray: Tray,
     /// Where fractions of a step come from, if the server can tell.
     wheels: Option<Wheels>,
+    /// Which window was told last what scrolls, and what that was.
+    fingers: Option<(u32, bool)>,
     /// When the user last did something, by the server's clock.
     input: Timestamp,
     /// Found out, and not yet told.
@@ -231,7 +236,7 @@ impl Display {
         let drags = Drags::new(&connection)?;
         let tray = Tray::new(&connection, root, number)?;
         let settings = Settings::new(&connection, root, number)?;
-        let wheels = find_wheels(&connection);
+        let wheels = find_wheels(&connection, &atoms);
         let can_share = connection.shm_query_version().is_ok_and(|cookie| {
             cookie.reply().is_ok_and(|v| (v.major_version, v.minor_version) >= (1, 2))
         });
@@ -254,6 +259,7 @@ impl Display {
             corner: None,
             tray,
             wheels,
+            fingers: None,
             input: CURRENT_TIME,
             ready: VecDeque::new(),
             key_up: None,
@@ -1386,6 +1392,7 @@ impl Display {
     /// The events of the keyboard and the pointer, in the core protocol and in `XInput` 2.
     #[expect(clippy::wildcard_enum_match_arm, reason = "x11rb names every event of X11")]
     fn translate_input(&mut self, event: X) -> Result<Option<(u32, Event)>, Error> {
+        let mut by_fingers = false;
         let (window, event) = match event {
             X::PresentCompleteNotify(e) => {
                 if let Some(film) = self.films.get_mut(&e.window) {
@@ -1419,6 +1426,7 @@ impl Display {
                 if is_repeated && (4..=7).contains(&e.detail) {
                     return Ok(None);
                 }
+                by_fingers = self.wheels.as_ref().is_some_and(|w| w.is_touchpad(e.sourceid));
                 let (at, held) = (fixed(e.event_x, e.event_y), held(&e.mods));
                 (e.event, self.pressed(e.event, e.detail, at, held, e.time)?)
             }
@@ -1430,6 +1438,7 @@ impl Display {
             X::XinputMotion(e) => {
                 let at = fixed(e.event_x, e.event_y);
                 let wheels = self.wheels.get_or_insert_default();
+                by_fingers = wheels.is_touchpad(e.sourceid);
                 match wheels.moved(e.sourceid, &e.valuator_mask, &e.axisvalues, e.time) {
                     None => (e.event, Some(Event::PointerMoved(at))),
                     // Scrolling does not move the pointer.
@@ -1445,12 +1454,31 @@ impl Display {
                 return Ok(None);
             }
             X::XinputDeviceChanged(e) => {
-                self.wheels.get_or_insert_default().learn(e.sourceid, &e.classes);
+                // Another device may have this number by now.
+                let asked = self.connection.xinput_xi_list_properties(e.sourceid)?;
+                let known = asked.reply().map(|known| known.properties).unwrap_or_default();
+                let is_touchpad = is_touchpads(&self.atoms, &known);
+                let wheels = self.wheels.get_or_insert_default();
+                wheels.learn(e.sourceid, &e.classes);
+                wheels.note(e.sourceid, is_touchpad);
                 return Ok(None);
             }
             _ => return Ok(None),
         };
-        Ok(self.of_open_window(window, event))
+        let told = self.of_open_window(window, event);
+        Ok(told.map(|(window, event)| (window, self.with_fingers(window, event, by_fingers))))
+    }
+
+    /// Before the first event that scrolls: what does.
+    fn with_fingers(&mut self, window: u32, event: Event, by_fingers: bool) -> Event {
+        let scrolls = matches!(event, Event::Wheel(..) | Event::WheelAside(..));
+        let now = Some((window, by_fingers));
+        if !scrolls || self.fingers == now || !self.windows.contains_key(&window) {
+            return event;
+        }
+        self.fingers = now;
+        self.ready.push_front(Incoming::Window(WindowId(window), event));
+        Event::Fingers(by_fingers)
     }
 
     /// An event may still come for a window that has just been closed.
@@ -1572,13 +1600,29 @@ fn pointer_events() -> XIEventMask {
 }
 
 /// The devices that scroll in fractions of a step, if the server knows `XInput` 2.1 or later.
-fn find_wheels(connection: &RustConnection) -> Option<Wheels> {
+fn find_wheels(connection: &RustConnection, atoms: &Atoms) -> Option<Wheels> {
     let version = connection.xinput_xi_query_version(2, 1).ok()?.reply().ok()?;
     if (version.major_version, version.minor_version) < (2, 1) {
         return None;
     }
     let devices = connection.xinput_xi_query_device(Device::ALL).ok()?.reply().ok()?;
-    Some(Wheels::new(&devices.infos))
+    let mut wheels = Wheels::new(&devices.infos);
+    // All are asked before the first answer is waited for.
+    let ask = |device: &XIDeviceInfo| {
+        Some((device.deviceid, connection.xinput_xi_list_properties(device.deviceid).ok()?))
+    };
+    let asked: Vec<_> = devices.infos.iter().filter_map(ask).collect();
+    for (device, answer) in asked {
+        wheels
+            .note(device, answer.reply().is_ok_and(|known| is_touchpads(atoms, &known.properties)));
+    }
+    Some(wheels)
+}
+
+/// Whether these are the properties of a touchpad: by what its driver says of it, as GTK 3 finds out. Nothing in the events
+/// tells.
+fn is_touchpads(atoms: &Atoms, properties: &[Atom]) -> bool {
+    properties.iter().any(|property| [atoms.TAPPING, atoms.SYNAPTICS].contains(property))
 }
 
 /// Where what is dragged goes: beside the pointer and never under it.

@@ -3,7 +3,7 @@
 
 use std::fmt;
 
-use paranoid_ui_base::{Button as MouseButton, Rect, Size};
+use paranoid_ui_base::{Button as MouseButton, Modifiers, Rect, Size};
 use paranoid_ui_x11::{Buffer, Buffers, FilmNews, Room, Time};
 
 use crate::subtitles::Subtitles;
@@ -12,6 +12,7 @@ use crate::ui::Ui;
 use crate::widget::{Container, Kind};
 
 type OnNews<M> = Box<dyn Fn(FilmNews) -> M>;
+type OnWheel<M> = Box<dyn Fn(Turn) -> Option<M>>;
 type OnPress<M> = Box<dyn Fn(MouseButton, u8) -> Option<M>>;
 
 /// A picture to be shown: the buffer it is in, how large it is, and when, if not as soon as it can be.
@@ -20,6 +21,20 @@ pub struct Showing {
     pub buffer: Buffer,
     pub size: Size,
     pub not_before: Option<Time>,
+}
+
+/// A wheel that was turned over a film, or fingers that went along a touchpad.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Turn {
+    /// How far, in 120ths of a step: positive for down, or to the right. A wheel turns by whole steps, or by a part of
+    /// one if it is a fine one. Fingers send many small amounts, each as it comes.
+    pub amount: i32,
+    /// To the side, or with Shift.
+    pub is_aside: bool,
+    /// By fingers on a touchpad, as its driver says. False for all else, and where that is not known.
+    pub by_fingers: bool,
+    pub held: Modifiers,
 }
 
 /// Shows a film. The pictures come from `Buffers`, which another process may write to: they never pass through
@@ -46,6 +61,7 @@ pub struct Surface<M> {
     pub(crate) least: Size,
     on_news: Option<OnNews<M>>,
     on_press: Option<OnPress<M>>,
+    on_wheel: Option<OnWheel<M>>,
     asked: Vec<Showing>,
     pub(crate) subtitles: Subtitles,
     /// The room that the application knows of.
@@ -68,6 +84,7 @@ impl<M> Surface<M> {
             least: Size::default(),
             on_news: None,
             on_press: None,
+            on_wheel: None,
             asked: Vec::new(),
             subtitles: Subtitles::default(),
             told: Size::default(),
@@ -85,6 +102,14 @@ impl<M> Surface<M> {
     #[must_use]
     pub fn on_news(mut self, message: impl Fn(FilmNews) -> M + 'static) -> Self {
         self.on_news = Some(Box::new(message));
+        self
+    }
+
+    /// The message when a wheel is turned over it, or two fingers scroll there. Not over a view that lies on the film, such as a
+    /// slider: that has the wheel for itself, whether it uses it or not. Over a button it is the film's.
+    #[must_use]
+    pub fn on_wheel(mut self, message: impl Fn(Turn) -> Option<M> + 'static) -> Self {
+        self.on_wheel = Some(Box::new(message));
         self
     }
 
@@ -177,6 +202,20 @@ impl<M: Clone + 'static> Ui<M> {
             && std::mem::replace(&mut surface.told, size) != size
         {
             self.film_news(FilmNews::Room(size));
+        }
+    }
+
+    /// A wheel was turned over a widget: tells the film that it lies on, or that it is, unless it scrolls itself.
+    pub(crate) fn turn_surface(&mut self, raw: Raw, turn: Turn) {
+        let mut next = Some(raw);
+        while let Some(node) = next.and_then(|raw| self.tree.get(raw)) {
+            if let Kind::Surface(surface) = &node.kind {
+                self.messages.extend(surface.on_wheel.as_ref().and_then(|message| message(turn)));
+                return;
+            }
+            let is_its_own = matches!(&node.kind, Kind::View(_) | Kind::Tabs(_))
+                || matches!(&node.kind, Kind::Entry(entry) if entry.number.is_some());
+            next = node.parent.filter(|_| !is_its_own);
         }
     }
 

@@ -3,7 +3,7 @@
 //! for each whole step for programs that know no better.
 
 use std::cmp::Reverse;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use paranoid_ui_base::{Event, Modifiers, Point};
 use x11rb::protocol::xinput::{DeviceClass, DeviceClassData, Fp3232, ScrollType, XIDeviceInfo};
@@ -64,6 +64,7 @@ struct Axis {
 #[derive(Debug, Default)]
 pub(crate) struct Wheels {
     axes: BTreeMap<(u16, u16), Axis>,
+    touchpads: BTreeSet<u16>,
     gesture: Option<Gesture>,
 }
 
@@ -94,6 +95,19 @@ impl Wheels {
                 self.axes.insert((device, scroll.number), axis);
             }
         }
+    }
+
+    /// Notes whether a device is a touchpad. A wheel may report fractions of a step too, so that says nothing.
+    pub(crate) fn note(&mut self, device: u16, is_touchpad: bool) {
+        if is_touchpad {
+            self.touchpads.insert(device);
+        } else {
+            self.touchpads.remove(&device);
+        }
+    }
+
+    pub(crate) fn is_touchpad(&self, device: u16) -> bool {
+        self.touchpads.contains(&device)
     }
 
     /// The pointer has been where nobody told of its scrolling.
@@ -275,6 +289,17 @@ mod tests {
         assert_eq!(down(&mut wheels, 165.0), [(Way::Vertical, 120)]);
         assert_eq!(down(&mut wheels, 9e6), [], "a leap is a new start");
         assert_eq!(down(&mut wheels, 9e6 + 15.0), [(Way::Vertical, 120)]);
+    }
+
+    #[test]
+    fn a_touchpad_is_one_until_it_is_said_to_be_none() {
+        let mut wheels = wheels();
+        assert!(!wheels.is_touchpad(9), "though it scrolls in fractions");
+        wheels.note(9, true);
+        assert!(wheels.is_touchpad(9) && !wheels.is_touchpad(8));
+        // Another device has its number now.
+        wheels.note(9, false);
+        assert!(!wheels.is_touchpad(9));
     }
 
     #[test]

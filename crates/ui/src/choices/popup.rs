@@ -551,6 +551,7 @@ impl<M: Clone + 'static> Ui<M> {
             Event::PointerMoved(_)
             | Event::PointerLeft
             | Event::Released(..)
+            | Event::Fingers(_)
             | Event::Active(true)
             | Event::Exposed(_)
             | Event::Fullscreen(_) => false,
@@ -674,6 +675,7 @@ impl<M: Clone + 'static> Ui<M> {
             Event::Pressed(_, Button::Right | Button::Back | Button::Forward, ..)
             | Event::Active(_)
             | Event::Fullscreen(_)
+            | Event::Fingers(_)
             | Event::NoHold => {}
             Event::CloseRequested => self.close_list(),
             Event::Pressed(..)

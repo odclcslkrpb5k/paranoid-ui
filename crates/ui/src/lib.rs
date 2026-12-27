@@ -68,7 +68,7 @@ pub use program::{
 pub use shuttle::{Shuttle, Shuttling, Stills};
 pub use split::{Panes, Split};
 pub use subtitles::Subtitle;
-pub use surface::{FilmPlan, Showing, Surface};
+pub use surface::{FilmPlan, Showing, Surface, Turn};
 pub use table::{
     ArrangedColumn, Pager, Pages, Paging, SortKey, Table, TableCell, TableColumn, TableData, Tree,
     TreeNode,

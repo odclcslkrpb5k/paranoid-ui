@@ -28,6 +28,11 @@ ui.show_film(surface, Showing { buffer, size, not_before: None })?;
 - **`FilmNews::Shown`** says when the picture came, by the X server's word, and how long it is from one refresh to the next. A
   compositor may take one more.
 - **What lies in the surface lies over the picture,** at its lower edge. It is not transparent. A menu or a tip is a window of its own.
+- **`Surface::on_wheel(|turn| ...)`** says how far a wheel was turned over the film, in 120ths of a step, up and down or to the side.
+  `turn.by_fingers` is true for fingers on a touchpad, whose many small amounts come one by one. What a step of a wheel does is
+  usually more than what the same amount from fingers should. It is told by what the driver says of the device, as GTK 3 does it: X
+  has nothing better. A driver that is neither `libinput` nor `synaptics` says nothing, and then it counts as a wheel. Over a view that lies
+  on the film, such as a slider, nothing is told.
 - **`ui.set_subtitles(surface, top, bottom)`** shows text over it: see below.
 - **`ui.keep_from_keyboard(controls)`** has Space reach the program, whichever button was clicked last. Give each control a key of its
   own then: Tab no longer finds them.
