@@ -18,6 +18,10 @@ it calls there. The same code then had 5,772 entries. They were sorted by what p
 On 2026-12-26 drives came to the file dialog, and with them `paranoid-dbus`, which has a review of its own (its `docs/panics.md`). The
 420 new entries were sorted in the same way. No new kind.
 
+On 2026-12-27 drop-down lists came, whose popup is a `Ui` within a `Ui`. Of 390 more entries 365 are in the new code, which is there once
+for each type of message and each build. They were sorted in the same way. No new kind, but one that was read again: both have the same
+fonts in a `RefCell`, so the outer one must have let go of them before it calls the inner one. It has, in every place.
+
 ## What was found
 
 No line of ours was found that outside data can make panic. By kind:
@@ -31,6 +35,7 @@ No line of ours was found that outside data can make panic. By kind:
   first, and larger ones than 1,024 pixels not drawn.
 - **`RefCell` borrowed twice:** only the fonts are in one. A view is called while they are borrowed,
   and cannot borrow them again: it is given no `Ui`, and the compiler lets it keep none.
+  The list of a drop-down control is called by its window, which does not borrow them then.
 - **Inside the standard library's maps and channels:** its own checks of itself.
 - **`x11rb`:** a lock left by a thread that panicked, of which there is none, since one thread has the
   connection; a request that contradicts itself, which `x11rb` writes; and sizes the X server sends.

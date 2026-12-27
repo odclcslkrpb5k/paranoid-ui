@@ -121,7 +121,7 @@ impl<M: Clone + 'static> Hung<M> {
 
     pub(crate) fn event(&mut self, event: Event, size: Size) {
         let all = Rect::of(size);
-        let had_menu = self.ui.menu.is_some();
+        let had_menu = self.ui.has_popup();
         self.ui.event(event);
         if let Event::Pressed(_, button, ..) = event {
             let clicks = button == Button::Left && self.tray.on_click.is_some();

@@ -95,6 +95,10 @@ pub(crate) struct Held {
 }
 
 impl<M: 'static> Host<M> {
+    pub(crate) fn view_mut(&mut self) -> &mut dyn View<M> {
+        &mut *self.view
+    }
+
     /// Whether there is more to the side than has room.
     pub(crate) const fn has_aside(&self) -> bool {
         self.bars.aside.is_some()
@@ -147,6 +151,7 @@ pub(crate) struct Attention {
     pub(crate) bar: Option<Held>,
     pub(crate) drag_threshold: i32,
     pub(crate) is_repeat: bool,
+    pub(crate) enabled: bool,
 }
 
 impl Attention {
@@ -160,6 +165,7 @@ impl Attention {
             pointer: (self.captured || inside.contains(self.pointer)).then_some(at),
             drag_threshold: self.drag_threshold,
             is_repeat: self.is_repeat,
+            enabled: self.enabled,
         }
     }
 }
@@ -290,6 +296,7 @@ impl<M: Clone + 'static> Ui<M> {
             bar: self.hold.filter(|hold| hold.raw == raw).map(|hold| hold.part),
             drag_threshold: i32::try_from(self.habits.drag_threshold).unwrap_or(i32::MAX),
             is_repeat: self.is_repeat,
+            enabled: true,
         }
     }
 
@@ -346,8 +353,12 @@ impl<M: Clone + 'static> Ui<M> {
             self.touch();
         }
         let used = response.used;
+        let list = response.list;
         if let Some((by, menu)) = response.menu {
             self.show_menu(menu, by.moved(inside.x(), inside.y()).intersect(inside));
+        }
+        if let Some(ask) = list {
+            self.ask_list(raw, ask);
         }
         used
     }
@@ -361,7 +372,7 @@ impl<M: Clone + 'static> Ui<M> {
     pub(crate) fn hover(&mut self) {
         // A press belongs to its widget, and what a menu is about stays as it looks.
         let is_held = self.pressed.is_some() || self.capture.is_some() || self.hold.is_some();
-        if is_held || self.menu.is_some() {
+        if is_held || self.has_popup() {
             self.hover_stale = true;
             return;
         }
@@ -560,6 +571,7 @@ impl<M: Clone + 'static> Ui<M> {
             self.tell(timer.raw, ViewEvent::Timer(timer.tag));
         }
         self.menu_advance();
+        self.list_advance(time);
         self.tip_advance();
         self.rest_advance();
         self.spin_advance();
@@ -578,6 +590,7 @@ impl<M: Clone + 'static> Ui<M> {
         let hold = self.hold.filter(|hold| !matches!(hold.part.part, Part::Shuttle { .. }));
         let dues = self.timers.iter().map(|timer| timer.due).chain(hold.map(|hold| hold.due));
         let dues = dues.chain(self.menu.as_ref().and_then(Open::due)).chain(self.tip_due());
+        let dues = dues.chain(self.list.as_ref().and_then(|open| open.due(self.clock)));
         let dues = dues.chain(self.spin.map(|spin| spin.due));
         let dues = dues.chain(self.rest.as_ref().and_then(Rest::due));
         let due = dues.min().map(|due| due.saturating_sub(self.clock));

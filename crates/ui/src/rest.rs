@@ -89,7 +89,7 @@ impl<M: Clone + 'static> Ui<M> {
     }
 
     pub(crate) fn rest_advance(&mut self) {
-        let is_needed = self.is_held() || self.menu.is_some();
+        let is_needed = self.is_held() || self.has_popup();
         let Some(rest) = &mut self.rest else {
             return;
         };

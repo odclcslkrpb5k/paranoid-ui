@@ -7,6 +7,7 @@ use std::sync::Arc;
 use paranoid_ui_base::Image;
 use paranoid_ui_text::Font;
 
+use crate::choices::Source;
 use crate::entry::{Line, MAX_BYTES};
 use crate::fonts::Fonts;
 use crate::host::Host;
@@ -288,6 +289,8 @@ pub struct Entry<M> {
     pub(crate) on_submit: Option<M>,
     pub(crate) hint: String,
     pub(crate) number: Option<Number<M>>,
+    /// What it suggests.
+    pub(crate) choices: Option<Box<Source<M>>>,
 }
 
 impl<M> Default for Entry<M> {
@@ -310,6 +313,7 @@ impl<M> Entry<M> {
             on_submit: None,
             hint: String::new(),
             number: None,
+            choices: None,
         }
     }
 

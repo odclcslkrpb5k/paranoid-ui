@@ -6,6 +6,7 @@ use std::fmt;
 use paranoid_ui_base::{Got, Offer, Point, Selection, Want};
 
 use crate::entry::Line;
+use crate::menu::PopupId;
 use crate::tree::{Node, Raw};
 use crate::ui::{Edit, Ui};
 use crate::widget::Kind;
@@ -24,6 +25,8 @@ pub(crate) enum Reader<M> {
     Entry(Raw),
     /// With where it was dropped.
     Drop(Box<dyn FnOnce(Got) -> M>, Point),
+    /// The list of choices in this popup, which knows it by this number.
+    List(PopupId, u64),
 }
 
 impl<M> fmt::Debug for Reader<M> {
@@ -32,6 +35,7 @@ impl<M> fmt::Debug for Reader<M> {
             Self::Application(_) => "Application",
             Self::Entry(_) => "Entry",
             Self::Drop(..) => "Drop",
+            Self::List(..) => "List",
         })
     }
 }
@@ -55,7 +59,7 @@ impl<M: Clone + 'static> Ui<M> {
         self.read(Selection::Clipboard, want, Reader::Application(Box::new(message)));
     }
 
-    fn read(&mut self, selection: Selection, want: Want, reader: Reader<M>) {
+    pub(crate) fn read(&mut self, selection: Selection, want: Want, reader: Reader<M>) {
         self.last_read = self.last_read.saturating_add(1);
         self.readers.insert(self.last_read, reader);
         self.asks.push(ClipboardAsk::Read(self.last_read, selection, want));
@@ -80,6 +84,7 @@ impl<M: Clone + 'static> Ui<M> {
                     self.insert(raw, &text);
                 }
             }
+            Some(Reader::List(id, number)) => self.list_answer(id, number, got),
             None => {}
         }
     }
@@ -100,6 +105,7 @@ impl<M: Clone + 'static> Ui<M> {
         {
             let message = entry.on_change.as_ref().map(|message| message(entry.line.text()));
             self.messages.extend(message);
+            self.suggest(raw);
         }
         self.number_typed(raw);
         self.redraw(raw);

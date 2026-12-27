@@ -42,15 +42,6 @@ Rows that open to show more rows: folders, an outline, the parts of a message, g
 - **How:** the application gives the rows below one when it is opened, late if need be. Opening one with 100,000 below stays fast.
 - **Missing first:** nothing.
 
-## A drop-down list
-
-One of many, in the room of a button: a font, a country, a printer.
-
-- **Made of:** a button that shows the choice, and a `List` in a popup below it. Typing goes to what starts so. A second kind has an
-  `Entry` in place of the button, for what is not in the list.
-- **How:** menus can be that popup for a few choices today. Hundreds need a list with a scrollbar in it.
-- **Missing first:** a popup that holds a view. Menus draw themselves, and a popup window is one of its own at the pointer.
-
 ## Charts
 
 Lines and bars, for what is measured: load, traffic, temperatures, sizes.

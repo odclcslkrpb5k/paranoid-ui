@@ -1,5 +1,6 @@
 //! Every widget in every state, for looking at on a real screen, and an example of an application.
 
+mod choices;
 mod rows;
 mod table;
 mod text;
@@ -8,13 +9,14 @@ use std::collections::BTreeMap;
 use std::process::{Command, ExitCode};
 
 use paranoid_ui::{
-    Accept, Action, App, Button, Column, Dialog, DragEnd, Entry, FileAnswer, FileDialog, FileEvent,
-    FileRequest, Got, Grid, Icon, Id, Image, KeepAlive, Key, Label, Launch, LaunchToken, List,
-    ListRow, Menu, MenuItem, Offer, Options, Pager, Panel, Program, Progress, Rect, Row, Shuttle,
-    Shuttling, Size, Split, Stills, TEXT, TabBar, TabId, Toggle, Tray, Ui, UiError, Want, Window,
-    WindowId, run,
+    Accept, Action, App, Button, ChoiceQuery, Column, Dialog, DragEnd, Dropdown, Entry, FileAnswer,
+    FileDialog, FileEvent, FileRequest, Got, Grid, Icon, Id, Image, KeepAlive, Key, Label, Launch,
+    LaunchToken, List, ListRow, Menu, MenuItem, Offer, Options, Pager, Panel, Program, Progress,
+    Rect, Row, Shuttle, Shuttling, Size, Split, Stills, TEXT, TabBar, TabId, Toggle, Tray, Ui,
+    UiError, Want, Window, WindowId, run,
 };
 
+use choices::{add_choices, answer};
 use rows::Rows;
 use table::{PlanetTable, Wanted, planets};
 use text::Document;
@@ -65,6 +67,10 @@ enum Message {
     Files(FileEvent),
     /// A gallery window is gone.
     Closed,
+    /// Something was chosen in a drop-down list, or typed.
+    Chosen(String),
+    /// The list that is fetched wants more.
+    Want(ChoiceQuery),
     /// A button that only closes its window.
     Nothing,
 }
@@ -80,6 +86,7 @@ struct Handles {
     tabs: Id<TabBar<Message>>,
     shuttle: Id<Shuttle<Message>>,
     table: (Id<PlanetTable>, Pager<Message>),
+    fetched: Id<Dropdown<Message>>,
 }
 
 /// What happens to the popup window, which has colours to search in and choose from.
@@ -274,6 +281,8 @@ impl App for Gallery {
             Message::Table(wanted) => table::change(ui, handles.table, wanted),
             Message::CloseTab(tab) => ui.remove_tab(tabs, tab),
             Message::Said(what) => ui.set_text(status, what),
+            Message::Chosen(what) => ui.set_text(status, &what),
+            Message::Want(query) => answer(ui, handles.fetched, &query),
             Message::Selected(text) => {
                 ui.offer_selected_text(text);
                 Ok(())
@@ -506,6 +515,7 @@ fn build(ui: &mut Ui<Message>) -> Result<Handles, UiError> {
     ui.set_tab_page(tabs, third, page)?;
     ui.add_view(page, Document::default(), Size::new(0, LIST_HEIGHT))?;
     let table = add_table(ui, tabs)?;
+    let fetched = add_choices(ui, tabs)?;
     let row = ui.add(root, Row::new())?;
     let status = ui.add_expanding(row, Label::new("Ready.").shortened(150).selectable())?;
     let off = ui.add(row, Button::new("Disabled", Message::Quit))?;
@@ -515,7 +525,7 @@ fn build(ui: &mut Ui<Message>) -> Result<Handles, UiError> {
     ui.set_tip(greet, "Says hello to whoever is named above (Enter)")?;
     ui.accept_drops(greet, accept, |got| Message::Dropped(String::from("Greet"), got))?;
     ui.add(row, Button::new("Quit", Message::Quit))?;
-    Ok(Handles { name, greet, status, details, list, tabs, shuttle, table })
+    Ok(Handles { name, greet, status, details, list, tabs, shuttle, table, fetched })
 }
 
 fn add_table(

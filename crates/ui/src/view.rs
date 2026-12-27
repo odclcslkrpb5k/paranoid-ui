@@ -6,13 +6,16 @@ use std::fmt;
 use std::time::Duration;
 
 use paranoid_ui_base::{
-    Button, Canvas, Color, DragOver, Image, Key, Modifiers, Point, Pointer, Rect, Size,
+    Button, Canvas, Color, DragOver, Edges, Image, Key, Modifiers, Point, Pointer, Rect, Size,
 };
 use paranoid_ui_text::{Font, Layout, RichText};
 
+use crate::choices::ListAsk;
 use crate::drag::{Drag, Taking, Verdict};
 use crate::fonts::{Fonts, Typefaces};
+use crate::icons::Icon;
 use crate::menu::Menu;
+use crate::scrollbar::arrow;
 use crate::theme::Theme;
 
 /// What an application draws itself. It is given all it may use, so a test needs no display.
@@ -82,6 +85,7 @@ pub trait View<M>: Any {
 
 /// What a view is told with each call.
 #[derive(Clone, Copy, Debug)]
+#[expect(clippy::struct_excessive_bools, reason = "independent facts, not one state")]
 #[non_exhaustive]
 pub struct Context<'a> {
     /// The view's own, without its scrollbars.
@@ -97,6 +101,8 @@ pub struct Context<'a> {
     pub drag_threshold: i32,
     /// For a key: it is held, and came before. What is meant once should not be done again.
     pub is_repeat: bool,
+    /// While painting: whether the user can do something with it. A view that is disabled hears of nothing.
+    pub enabled: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -232,6 +238,8 @@ pub struct Response<M> {
     pub(crate) bell: bool,
     pub(crate) drag: Option<Drag<M>>,
     pub(crate) menu: Option<(Rect, Menu<M>)>,
+    /// What becomes of the list of choices that belongs to the view.
+    pub(crate) list: Option<ListAsk>,
 }
 
 impl<M> fmt::Debug for Response<M> {
@@ -254,6 +262,7 @@ impl<M> Response<M> {
             bell: false,
             drag: None,
             menu: None,
+            list: None,
         }
     }
 
@@ -274,6 +283,11 @@ impl<M> Response<M> {
     /// Opens a menu by a part of the view, after this event.
     pub fn menu(mut self, by: Rect, menu: Menu<M>) -> Self {
         self.menu = Some((by, menu));
+        self
+    }
+
+    pub(crate) const fn list(mut self, ask: ListAsk) -> Self {
+        self.list = Some(ask);
         self
     }
 
@@ -434,6 +448,30 @@ impl Painter<'_> {
     pub fn image(&mut self, at: Point, image: &Image) {
         let at = self.placed(Rect::new(at.x, at.y, 0, 0));
         self.canvas.image(at.x(), at.y(), image, u8::MAX);
+    }
+
+    /// A box that is on or off. On a row that is lit, one that is on has the colour of the row: a dot shows it there.
+    pub(crate) fn check(&mut self, mark: Rect, is_on: bool, is_lit: bool, theme: &Theme) {
+        self.fill(mark, if is_on { theme.field } else { theme.face });
+        self.edge(mark, if is_on { theme.sunken() } else { theme.raised() }, theme.bevel);
+        if is_on && is_lit {
+            self.fill(mark.inset(mark.w() / 3), theme.text_on_selected);
+        }
+    }
+
+    /// The bevel of a part.
+    pub(crate) fn edge(&mut self, rect: Rect, edges: Edges, width: u8) {
+        self.canvas.thick_bevel(self.placed(rect), edges, width);
+    }
+
+    /// A triangle in the middle of a part.
+    pub(crate) fn arrow(&mut self, rect: Rect, axis: Axis, forward: bool, ink: Color) {
+        arrow(self.canvas, self.placed(rect), axis, forward, ink);
+    }
+
+    pub(crate) fn icon(&mut self, at: Point, icon: Icon, side: i32, ink: Color) {
+        let at = self.placed(Rect::new(at.x, at.y, 0, 0));
+        icon.draw(self.canvas, Point::new(at.x(), at.y()), side, ink);
     }
 
     /// One line of text with its top left corner at `at`.

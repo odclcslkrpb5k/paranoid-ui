@@ -29,6 +29,8 @@ pub enum Icon {
     /// A loudspeaker, and one that is silent.
     Sound,
     Muted,
+    /// To take away.
+    Cross,
     /// Corners that point out, and corners that point in.
     Fullscreen,
     Restore,
@@ -95,6 +97,11 @@ const MUTED: &[&[Corner]] = &[
     &[(10.4, 5.0), (15.4, 10.0), (14.4, 11.0), (9.4, 6.0)],
     &[(14.4, 5.0), (15.4, 6.0), (10.4, 11.0), (9.4, 10.0)],
 ];
+/// Two bars across each other.
+const CROSS: &[&[Corner]] = &[
+    &[(4.5, 2.5), (13.5, 11.5), (11.5, 13.5), (2.5, 4.5)],
+    &[(11.5, 2.5), (13.5, 4.5), (4.5, 13.5), (2.5, 11.5)],
+];
 /// Four corners, from the upper left one round.
 const FULLSCREEN: &[&[Corner]] = &[
     &[(2.0, 2.0), (7.0, 2.0), (7.0, 4.0), (4.0, 4.0), (4.0, 7.0), (2.0, 7.0)],
@@ -123,6 +130,7 @@ impl Icon {
             Self::Forward => FORWARD,
             Self::Sound => SOUND,
             Self::Muted => MUTED,
+            Self::Cross => CROSS,
             Self::Fullscreen => FULLSCREEN,
             Self::Restore => RESTORE,
         }
@@ -197,7 +205,7 @@ impl From<Option<Arc<Image>>> for ButtonIcon {
 mod tests {
     use super::*;
 
-    const ALL: [Icon; 11] = [
+    const ALL: [Icon; 12] = [
         Icon::Play,
         Icon::Pause,
         Icon::Stop,
@@ -207,6 +215,7 @@ mod tests {
         Icon::Forward,
         Icon::Sound,
         Icon::Muted,
+        Icon::Cross,
         Icon::Fullscreen,
         Icon::Restore,
     ];

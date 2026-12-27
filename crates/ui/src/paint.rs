@@ -27,6 +27,8 @@ pub(crate) struct State {
     pub(crate) pointer: Point,
     /// The part of which view's scrollbar is held down.
     pub(crate) bar: Option<(Raw, Held)>,
+    /// The entry whose choices are shown.
+    pub(crate) list: Option<Raw>,
     pub(crate) default: Option<Raw>,
     /// How far the block of a busy progress bar is on its way to and fro, out of `Progress::WHOLE`.
     pub(crate) phase: u16,
@@ -113,6 +115,8 @@ pub(crate) fn paint<M: 'static>(
                 let held = state.arrow.filter(|arrow| arrow.0 == raw).map(|arrow| arrow.1);
                 entry.paint_arrows(canvas, theme, node.rect, held, enabled);
                 entry.paint_eye(canvas, theme, node.rect, enabled);
+                let is_open = state.list == Some(raw);
+                entry.paint_drop_arrow(canvas, theme, node.rect, is_open, enabled);
             }
             Kind::Progress(progress) => bar(canvas, theme, node.rect, *progress, state.phase),
             Kind::Tabs(tabs) => tabs.paint(canvas, fonts, theme, node.rect, enabled, look.outlined),
@@ -125,6 +129,7 @@ pub(crate) fn paint<M: 'static>(
                     bar: state.bar.filter(|bar| bar.0 == raw).map(|bar| bar.1),
                     drag_threshold: state.drag_threshold,
                     is_repeat: false,
+                    enabled,
                 };
                 host.paint(canvas, fonts, theme, node.rect, attention, enabled);
             }

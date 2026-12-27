@@ -1,10 +1,9 @@
 //! How a table looks.
 
-use paranoid_ui_base::{Color, Edges, Point, Rect};
+use paranoid_ui_base::{Color, Point, Rect};
 
 use super::columns::Placed;
 use super::{ASIDE, Hand, Table, TableCell, TableData, room_in};
-use crate::scrollbar::arrow;
 use crate::view::{Axis, Context, Painter, TextStyle};
 
 /// How it looks.
@@ -29,7 +28,8 @@ impl<D: TableData, M: 'static> Table<D, M> {
         for place in first..end.min(window.end) {
             let line = self.rect(place);
             let (mut ink, mut behind) = (theme.text_on_view, theme.view);
-            if self.is_chosen(place) {
+            let is_lit = self.is_chosen(place);
+            if is_lit {
                 behind = if cx.focused { theme.selected } else { theme.selected_inactive };
                 ink = theme.text_on_selected;
                 painter.fill(line, behind);
@@ -39,7 +39,7 @@ impl<D: TableData, M: 'static> Table<D, M> {
                 let is_right = self.columns.get(placed.column).is_some_and(|c| c.is_right);
                 let cell = self.cell_at(place, placed.column);
                 let ink = if cell.is_dim { ink.over(behind, 0xa0) } else { ink };
-                self.paint_cell(cx, painter, room, &cell, (is_right, ink));
+                self.paint_cell(cx, painter, room, &cell, (is_right, is_lit, ink));
             }
             if place == self.selected && cx.focus_visible && self.at_heading.is_none() {
                 painter.dotted(line, ink);
@@ -61,7 +61,7 @@ impl<D: TableData, M: 'static> Table<D, M> {
         painter: &mut Painter<'_>,
         room: Rect,
         cell: &TableCell<'_>,
-        (is_right, ink): (bool, Color),
+        (is_right, is_lit, ink): (bool, bool, Color),
     ) {
         let theme = cx.theme;
         let inside = room_in(room);
@@ -76,10 +76,7 @@ impl<D: TableData, M: 'static> Table<D, M> {
                 if let Some(is_on) = cell.check {
                     let side = i32::from(theme.indicator);
                     let mark = Rect::new(x, inside.middle(side), side, side);
-                    let fill = if is_on { theme.field } else { theme.face };
-                    let edges = if is_on { theme.sunken() } else { theme.raised() };
-                    painter.fill(mark, fill);
-                    painter.edge(mark, edges, theme.bevel);
+                    painter.check(mark, is_on, is_lit, theme);
                     x = x.saturating_add(side).saturating_add(ASIDE);
                 }
                 if let Some(picture) = cell.picture {
@@ -157,16 +154,5 @@ impl<D: TableData, M: 'static> Table<D, M> {
         let free = if column.is_right { inside.w().saturating_sub(width).max(0) } else { 0 };
         let at = Point::new(inside.x().saturating_add(free), inside.middle(self.line));
         painter.clipped(inside, |painter| painter.text(at, TextStyle::Regular, &text, ink));
-    }
-}
-
-/// What a table draws and other views have no need of.
-impl Painter<'_> {
-    fn edge(&mut self, rect: Rect, edges: Edges, width: u8) {
-        self.canvas.thick_bevel(self.placed(rect), edges, width);
-    }
-
-    fn arrow(&mut self, rect: Rect, axis: Axis, forward: bool, ink: Color) {
-        arrow(self.canvas, self.placed(rect), axis, forward, ink);
     }
 }

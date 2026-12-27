@@ -1,6 +1,7 @@
 #![doc = include_str!("../README.md")]
 
 mod app;
+mod choices;
 mod clipboard;
 mod dialog;
 mod drag;
@@ -38,6 +39,7 @@ mod view;
 mod widget;
 
 pub use app::{Options, RunError, run};
+pub use choices::{Choice, ChoiceQuery, Dropdown};
 pub use clipboard::ClipboardAsk;
 pub use dialog::Dialog;
 pub use drag::{Accept, Drag, DragPlan, Taking, Verdict, Wanted};

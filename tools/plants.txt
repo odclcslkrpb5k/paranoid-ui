@@ -157,6 +157,12 @@ headings_out_of_reach|tests|FAIL .*the_keyboard_reaches_the_headings
 bar_goes_over_the_panes|tests|FAIL .*one_pane_keeps_its_size
 bar_stays_when_a_pane_goes|tests|FAIL .*without_one_pane_the_other_has_all
 bar_stays_where_it_was_not_meant|tests|FAIL .*the_bar_is_dragged_and_tells
+late_choices_are_shown|tests|FAIL .*an_answer_that_comes_too_late_is_dropped
+secret_is_searched_for|tests|FAIL .*a_secret_is_not_sent_to_ask_for_choices
+search_loses_the_keyboard|tests|FAIL .*the_search_keeps_the_keyboard_after_a_click
+chip_goes_when_let_go_elsewhere|tests|FAIL .*a_chip_has_a_cross_to_take_it_away
+list_outlives_its_control|tests|FAIL .*a_list_goes_with_its_control
+chips_grow_under_the_list|tests|FAIL .*several_are_chosen_and_the_list_stays
 popup_keys_go_astray|tests|FAIL .*a_popup_window_is_typed_in
 window_stays_too_small|tests|FAIL .*a_window_grows_when_its_widgets_need
 number_past_its_range|tests|FAIL .*(arrows_and_keys_step_a_number|no_typing_leads_out)

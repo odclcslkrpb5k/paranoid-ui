@@ -836,10 +836,10 @@ impl<M: Clone + 'static> Program<M> {
         let others = self.windows.iter_mut().filter(|entry| Some(entry.id) != id);
         let tray = self.tray.as_mut().filter(|_| id.is_some()).map(|tray| &mut tray.ui);
         let mut others = others.map(|entry| &mut entry.ui).chain(tray);
-        let Some(ui) = others.find(|ui| ui.menu.is_some()) else {
+        let Some(ui) = others.find(|ui| ui.has_popup()) else {
             return false;
         };
-        ui.event_beside_menu(event);
+        ui.event_beside_popup(event);
         true
     }
 

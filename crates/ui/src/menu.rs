@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use paranoid_ui_base::{Button, Canvas, Event, Key, Point, Rect, Size};
 
+use crate::choices::OpenList;
 use crate::fonts::Fonts;
 use crate::scrollbar::arrow;
 use crate::theme::Theme;
@@ -371,22 +372,25 @@ impl<M: Clone + 'static> Ui<M> {
         }
     }
 
-    /// Closes the menu with nothing chosen.
+    /// Closes the menu, or the list of choices that is open, with nothing chosen.
     pub fn dismiss_menu(&mut self) {
         if let Some(open) = self.menu.take() {
             self.messages.extend(open.menu.on_dismiss);
         }
+        self.close_list();
     }
 
     /// The popups there should be, each after the one it belongs to.
     #[must_use]
     pub fn popups(&self) -> Vec<PopupPlan> {
         let menus = self.menu.iter().flat_map(|open| &open.levels).map(|level| level.plan);
-        menus.chain(self.tip_plan()).collect()
+        let list = self.list.as_ref().map(OpenList::plan);
+        menus.chain(list).chain(self.tip_plan()).collect()
     }
 
     /// Tells how large a popup came out.
     pub fn popup_resized(&mut self, id: PopupId, size: Size) {
+        self.list_resized(id, size);
         let Some(open) = &mut self.menu else {
             return;
         };
@@ -403,6 +407,9 @@ impl<M: Clone + 'static> Ui<M> {
         if let Event::Exposed(part) = event
             && self.tip_exposed(id, part)
         {
+            return;
+        }
+        if self.list_event(id, event) {
             return;
         }
         let Some(open) = &mut self.menu else {
@@ -657,6 +664,9 @@ impl<M: Clone + 'static> Ui<M> {
     /// Draws what changed in a popup since the last time, and returns the rectangle it lies in.
     pub fn paint_popup(&mut self, id: PopupId, canvas: &mut Canvas) -> Rect {
         if let Some(damage) = self.paint_tip(id, canvas) {
+            return damage;
+        }
+        if let Some(damage) = self.paint_list(id, canvas) {
             return damage;
         }
         let Some(open) = &mut self.menu else {

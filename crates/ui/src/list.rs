@@ -5,13 +5,16 @@ use std::collections::BTreeSet;
 use std::fmt;
 use std::sync::Arc;
 
-use paranoid_ui_base::{Button, Image, Key, Modifiers, Point, Rect, Size};
+use paranoid_ui_base::{Button, Color, Image, Key, Modifiers, Point, Rect, Size};
 
+use crate::theme::Theme;
 use crate::view::{Context, Measure, Painter, Response, Scroll, TextStyle, View, ViewEvent};
 
 /// Between a row's edge and what is in it, and between the parts of a row.
 const PADDING: i32 = 3;
 const GAP: i32 = 12;
+/// Above and below what is in a row together.
+pub(crate) const AROUND: i32 = 2 * PADDING;
 
 /// A step of the wheel, 120 parts, is some three rows of text.
 const WHEEL: i64 = 2;
@@ -28,6 +31,7 @@ pub struct ListRow {
     bold: bool,
     is_cut_at_end: bool,
     key: Option<u64>,
+    check: Option<bool>,
     picture: Option<Arc<Image>>,
     /// Kept free for the picture, whether it is there or not.
     room: Size,
@@ -70,6 +74,27 @@ impl ListRow {
     pub const fn bold(mut self) -> Self {
         self.bold = true;
         self
+    }
+
+    /// A box before all else that is on or off.
+    #[must_use]
+    pub const fn check(mut self, is_on: bool) -> Self {
+        self.check = Some(is_on);
+        self
+    }
+
+    /// How wide all that is in it is.
+    pub(crate) fn width(&self, text: &mut Measure<'_>, theme: &Theme) -> i32 {
+        let style = if self.bold { TextStyle::Bold } else { TextStyle::Regular };
+        let parts = [
+            self.check.map_or(0, |_| theme.indicator.into()),
+            self.room.w(),
+            text.width(style, &self.text),
+            text.width(TextStyle::Regular, &self.detail),
+            text.width(TextStyle::Regular, &self.last),
+        ];
+        let parts = parts.into_iter().filter(|&w| w > 0);
+        parts.fold(0, |sum, w| sum.saturating_add(w).saturating_add(GAP))
     }
 
     /// Says what the row stands for. When rows are replaced while the user clicks on one, the click counts if the same
@@ -141,6 +166,9 @@ pub struct List<M> {
     /// None of the rows is what is shown elsewhere: the selected one looks like the others, until the list
     /// has the keyboard.
     is_elsewhere: bool,
+    /// The row under the pointer is the selected one, and where the pointer was when it last chose one so.
+    follows: bool,
+    followed: Option<Point>,
 }
 
 impl<M> fmt::Debug for List<M> {
@@ -177,6 +205,8 @@ impl<M: 'static> List<M> {
             at_one_click: false,
             is_driven: false,
             is_elsewhere: false,
+            follows: false,
+            followed: None,
         }
     }
 
@@ -235,6 +265,17 @@ impl<M: 'static> List<M> {
     pub const fn driven(mut self) -> Self {
         self.is_driven = true;
         self
+    }
+
+    /// The row under the pointer is the selected one, as in a menu.
+    pub(crate) const fn follows_pointer(mut self) -> Self {
+        self.follows = true;
+        self
+    }
+
+    /// The row that is selected and looks so.
+    pub(crate) fn lit(&self) -> Option<usize> {
+        self.selected().filter(|_| !self.is_elsewhere)
     }
 
     /// Selects the row that stands for what is shown beside the list, or says that none does.
@@ -420,6 +461,10 @@ impl<M: 'static> View<M> for List<M> {
         Scroll { position: scroll.clamp(self.position), ..scroll }
     }
 
+    fn hovers(&self) -> bool {
+        self.follows
+    }
+
     fn event(&mut self, cx: &Context<'_>, event: ViewEvent) -> Response<M> {
         match event {
             ViewEvent::Pressed { at, button: Button::Left, count, held } => {
@@ -466,6 +511,16 @@ impl<M: 'static> View<M> for List<M> {
             ViewEvent::Key(Key::Char('a'), held) if held.ctrl && !held.alt => self.all(),
             ViewEvent::Key(..) => Response::unused(),
             ViewEvent::Focus(_) => Response::none().redraw(),
+            ViewEvent::Hover(Some(at)) => {
+                let row = self.row_at(at.y);
+                // One that came under it by scrolling was not pointed at.
+                if self.followed == Some(at) || row >= self.rows.len() {
+                    return Response::none();
+                }
+                (self.followed, self.selected) = (Some(at), row);
+                self.is_elsewhere = false;
+                Response::none().redraw()
+            }
             ViewEvent::Cancelled => {
                 self.pressed = None;
                 Response::none()
@@ -473,7 +528,7 @@ impl<M: 'static> View<M> for List<M> {
             ViewEvent::Pressed { .. }
             | ViewEvent::Released { .. }
             | ViewEvent::Moved { .. }
-            | ViewEvent::Hover(_)
+            | ViewEvent::Hover(None)
             | ViewEvent::WheelAside { .. }
             | ViewEvent::ScrollAsideTo(_)
             | ViewEvent::Timer(_) => Response::none(),
@@ -507,7 +562,7 @@ impl<M: 'static> View<M> for List<M> {
                 ink = theme.text_on_selected;
                 painter.fill(place, behind);
             }
-            self.paint_row(painter, place, row, ink, ink.over(behind, 0xa0));
+            self.paint_row(painter, place, row, (ink, ink.over(behind, 0xa0), is_selected), theme);
             if is_at && cx.focus_visible {
                 painter.dotted(place, ink);
             }
@@ -557,10 +612,16 @@ impl<M: 'static> List<M> {
         painter: &mut Painter<'_>,
         place: Rect,
         row: &ListRow,
-        ink: paranoid_ui_base::Color,
-        dim: paranoid_ui_base::Color,
+        (ink, dim, is_selected): (Color, Color, bool),
+        theme: &Theme,
     ) {
         let mut inside = place.inset(PADDING);
+        if let Some(is_on) = row.check {
+            let side = i32::from(theme.indicator);
+            let mark = Rect::new(inside.x(), inside.middle(side), side, side);
+            painter.check(mark, is_on, is_selected, theme);
+            inside = inside.skip_left(side.saturating_add(GAP / 2));
+        }
         if let Some(picture) = &row.picture {
             let size = picture.size();
             let room =

@@ -32,7 +32,7 @@ impl<M> Entry<M> {
         let bar = i32::from(theme.scrollbar);
         if self.secret {
             bar.saturating_add(i32::from(theme.padding).saturating_mul(2))
-        } else if self.number.is_some() {
+        } else if self.number.is_some() || self.suggestions().is_some() {
             bar
         } else {
             0

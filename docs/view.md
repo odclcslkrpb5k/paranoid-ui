@@ -46,6 +46,34 @@ It is made for films (owner, 2026-12-26).
   those, by the places they show: `on_stills`. They may come one by one, in any order and late. Until one is
   there, one from close by stands in, if there is any, and never one from further away.
 
+## Drop-down lists
+
+`Dropdown` lets the user choose one of many in the room of a button. It is a view: `ui.add_view(parent, dropdown, Size::new(220, 0))`.
+A `Choice` has a key of the application's own, a text, and perhaps a picture and a short detail. `on_change` gives the keys.
+
+| Kind | How |
+| --- | --- |
+| One of a fixed list | `Dropdown::new(choices)`. Typing goes to what begins so |
+| To search in | `.searchable()`: a field above the list. Every word typed must be in the text; what begins so comes first |
+| Fetched when wanted | `.on_want(message)`, with any of the others |
+| Several | `.several()`: each chosen one is a chip with a cross, and the list stays open |
+| Any other text as well | `Entry::new().choices(choices)`: an entry that suggests |
+
+- **Fetching:** the message has a `ChoiceQuery` with the text that was typed and how many are there already (`from`). Answer with
+  `supply(&query, choices, has_more)`, or say what went wrong with `refuse(&query, "No network")`, after which the user can try
+  again. An entry is answered through `ui.supply_choices` and `ui.refuse_choices`. An answer that comes after something else was typed
+  is dropped, so the application need not keep them in order. Letters typed quickly are one question. The next ones are
+  asked for before the user comes to the end. **Do the search yourself:** what is supplied is shown as it comes.
+- **What was chosen** need not be among the choices that are here: `chosen` and `set_chosen` take whole `Choice`s, for a setting
+  that was kept when the list was not yet fetched.
+- **Chips** take up to 3 lines (`lines`), and then "and 12 more" stands at the end, which names them when the pointer rests on it.
+  The control grows once the list is closed, so that the list never lies over it. Backspace marks the last chip, and takes it
+  away at the second press; Left and Right go to the others.
+- **The wheel changes nothing** over a closed one. Too many settings were changed that way by scrolling a page.
+- **A secret entry has no choices,** even if it is given some: what is typed there is never sent off to be searched for.
+- **Not there:** headings between choices, choices that cannot be chosen, and a menu of the right button in the search field, where
+  Ctrl+C, Ctrl+X and Ctrl+V work.
+
 ## The table
 
 `Table` is a ready one for rows and columns to read. It holds data of the application's own, for which that says how many

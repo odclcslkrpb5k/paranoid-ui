@@ -10,6 +10,7 @@ use paranoid_ui_base::{
     Button as MouseButton, Canvas, Event, Image, Key, Modifiers, Point, Pointer, Rect, Size,
 };
 
+use crate::choices::OpenList;
 use crate::clipboard::{ClipboardAsk, Reader};
 use crate::drag::{Drag, Guest, Rule};
 use crate::entry::Outcome;
@@ -123,6 +124,8 @@ pub struct Ui<M> {
     pub(crate) bell: bool,
     last_click: Option<Click>,
     pub(crate) menu: Option<Open<M>>,
+    /// The list of choices that is open. There is never a menu as well.
+    pub(crate) list: Option<OpenList>,
     /// The number of the last popup, and of the last read of the clipboard.
     pub(crate) last_popup: u64,
     pub(crate) last_read: u64,
@@ -222,6 +225,7 @@ impl<M: Clone + 'static> Ui<M> {
             bell: false,
             last_click: None,
             menu: None,
+            list: None,
             last_popup: 0,
             last_read: 0,
             readers: BTreeMap::new(),
@@ -268,6 +272,7 @@ impl<M: Clone + 'static> Ui<M> {
     /// Changes the look of everything at once.
     pub fn set_theme(&mut self, theme: Theme) {
         if self.theme != theme {
+            self.close_list();
             self.theme = theme;
             self.look = self.look.saturating_add(1);
             self.touch();
@@ -698,6 +703,14 @@ impl<M: Clone + 'static> Ui<M> {
     /// Lays everything out in a window of this size, as far as anything changed since the last
     /// time. Views may send messages.
     pub fn layout(&mut self, size: Size) {
+        self.lay_out(size);
+        if self.stale {
+            // A view found that it needs another height, now that it knows its width. Once is enough before a frame.
+            self.lay_out(size);
+        }
+    }
+
+    fn lay_out(&mut self, size: Size) {
         if self.size != size || self.stale {
             if self.size != size {
                 self.size = size;
@@ -759,6 +772,7 @@ impl<M: Clone + 'static> Ui<M> {
             capture: self.capture,
             pointer: self.pointer,
             bar: self.hold.map(|hold| (hold.raw, hold.part)),
+            list: self.list.as_ref().map(OpenList::owner),
             default: self.default,
             phase: self.phase(),
             drop: self.guest.as_ref().and_then(Guest::highlight),
@@ -820,7 +834,7 @@ impl<M: Clone + 'static> Ui<M> {
         ) {
             self.hide_tip();
         }
-        if self.menu.is_some() && self.event_beside_menu(event) {
+        if self.has_popup() && self.event_beside_popup(event) {
             return;
         }
         match event {
@@ -918,6 +932,20 @@ impl<M: Clone + 'static> Ui<M> {
         }
     }
 
+    /// A menu or a list of choices has the mouse and keyboard.
+    pub(crate) const fn has_popup(&self) -> bool {
+        self.menu.is_some() || self.list.is_some()
+    }
+
+    /// Takes an event in the window while one of those is open. False when the window needs it too.
+    pub(crate) fn event_beside_popup(&mut self, event: Event) -> bool {
+        if self.list.is_some() {
+            self.event_beside_list(event)
+        } else {
+            self.event_beside_menu(event)
+        }
+    }
+
     /// Takes an event in the window while a menu is open. False when the window needs it too.
     pub(crate) fn event_beside_menu(&mut self, event: Event) -> bool {
         self.hover_stale = true;
@@ -985,7 +1013,9 @@ impl<M: Clone + 'static> Ui<M> {
                 let rect = self.tree.get(raw).map_or_else(Rect::default, |node| node.rect);
                 let arrows = entry.arrows(&self.theme, rect).unwrap_or_default();
                 let eye = entry.eye(&self.theme, rect);
-                let is_on = arrows.iter().chain(&eye).any(|part| part.contains(self.pointer));
+                let drop = entry.drop_arrow(&self.theme, rect);
+                let is_on =
+                    arrows.iter().chain(&eye).chain(&drop).any(|part| part.contains(self.pointer));
                 if is_on { Pointer::Arrow } else { Pointer::Text }
             }
             Some(Kind::Label(label)) if label.line.is_some() => Pointer::Text,
@@ -1055,7 +1085,10 @@ impl<M: Clone + 'static> Ui<M> {
             }
         } else if button == MouseButton::Left {
             self.move_focus(Some(raw));
-            if self.press_number(raw, at) || self.press_eye(raw, at) {
+            if self.press_number(raw, at)
+                || self.press_eye(raw, at)
+                || self.press_drop_arrow(raw, at)
+            {
                 return;
             }
             self.point_caret(raw, at, held.shift && count == 1);
@@ -1256,12 +1289,17 @@ impl<M: Clone + 'static> Ui<M> {
             // Typing it would do nothing, but it is no shortcut either.
             return true;
         }
+        if self.has_choices(raw) && matches!(key, Key::Up | Key::Down | Key::F(4)) && !held.ctrl {
+            self.open_list(raw, None);
+            return true;
+        }
         if key == Key::Enter {
             self.number_done(raw);
         }
         let Some(node) = self.tree.get_mut(raw) else {
             return false;
         };
+        let mut is_changed = false;
         match &mut node.kind {
             Kind::Entry(entry) => {
                 match entry.line.key(key, held, entry.max) {
@@ -1274,12 +1312,16 @@ impl<M: Clone + 'static> Ui<M> {
                     Outcome::Ignored => return false,
                     Outcome::Moved => {}
                     Outcome::Changed => {
+                        is_changed = true;
                         let message = entry.on_change.as_ref().map(|m| m(entry.line.text()));
                         self.messages.extend(message);
                     }
                 }
                 self.redraw(raw);
                 self.number_typed(raw);
+                if is_changed {
+                    self.suggest(raw);
+                }
                 if held.shift {
                     self.offer_selected(raw);
                 }
@@ -1511,6 +1553,9 @@ impl<M: Clone + 'static> Ui<M> {
         let held = self.capture.or(self.hold.map(|hold| hold.raw));
         if held.is_some_and(|raw| !self.tree.usable(raw)) {
             self.cancel_presses();
+        }
+        if self.list.as_ref().is_some_and(|open| !self.tree.usable(open.owner())) {
+            self.close_list();
         }
         self.timers.retain(|timer| self.tree.get(timer.raw).is_some());
         self.hover_stale |= self.hovered.is_some_and(|(raw, _)| !self.tree.usable(raw));
