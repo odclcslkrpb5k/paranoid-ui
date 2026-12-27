@@ -196,6 +196,28 @@ fn keys_step_if_they_may() {
 }
 
 #[test]
+fn a_wheel_steps_if_it_may_and_up_is_more() {
+    let shuttle = |end| Shuttle::new(end).on_move(Message::Move);
+    let at = Point::new(100, 10);
+    let mut desk = Desk::new(shuttle(100));
+    assert_eq!(desk.event(Event::Wheel(at, -120, PLAIN)), []);
+    let mut desk = Desk::new(shuttle(100).wheel(5));
+    desk.change(|shuttle| shuttle.set_position(90));
+    let mut turn = |amount| desk.event(Event::Wheel(at, amount, PLAIN));
+    assert_eq!(turn(-120), moves(&[Shuttling::Stepped(95)]));
+    // Of a touchpad, in parts.
+    assert_eq!([turn(-50), turn(-50)].concat(), []);
+    assert_eq!(turn(-50), moves(&[Shuttling::Stepped(100)]));
+    assert_eq!(turn(-240), [], "it is at the end");
+    assert_eq!(turn(270), moves(&[Shuttling::Stepped(90)]));
+    // Not out of the hand.
+    desk.press(200);
+    let before = desk.position();
+    assert_eq!(desk.event(Event::Wheel(at, 1200, PLAIN)), []);
+    assert_eq!(desk.position(), before);
+}
+
+#[test]
 fn nothing_can_be_moved_along_nothing() {
     for end in [0, -5] {
         let mut desk = Desk::new(Shuttle::new(end).steps(1, 10));

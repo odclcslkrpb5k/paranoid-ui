@@ -75,6 +75,9 @@ pub struct Shuttle<M> {
     held: Option<Held>,
     /// How far the arrow and page keys go.
     steps: Option<(i64, i64)>,
+    /// What a notch of the wheel moves, and the part of one that it was turned since.
+    wheel: Option<i64>,
+    turned: i32,
     /// The least size of a still, and its shape. `None` without a film strip.
     still: Option<Size>,
     /// What was asked for last.
@@ -116,6 +119,8 @@ impl<M> Shuttle<M> {
             position: 0,
             held: None,
             steps: None,
+            wheel: None,
+            turned: 0,
             still: None,
             wanted: None,
             stills: BTreeMap::new(),
@@ -137,6 +142,13 @@ impl<M> Shuttle<M> {
     #[must_use]
     pub const fn steps(mut self, step: i64, page: i64) -> Self {
         self.steps = Some((step, page));
+        self
+    }
+
+    /// Lets the wheel move it by so much a notch, up for further on: for a volume. Each is told as `Shuttling::Stepped`.
+    #[must_use]
+    pub const fn wheel(mut self, step: i64) -> Self {
+        self.wheel = Some(step);
         self
     }
 
@@ -249,6 +261,25 @@ impl<M> Shuttle<M> {
             Some(message) => response.message(message(what)),
             None => response,
         }
+    }
+
+    /// The wheel was turned, perhaps by less than a notch.
+    fn turn(&mut self, amount: i32) -> Response<M> {
+        /// Of a wheel's 120ths.
+        const NOTCH: i32 = 120;
+        let Some(step) = self.wheel.filter(|_| self.held.is_none()) else {
+            return Response::none();
+        };
+        let all = self.turned.saturating_add(amount);
+        self.turned = all % NOTCH;
+        let up = i64::from(all / NOTCH).saturating_neg();
+        let to = self.position.saturating_add(up.saturating_mul(step)).clamp(0, self.end);
+        if to == self.position {
+            return Response::none();
+        }
+        let before = self.place();
+        self.position = to;
+        self.tell(self.moved(before), Shuttling::Stepped(to))
     }
 
     fn press(&mut self, at: Point) -> Response<M> {
@@ -409,11 +440,11 @@ impl<M: 'static> View<M> for Shuttle<M> {
                 self.tell(response, Shuttling::Cancelled)
             }
             ViewEvent::Key(key, held) => self.key(key, held),
+            ViewEvent::Wheel { amount, .. } => self.turn(amount),
             ViewEvent::Focus(_) => Response::none().redraw_only(self.place()),
             ViewEvent::Pressed { .. }
             | ViewEvent::Released { .. }
             | ViewEvent::Hover(_)
-            | ViewEvent::Wheel { .. }
             | ViewEvent::ScrollTo(_)
             | ViewEvent::WheelAside { .. }
             | ViewEvent::ScrollAsideTo(_)

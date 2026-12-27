@@ -39,7 +39,7 @@ paranoid-ui::program 17
 paranoid-ui::rest 4
 paranoid-ui::rich 2
 paranoid-ui::select 8
-paranoid-ui::shuttle 10
+paranoid-ui::shuttle 11
 paranoid-ui::surface 6
 paranoid-ui::table 11
 paranoid-ui::tabs 12

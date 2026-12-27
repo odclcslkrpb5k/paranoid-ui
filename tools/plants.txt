@@ -143,6 +143,7 @@ click_on_what_came_since|tests|FAIL .*a_click_counts_for_what_the_user_saw
 double_click_opens_another|tests|FAIL .*a_click_counts_for_what_the_user_saw
 border_dragged_untold|tests|FAIL .*columns_are_dragged_wider
 heading_left_pressed|tests|FAIL .*(a_heading_asks_for_sorting|partial_drawing_of_a_table)
+volume_goes_the_wrong_way|tests|FAIL .*a_wheel_steps_if_it_may
 popup_keys_go_astray|tests|FAIL .*a_popup_window_is_typed_in
 window_stays_too_small|tests|FAIL .*a_window_grows_when_its_widgets_need
 number_past_its_range|tests|FAIL .*(arrows_and_keys_step_a_number|no_typing_leads_out)
