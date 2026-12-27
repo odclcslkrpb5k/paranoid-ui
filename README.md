@@ -16,7 +16,7 @@ In priority order, it aims to be:
 
 **Status: milestone 1.** Labels, buttons, toggles, one-line entries and panels, in one window. It
 has no clipboard, scrolling, lists or menus yet, so it cannot replace GTK in an application today.
-[The plan](docs/plan.md) lists what comes next and every known gap.
+[The plan](docs/plan.md) lists what comes next and every known gap, and the [wish list](docs/wishlist.md) what may come some day.
 
 - [How to use it](crates/ui/README.md)
 - [Dependencies, and the `unsafe` they bring](docs/dependencies.md)

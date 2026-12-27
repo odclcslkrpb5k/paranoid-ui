@@ -15,8 +15,16 @@ enum Message {
     Done,
 }
 
-/// Says when it is dropped, as an application does that has jobs to stop.
+/// Says when it is there and when it is dropped, as an application does that has jobs to stop.
 struct Latecomer(Option<KeepAlive>);
+
+impl Latecomer {
+    #[expect(clippy::print_stdout, reason = "the test reads it")]
+    fn new(keep: KeepAlive) -> Self {
+        println!("started");
+        Self(Some(keep))
+    }
+}
 
 impl Drop for Latecomer {
     #[expect(clippy::print_stdout, reason = "the test reads it")]
@@ -49,7 +57,7 @@ fn main() -> ExitCode {
             thread::sleep(WORK);
             proxy.send(Message::Done)
         }));
-        Ok(Latecomer(Some(program.keep_alive())))
+        Ok(Latecomer::new(program.keep_alive()))
     };
     match run(Options::new("latecomer"), start) {
         Ok(()) => ExitCode::SUCCESS,

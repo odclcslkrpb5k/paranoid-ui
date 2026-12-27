@@ -419,13 +419,15 @@ fn a_program_without_a_window_opens_one_for_a_worker_and_ends_with_it() {
 fn a_lost_server_ends_a_program_without_a_window_and_stops_it_properly() {
     let mut screen = Screen::start(&[]);
     let mut program = latecomer(&screen);
-    sleep(Duration::from_millis(300));
+    let mut out = BufReader::new(program.stdout.take().unwrap());
+    let mut said = String::new();
+    out.read_line(&mut said).unwrap();
+    assert_eq!(said, "started\n");
     screen.server.kill().unwrap();
     let status = wait_for("the end", || program.try_wait().unwrap());
     assert_eq!(status.code(), Some(3), "`run` returned, and its caller chose how to end");
-    let mut said = String::new();
-    std::io::Read::read_to_string(&mut program.stdout.take().unwrap(), &mut said).unwrap();
-    assert_eq!(said, "stopped\n", "the application was dropped");
+    std::io::Read::read_to_string(&mut out, &mut said).unwrap();
+    assert_eq!(said, "started\nstopped\n", "the application was dropped");
 }
 
 /// How many frames the program shares with the server now.

@@ -128,8 +128,8 @@ Answers to what Jackstay, a clipboard history, asked for its own move are in [ja
   - **A shuttle** with a film strip, done ([view.md](view.md)).
   - **A surface for pictures that the application did not draw,** with controls over it, done ([film.md](film.md)).
   - **Fullscreen,** and a pointer that is hidden while it rests, done ([windows.md](windows.md)).
-  - **Keeping the screen awake.** By X alone if that is enough on the owner's desktop, which is to be tried. If not it
-    takes D-Bus, which the toolkit does not have.
+  - **Keeping the screen awake.** Capstan's own, by `paranoid-dbus` (owner, 2026-12-26). Whether it works on the owner's
+    desktop is to be tried.
 
 ## WebAssembly, a stretch goal
 
