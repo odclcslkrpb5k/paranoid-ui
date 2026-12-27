@@ -111,6 +111,8 @@ fn main() -> Result<(), RunError> {
   picture. Steer it from a search field with `ui.update_view(list, |list| list.step(1))`.
 - **Tables:** `Table` shows rows and columns of data that you keep, however many: headings to sort by, columns to drag wider,
   move and hide, and pages if you want them. `Pager` turns those, or pages of anything else.
+- **Two panes:** `ui.add_split(parent, Split::side_by_side().first(200))` gives you two columns with a bar between them that the user
+  drags. `stacked` is one above the other, and `second(200)` has the second keep its size. `on_move` says where the bar was left.
 - **Hints and notes:** `Entry::hint` shows in an empty field, and `Label::dim` steps back.
 - **Pictures in buttons:** `.icon(image)` and `ui.set_icon`, before the text or alone. `.icon(Icon::Play)` is one that the toolkit
   draws, in the colour and size of the text: for play, pause, sound and the like. Give a button without text a tip.

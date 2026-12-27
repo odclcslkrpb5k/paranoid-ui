@@ -11,6 +11,7 @@ use crate::host::Attention;
 use crate::host::Held;
 use crate::icons::{ButtonIcon, Shown};
 use crate::layout::{icon_gap, title_size};
+use crate::split::paint_bar;
 use crate::theme::Theme;
 use crate::tree::{Raw, Tree};
 use crate::widget::{Entry, Kind, Label, Look, Panel, Picture, Progress, Toggle, ToggleStyle};
@@ -136,7 +137,8 @@ pub(crate) fn paint<M: 'static>(
                     }
                 }
             }
-            Kind::Column(_) | Kind::Row(_) | Kind::Grid(_) => {}
+            Kind::Bar => paint_bar(canvas, theme, node.rect, look.outlined),
+            Kind::Column(_) | Kind::Row(_) | Kind::Grid(_) | Kind::Split(_) => {}
         }
         // A view shows the place itself, which may be only a part of it.
         if state.drop == Some(raw) && !matches!(node.kind, Kind::View(_)) {

@@ -154,6 +154,9 @@ unseen_row_opened|tests|FAIL .*a_page_has_so_many_rows
 pager_loses_the_keyboard|tests|FAIL .*a_pager_turns_the_pages_of_a_table
 whole_text_never_told|tests|FAIL .*a_text_that_is_cut_is_told
 headings_out_of_reach|tests|FAIL .*the_keyboard_reaches_the_headings
+bar_goes_over_the_panes|tests|FAIL .*one_pane_keeps_its_size
+bar_stays_when_a_pane_goes|tests|FAIL .*without_one_pane_the_other_has_all
+bar_stays_where_it_was_not_meant|tests|FAIL .*the_bar_is_dragged_and_tells
 popup_keys_go_astray|tests|FAIL .*a_popup_window_is_typed_in
 window_stays_too_small|tests|FAIL .*a_window_grows_when_its_widgets_need
 number_past_its_range|tests|FAIL .*(arrows_and_keys_step_a_number|no_typing_leads_out)

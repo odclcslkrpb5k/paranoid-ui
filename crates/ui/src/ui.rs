@@ -321,7 +321,9 @@ impl<M: Clone + 'static> Ui<M> {
     /// When it was removed before, or is the outermost column.
     pub fn remove<W>(&mut self, id: Id<W>) -> Result<(), UiError> {
         self.redraw(id.raw);
+        let parent = self.tree.get(id.raw).and_then(|node| node.parent);
         self.tree.remove(id.raw)?;
+        self.follow_panes(parent);
         self.touch();
         self.settle();
         Ok(())
@@ -362,6 +364,8 @@ impl<M: Clone + 'static> Ui<M> {
             | Kind::View(_)
             | Kind::Progress(_)
             | Kind::Surface(_)
+            | Kind::Split(_)
+            | Kind::Bar
             | Kind::Tabs(_) => {
                 return Err(UiError::Gone);
             }
@@ -531,7 +535,10 @@ impl<M: Clone + 'static> Ui<M> {
     /// When the widget was removed.
     pub fn set_visible<W>(&mut self, id: Id<W>, visible: bool) -> Result<(), UiError> {
         self.redraw(id.raw);
-        self.tree.get_mut(id.raw).ok_or(UiError::Gone)?.visible = visible;
+        let node = self.tree.get_mut(id.raw).ok_or(UiError::Gone)?;
+        node.visible = visible;
+        let parent = node.parent;
+        self.follow_panes(parent);
         self.redraw(id.raw);
         self.touch();
         self.settle();
@@ -941,6 +948,7 @@ impl<M: Clone + 'static> Ui<M> {
         self.hide_tip();
         if let Some(raw) = self.pressed.take() {
             self.cancel_tabs(raw);
+            self.release_bar(raw, false);
         }
         self.cancel_presses();
     }
@@ -954,6 +962,7 @@ impl<M: Clone + 'static> Ui<M> {
         if let Some(raw) = self.pressed {
             self.point_caret(raw, at, true);
             self.move_in_tabs(raw, at);
+            self.move_bar(raw, at);
         }
         self.move_in_view(at);
         if self.pressed.is_none() && self.capture.is_none() && self.hold.is_none() {
@@ -981,6 +990,7 @@ impl<M: Clone + 'static> Ui<M> {
             }
             Some(Kind::Label(label)) if label.line.is_some() => Pointer::Text,
             Some(Kind::View(host)) => host.pointer(self.pointer),
+            Some(Kind::Bar) => self.bar_pointer(raw),
             _ => Pointer::Arrow,
         }
     }
@@ -1038,6 +1048,11 @@ impl<M: Clone + 'static> Ui<M> {
             self.move_focus(Some(raw));
             self.pressed = Some(raw);
             self.press_tabs(raw, at, button);
+        } else if self.tree.get(raw).is_some_and(|node| matches!(node.kind, Kind::Bar)) {
+            // The keyboard stays where it is: the user goes on with that once the bar is right.
+            if button == MouseButton::Left {
+                self.press_bar(raw, at, count);
+            }
         } else if button == MouseButton::Left {
             self.move_focus(Some(raw));
             if self.press_number(raw, at) || self.press_eye(raw, at) {
@@ -1118,6 +1133,7 @@ impl<M: Clone + 'static> Ui<M> {
         if let Some(raw) = self.pressed.take() {
             self.offer_selected(raw);
             self.release_tabs(raw, at);
+            self.release_bar(raw, true);
         }
         if let Some(raw) = held {
             self.activate(raw);
@@ -1220,7 +1236,10 @@ impl<M: Clone + 'static> Ui<M> {
         if self.is_tabs(raw) {
             return held.types() && self.key_to_tabs(raw, key);
         }
-        if self.open_entry_menu(raw, key, held) || self.key_to_number(raw, key, held) {
+        if self.open_entry_menu(raw, key, held)
+            || self.key_to_number(raw, key, held)
+            || self.key_to_bar(raw, key, held)
+        {
             return true;
         }
         if let Some(edit) = self.edit_key(raw, key, held) {
@@ -1295,6 +1314,8 @@ impl<M: Clone + 'static> Ui<M> {
             | Kind::View(_)
             | Kind::Progress(_)
             | Kind::Surface(_)
+            | Kind::Split(_)
+            | Kind::Bar
             | Kind::Tabs(_) => false,
         }
     }
@@ -1370,6 +1391,8 @@ impl<M: Clone + 'static> Ui<M> {
             | Kind::View(_)
             | Kind::Progress(_)
             | Kind::Surface(_)
+            | Kind::Split(_)
+            | Kind::Bar
             | Kind::Tabs(_) => {}
         }
     }

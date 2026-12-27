@@ -131,8 +131,9 @@ Answers to what Jackstay, a clipboard history, asked for its own move are in [ja
   - **Keeping the screen awake.** Capstan's own, by `paranoid-dbus` (owner, 2026-12-26). Whether it works on the owner's
     desktop is to be tried.
 
-- **M7, tables, done:** views that scroll in two directions, and a table to read ([view.md](view.md)). No application needed them
-  when they were built (owner, 2026-12-27): the first of the [wish list](wishlist.md). Nobody has used them in a program yet.
+- **M7, from the [wish list](wishlist.md), done:** what no application needed when it was built (owner, 2026-12-27), and nobody has used
+  in a program yet. Views that scroll in two directions, and a table to read that sorts and has pages ([view.md](view.md)).
+  Two panes with a bar between them that is dragged (`Split`).
 
 ## WebAssembly, a stretch goal
 

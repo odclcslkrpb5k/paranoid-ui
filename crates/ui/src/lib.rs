@@ -24,6 +24,7 @@ mod rest;
 mod scrollbar;
 mod secret;
 mod shuttle;
+mod split;
 mod store;
 mod surface;
 mod table;
@@ -62,6 +63,7 @@ pub use program::{
     App, Ended, KeepAlive, Moment, Opening, Order, Program, Proxy, Window, WindowId,
 };
 pub use shuttle::{Shuttle, Shuttling, Stills};
+pub use split::{Panes, Split};
 pub use surface::{FilmPlan, Showing, Surface};
 pub use table::{
     ArrangedColumn, Pager, Pages, Paging, SortKey, Table, TableCell, TableColumn, TableData,

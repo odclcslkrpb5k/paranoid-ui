@@ -836,10 +836,11 @@ impl Display {
         let glyph = match pointer {
             // The desktop's own.
             Pointer::Arrow => None,
-            // xterm, hand2 and sb_h_double_arrow.
+            // xterm, hand2, sb_h_double_arrow and sb_v_double_arrow.
             Pointer::Text => Some(152),
             Pointer::Link => Some(60),
             Pointer::Sideways => Some(108),
+            Pointer::UpAndDown => Some(116),
             Pointer::Hidden => return self.hide_cursor(id),
         };
         self.set_cursor(id, glyph)

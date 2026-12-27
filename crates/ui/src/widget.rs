@@ -13,6 +13,7 @@ use crate::host::Host;
 use crate::icons::ButtonIcon;
 use crate::number::Number;
 use crate::record::Recorder;
+use crate::split::Split;
 use crate::surface::Surface;
 use crate::tabs::TabBar;
 use crate::tree::Raw;
@@ -541,6 +542,9 @@ pub enum Kind<M> {
     Progress(Progress),
     Tabs(TabBar<M>),
     Surface(Surface<M>),
+    Split(Split<M>),
+    /// Between the panes of a split.
+    Bar,
 }
 
 impl<M> Kind<M> {
@@ -566,15 +570,20 @@ impl<M> Kind<M> {
             | Self::Grid(_)
             | Self::Panel(_)
             | Self::Surface(_)
+            | Self::Split(_)
+            | Self::Bar
             | Self::Progress(_) => None,
         }
     }
 
     pub(crate) const fn takes_focus(&self) -> bool {
         match self {
-            Self::Button(_) | Self::Toggle(_) | Self::Entry(_) | Self::View(_) | Self::Tabs(_) => {
-                true
-            }
+            Self::Button(_)
+            | Self::Toggle(_)
+            | Self::Entry(_)
+            | Self::View(_)
+            | Self::Tabs(_)
+            | Self::Bar => true,
             Self::Label(_)
             | Self::Picture(_)
             | Self::Column(_)
@@ -582,6 +591,7 @@ impl<M> Kind<M> {
             | Self::Grid(_)
             | Self::Panel(_)
             | Self::Surface(_)
+            | Self::Split(_)
             | Self::Progress(_) => false,
         }
     }

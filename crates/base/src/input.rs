@@ -67,6 +67,8 @@ pub enum Pointer {
     Link,
     /// Over a border that is dragged to the left and right.
     Sideways,
+    /// Over one that is dragged up and down.
+    UpAndDown,
     /// None is shown.
     Hidden,
 }

@@ -42,14 +42,6 @@ Rows that open to show more rows: folders, an outline, the parts of a message, g
 - **How:** the application gives the rows below one when it is opened, late if need be. Opening one with 100,000 below stays fast.
 - **Missing first:** nothing.
 
-## A split pane
-
-Two areas with a border between them that is dragged: a list and what it shows, folders and files.
-
-- **Made of:** a container for two, a bar with a bevel to take hold of, and a least size for each side. The keyboard moves it as well.
-  The application is told where it was left, to keep that.
-- **Missing first:** a pointer in the shape for a border that is dragged up and down. The one for left and right is there.
-
 ## A drop-down list
 
 One of many, in the room of a button: a font, a country, a printer.

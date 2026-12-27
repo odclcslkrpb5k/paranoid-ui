@@ -5,6 +5,7 @@ use paranoid_ui_base::{Rect, Size};
 use crate::fonts::Fonts;
 use crate::icons::ButtonIcon;
 use crate::record::PROMPT;
+use crate::split;
 use crate::theme::Theme;
 use crate::tree::{Raw, Tree};
 use crate::widget::{Grid, Kind, Look, Panel, ToggleStyle};
@@ -88,6 +89,16 @@ pub(crate) fn measure<M: 'static>(
                 sizes.iter().fold(gaps(spacing, sizes.len()), |sum, &size| sum.saturating_add(size))
             };
             Size::new(sum(&cells.widths), sum(&cells.heights))
+        }
+        Kind::Bar => Size::default(),
+        Kind::Split(_) => {
+            for &child in &children {
+                measure(tree, fonts, theme, child);
+            }
+            match tree.get(raw).map(|node| &node.kind) {
+                Some(Kind::Split(split)) => split::natural(tree, split, theme),
+                _ => Size::default(),
+            }
         }
         Kind::Panel(panel) => {
             let title = title_size(panel, fonts);
@@ -298,8 +309,18 @@ pub(crate) fn arrange<M>(
         | Kind::Entry(_)
         | Kind::View(_)
         | Kind::Progress(_)
+        | Kind::Bar
         | Kind::Tabs(_) => {
             return damage;
+        }
+        Kind::Split(_) => {
+            let places = match tree.get(raw).map(|node| &node.kind) {
+                Some(Kind::Split(split)) => split::places(tree, split, theme, rect),
+                _ => Vec::new(),
+            };
+            return places.into_iter().fold(damage, |damage, (part, place)| {
+                damage.union(arrange(tree, fonts, theme, part, place))
+            });
         }
         // What lies over it is at its lower edge.
         Kind::Surface(_) => {

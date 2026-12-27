@@ -162,6 +162,9 @@ plant_unseen_row_opened() { sed -i 's/let is_here = window.contains(&self.select
 plant_pager_loses_the_keyboard() { sed -i 's/            if !on \&\& ui.has_focus(button) {/            if on \&\& ui.has_focus(button) {/' crates/ui/src/table/pager.rs; }
 plant_whole_text_never_told() { sed -i 's/        let is_cut = text.width(cell.style(), &cell.text) > room;/        let is_cut = text.width(cell.style(), \&cell.text) < room;/' "$table"; }
 plant_headings_out_of_reach() { sed -i 's/if cx.is_repeat { Response::none() } else { self.go_to_heading(0) }/if cx.is_repeat { self.go_to_heading(0) } else { Response::none() }/' "$table_input"; }
+plant_bar_goes_over_the_panes() { sed -i 's/    let (kept, thick) = (split.size.clamp(least, most), thickness(theme));/    let (kept, thick) = (split.size.clamp(least.min(9), most), thickness(theme));/' crates/ui/src/split.rs; }
+plant_bar_stays_when_a_pane_goes() { sed -i 's/        let is_between = is_there(first) \&\& is_there(second);/        let is_between = is_there(first) || is_there(second);/' crates/ui/src/split.rs; }
+plant_bar_stays_where_it_was_not_meant() { sed -i 's/            self.release_bar(raw, false);/            self.release_bar(raw, true);/' "$ui"; }
 plant_popup_keys_go_astray() { sed -i 's/let is_held = self.grab(id, Shared { mouse: true, keys: false })?;/let is_held = self.grab(id, Shared { mouse: true, keys: true })?;/' "$window"; }
 plant_window_stays_too_small() { sed -i 's/fixed.unwrap_or_else(|| now.max(min))/fixed.unwrap_or_else(|| now.max(now))/' "$window"; }
 plant_number_past_its_range() { sed -i 's/number.value = to.clamp(number.least, number.most);/number.value = to.clamp(number.least, number.most.max(9999));/' crates/ui/src/number.rs; }

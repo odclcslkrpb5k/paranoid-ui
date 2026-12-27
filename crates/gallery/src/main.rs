@@ -11,7 +11,7 @@ use paranoid_ui::{
     Accept, Action, App, Button, Column, Dialog, DragEnd, Entry, FileAnswer, FileDialog, FileEvent,
     FileRequest, Got, Grid, Icon, Id, Image, KeepAlive, Key, Label, Launch, LaunchToken, List,
     ListRow, Menu, MenuItem, Offer, Options, Pager, Panel, Program, Progress, Rect, Row, Shuttle,
-    Shuttling, Size, Stills, TEXT, TabBar, TabId, Toggle, Tray, Ui, UiError, Want, Window,
+    Shuttling, Size, Split, Stills, TEXT, TabBar, TabId, Toggle, Tray, Ui, UiError, Want, Window,
     WindowId, run,
 };
 
@@ -526,7 +526,12 @@ fn add_table(
     let page = ui.add(ui.root(), Column::new())?;
     ui.set_tab_page(tabs, tab, page)?;
     let (table, least) = planets();
-    let table = ui.add_view(page, table, least)?;
+    let panes = ui.add_split(page, Split::stacked().second(24))?;
+    let table = ui.add_view(panes.first, table, least)?;
+    ui.add(
+        panes.second,
+        Label::new("The bar above this can be dragged, or moved by its arrow keys."),
+    )?;
     let pager = Pager::add(ui, page, |what| Message::Table(Wanted::Page(what)))?;
     pager.follow(ui, table)?;
     Ok((table, pager))
