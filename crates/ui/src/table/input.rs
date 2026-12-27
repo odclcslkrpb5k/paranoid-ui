@@ -214,12 +214,9 @@ impl<D: TableData, M: 'static> Table<D, M> {
             return Response::none();
         }
         let key = self.key_at(place);
-        // Of data that changed since, only what the user sees there was meant.
-        if let Some((first, keys)) = &self.seen {
-            let saw = place.checked_sub(*first).and_then(|at| keys.get(at)).copied().flatten();
-            if key.is_none() || saw != key {
-                return Response::none();
-            }
+        // Only what the user sees there was meant.
+        if !self.is_as_seen(place) {
+            return Response::none();
         }
         if button == Button::Right {
             // The menu that follows is about what is selected.
@@ -250,7 +247,7 @@ impl<D: TableData, M: 'static> Table<D, M> {
     }
 
     /// Selects the row in a place as Ctrl and Shift say, and sends the message if that changed anything.
-    fn choose(&mut self, place: usize, held: Modifiers) -> Response<M> {
+    pub(super) fn choose(&mut self, place: usize, held: Modifiers) -> Response<M> {
         if self.data.rows() == 0 {
             return Response::none();
         }
@@ -347,6 +344,9 @@ impl<D: TableData, M: 'static> Table<D, M> {
 
     /// Gives the keyboard to the heading that is so many from the left, or to the last, and brings it in sight.
     fn go_to_heading(&mut self, slot: usize) -> Response<M> {
+        if !self.has_headings {
+            return Response::none();
+        }
         let placed = self.columns.placed();
         let slot = slot.min(placed.len().saturating_sub(1));
         let Some(placed) = placed.get(slot).copied() else {

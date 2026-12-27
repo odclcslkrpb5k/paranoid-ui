@@ -134,7 +134,7 @@ Answers to what Jackstay, a clipboard history, asked for its own move are in [ja
 - **M7, from the [wish list](wishlist.md), done:** what no application needed when it was built (owner, 2026-12-27), and nobody has used
   in a program yet. Views that scroll in two directions, and a table to read that sorts and has pages ([view.md](view.md)).
   Two panes with a bar between them that is dragged (`Split`). Drop-down lists: fixed, editable, to search in, fetched, and of
-  several with chips ([view.md](view.md)).
+  several with chips. A tree, with columns or without. Both are in [view.md](view.md) too.
 
 ## WebAssembly, a stretch goal
 

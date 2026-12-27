@@ -152,6 +152,25 @@ impl<M> Menu<M> {
         self
     }
 
+    /// The same with other messages. An item whose message has no other is left out.
+    pub(crate) fn map<N>(self, turn: &dyn Fn(M) -> Option<N>) -> Menu<N> {
+        let item = |item: MenuItem<M>| {
+            let action = match item.action {
+                Action::Send(message) => Action::Send(turn(message)?),
+                Action::Open(menu) => Action::Open(menu.map(turn)),
+                Action::Edit(raw, edit) => Action::Edit(raw, edit),
+            };
+            let MenuItem { label, shortcut, enabled, mark, .. } = item;
+            Some(MenuItem { label, shortcut, enabled, mark, action })
+        };
+        let line = |line: Option<MenuItem<M>>| match line {
+            Some(found) => item(found).map(Some),
+            None => Some(None),
+        };
+        let items = self.items.into_iter().filter_map(line).collect();
+        Menu { items, on_dismiss: self.on_dismiss.and_then(turn) }
+    }
+
     fn choosable(&self, at: usize) -> bool {
         self.items.get(at).and_then(Option::as_ref).is_some_and(|item| item.enabled)
     }

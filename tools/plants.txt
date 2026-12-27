@@ -163,6 +163,10 @@ search_loses_the_keyboard|tests|FAIL .*the_search_keeps_the_keyboard_after_a_cli
 chip_goes_when_let_go_elsewhere|tests|FAIL .*a_chip_has_a_cross_to_take_it_away
 list_outlives_its_control|tests|FAIL .*a_list_goes_with_its_control
 chips_grow_under_the_list|tests|FAIL .*several_are_chosen_and_the_list_stays
+closed_branch_keeps_the_keyboard|tests|FAIL .*a_sign_opens_and_closes_and_selects_nothing
+row_is_below_twice|tests|FAIL .*rows_that_stay_keep_what_they_are
+branch_is_asked_for_twice|tests|FAIL .*what_is_below_is_asked_for_once_and_may_come_late
+sign_counts_unseen|tests|FAIL .*a_click_counts_for_what_the_user_saw
 popup_keys_go_astray|tests|FAIL .*a_popup_window_is_typed_in
 window_stays_too_small|tests|FAIL .*a_window_grows_when_its_widgets_need
 number_past_its_range|tests|FAIL .*(arrows_and_keys_step_a_number|no_typing_leads_out)

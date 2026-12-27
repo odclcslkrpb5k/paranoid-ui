@@ -83,6 +83,22 @@ fn as_people_sort(text: &str) -> Vec<u8> {
     bytes
 }
 
+/// Things in the order of their keys, from the largest down if that is said. Those that are alike stay as they were.
+pub(super) fn sorted<'a, T>(
+    things: impl Iterator<Item = (T, SortKey<'a>)>,
+    is_down: bool,
+) -> Vec<T> {
+    let mut all: Vec<(T, Option<Ready>)> =
+        things.map(|(thing, key)| (thing, Ready::new(key))).collect();
+    all.sort_by(|(_, a), (_, b)| match (a, b) {
+        (Some(a), Some(b)) if is_down => b.compare(a),
+        (Some(a), Some(b)) => a.compare(b),
+        // Nothing comes last.
+        (a, b) => a.is_none().cmp(&b.is_none()),
+    });
+    all.into_iter().map(|(thing, _)| thing).collect()
+}
+
 /// Which row is in which place, and the other way round.
 #[derive(Clone, Debug, Default)]
 pub(super) struct Order {
@@ -93,15 +109,8 @@ pub(super) struct Order {
 impl Order {
     /// Sorts by a column. Rows that are alike in it stay in the order in which the data has them.
     pub(super) fn new(data: &impl TableData, column: usize, is_down: bool) -> Self {
-        let ready = |row| (row, Ready::new(data.sort_key(row, column)));
-        let mut rows: Vec<(usize, Option<Ready>)> = (0..data.rows()).map(ready).collect();
-        rows.sort_by(|(_, a), (_, b)| match (a, b) {
-            (Some(a), Some(b)) if is_down => b.compare(a),
-            (Some(a), Some(b)) => a.compare(b),
-            // Nothing comes last.
-            (a, b) => a.is_none().cmp(&b.is_none()),
-        });
-        let rows: Vec<usize> = rows.into_iter().map(|(row, _)| row).collect();
+        let keys = (0..data.rows()).map(|row| (row, data.sort_key(row, column)));
+        let rows: Vec<usize> = sorted(keys, is_down);
         let mut places = vec![0; rows.len()];
         for (place, &row) in rows.iter().enumerate() {
             if let Some(slot) = places.get_mut(row) {

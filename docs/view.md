@@ -46,6 +46,28 @@ It is made for films (owner, 2026-12-26).
   those, by the places they show: `on_stills`. They may come one by one, in any order and late. Until one is
   there, one from close by stands in, if there is any, and never one from further away.
 
+## The tree
+
+`Tree` has rows that open to show more rows: folders, an outline, the parts of a message. `Tree::new()` has one column and no heading,
+for the pane at the side of a window. `Tree::with_columns` has several, and is a `Table` in all else: headings that sort, widths,
+`several`, scrolling to the side. The gallery has an example.
+
+- **Rows are named by keys** of the application's own, everywhere. No two in the tree may have the same: the second is left out.
+- **What is below a row** is set with `set_below(Some(key), rows)`, and the outermost with `None`. Rows are not given with others in them,
+  so an outline from a stranger that goes 200,000 levels deep is only slow to read, and ends nothing.
+- **Fetched when it is opened:** a row that is a `branch()`, and of which nobody has said what is below it, sends the message of
+  `on_want`. Until the answer comes there is a row that says "Loading ...". `refuse(key, "No network")` says why there is none, and the user can
+  try again. An answer for a row that is gone meanwhile does nothing.
+- **To read a folder once more,** call `set_below` again with all of it. What was there before stays open and selected.
+- **It sorts** the rows below each row, and never takes one away from where it belongs.
+- **Nothing that is hidden is selected.** When a branch is closed around the selected row, the branch is selected instead, and with
+  `several` all others in it are no longer. If the user closed it, `on_select` tells.
+- **`select(key)`** opens all that a row is below, and brings it in sight.
+- **The keyboard:** Right opens a row, or goes to the first below it. Left closes it, or goes to the one above. `+` and `-` open and close
+  too. Enter and a double click do what `on_activate` says, or else open and close.
+- **Speed:** a branch with 100,000 rows opens in 14 ms, and in 39 ms if they have to be sorted (measured on 2026-12-27).
+- **Not there:** lines between the signs, dragging rows to another place, and typing the start of a name to go there.
+
 ## Drop-down lists
 
 `Dropdown` lets the user choose one of many in the room of a button. It is a view: `ui.add_view(parent, dropdown, Size::new(220, 0))`.

@@ -14,14 +14,17 @@ use self::order::Order;
 pub use self::order::SortKey;
 pub use self::pager::{Pager, Pages, Paging};
 use self::picked::Picked;
+pub use self::tree::{Tree, TreeNode};
 use crate::view::{Axis, Context, Measure, Painter, Response, Scroll, TextStyle, View, ViewEvent};
 
 mod columns;
 mod input;
+mod nodes;
 mod order;
 mod pager;
 mod paint;
 mod picked;
+mod tree;
 
 /// Above and below what is in a row, and at both sides of what is in a cell.
 const PADDING: i32 = 3;
@@ -78,6 +81,24 @@ pub struct TableCell<'a> {
     is_dim: bool,
     check: Option<bool>,
     picture: Option<&'a Image>,
+    /// Of a row in a tree.
+    branch: Option<Branch>,
+}
+
+/// Where a row is in a tree.
+#[derive(Clone, Copy, Debug)]
+struct Branch {
+    /// How many it is below.
+    depth: usize,
+    /// Whether it is open, if there is anything to open.
+    is_open: Option<bool>,
+}
+
+impl Branch {
+    /// How far from the left its sign is, which is `mark` wide.
+    fn left(self, mark: i32) -> i32 {
+        i32::try_from(self.depth).unwrap_or(i32::MAX).saturating_mul(mark.saturating_add(ASIDE))
+    }
 }
 
 impl<'a> TableCell<'a> {
@@ -113,6 +134,13 @@ impl<'a> TableCell<'a> {
         self
     }
 
+    /// Where the sign is that opens it and closes it, in the room that `room_in` gives.
+    fn sign(&self, inside: Rect, mark: i32) -> Option<Rect> {
+        let branch = self.branch.filter(|branch| branch.is_open.is_some())?;
+        let x = inside.x().saturating_add(branch.left(mark));
+        Some(Rect::new(x, inside.middle(mark), mark, mark))
+    }
+
     const fn style(&self) -> TextStyle {
         if self.is_bold { TextStyle::Bold } else { TextStyle::Regular }
     }
@@ -121,7 +149,10 @@ impl<'a> TableCell<'a> {
     fn before(&self, mark: i32) -> i32 {
         let part = |width: i32| width.saturating_add(ASIDE);
         let check = self.check.map_or(0, |_| part(mark));
-        check.saturating_add(self.picture.map_or(0, |picture| part(picture.size().w())))
+        let branch = self.branch.map_or(0, |branch| branch.left(mark).saturating_add(part(mark)));
+        branch
+            .saturating_add(check)
+            .saturating_add(self.picture.map_or(0, |picture| part(picture.size().w())))
     }
 }
 
@@ -201,8 +232,9 @@ pub struct Table<D, M> {
     /// The height of a row, and the least that was asked for.
     line_step: i32,
     least: i32,
-    /// The height of the headings.
+    /// The height of the headings: none if there are to be none.
     head: i32,
+    has_headings: bool,
     /// The side of a check mark, as the theme has it.
     mark: i32,
     /// By which column the rows are sorted, and whether from the largest down.
@@ -250,6 +282,7 @@ impl<D: TableData, M: 'static> Table<D, M> {
             line_step: 0,
             least: 0,
             head: 0,
+            has_headings: true,
             mark: 0,
             sorted: None,
             empty: String::new(),
@@ -273,6 +306,13 @@ impl<D: TableData, M: 'static> Table<D, M> {
     #[must_use]
     pub fn several(mut self) -> Self {
         self.chosen = Some((Picked::of(0..1), 0));
+        self
+    }
+
+    /// Leaves out the headings, and with them all that is done there.
+    #[must_use]
+    pub const fn without_headings(mut self) -> Self {
+        self.has_headings = false;
         self
     }
 
@@ -593,6 +633,29 @@ impl<D: TableData, M: 'static> Table<D, M> {
         Rect::new(self.back(placed.left), 0, placed.width, self.head)
     }
 
+    /// The place whose sign to open and close is at a point of the view, or as good as.
+    fn sign_at(&self, at: Point) -> Option<usize> {
+        let placed = self.columns.at(self.along(at.x)).filter(|_| at.y >= self.head)?;
+        let place = Some(self.place_at(at.y)).filter(|&place| place < self.window().end)?;
+        let row = self.rect(place);
+        let room = Rect::new(self.back(placed.left), row.y(), placed.width, row.h());
+        let inside = room_in(room);
+        let sign = self.cell_at(place, placed.column).sign(inside, self.mark)?;
+        // As high as the row, and a little wider: a small thing to hit.
+        let reach = ASIDE / 2;
+        let x = sign.x().saturating_sub(reach);
+        let w = sign.w().saturating_add(ASIDE).min(inside.right().saturating_sub(x));
+        Rect::new(x, row.y(), w, row.h()).contains(at).then_some(place)
+    }
+
+    /// Whether what is in a place is what the user sees there: the data may have changed since it was drawn.
+    fn is_as_seen(&self, place: usize) -> bool {
+        self.seen.as_ref().is_none_or(|(first, keys)| {
+            let saw = place.checked_sub(*first).and_then(|at| keys.get(at)).copied().flatten();
+            saw.is_some() && saw == self.key_at(place)
+        })
+    }
+
     /// Brings the selected row in sight, and its page before that.
     fn reveal(&mut self) {
         if let Some(rows) = self.paging {
@@ -672,7 +735,8 @@ impl<D: TableData, M: 'static> View<M> for Table<D, M> {
         let around = PADDING.saturating_mul(2);
         self.line_step = self.line.saturating_add(around).max(self.least).max(1);
         let edges = i32::from(cx.theme.bevel).saturating_mul(2);
-        self.head = self.line.saturating_add(around).saturating_add(edges);
+        let head = self.line.saturating_add(around).saturating_add(edges);
+        self.head = if self.has_headings { head } else { 0 };
         self.seen = None;
         if self.is_to_reveal {
             self.reveal();

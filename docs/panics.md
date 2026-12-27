@@ -22,6 +22,8 @@ On 2026-12-27 drop-down lists came, whose popup is a `Ui` within a `Ui`. Of 390 
 for each type of message and each build. They were sorted in the same way. No new kind, but one that was read again: both have the same
 fonts in a `RefCell`, so the outer one must have let go of them before it calls the inner one. It has, in every place.
 
+The same day the tree came, with 99 entries, sorted in the same way. No new kind.
+
 ## What was found
 
 No line of ours was found that outside data can make panic. By kind:

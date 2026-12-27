@@ -4,6 +4,7 @@ mod choices;
 mod rows;
 mod table;
 mod text;
+mod tree;
 
 use std::collections::BTreeMap;
 use std::process::{Command, ExitCode};
@@ -20,6 +21,7 @@ use choices::{add_choices, answer};
 use rows::Rows;
 use table::{PlanetTable, Wanted, planets};
 use text::Document;
+use tree::{GalleryTree, add_tree};
 
 /// Enough for a handful of rows.
 const LIST_HEIGHT: i32 = 130;
@@ -71,6 +73,8 @@ enum Message {
     Chosen(String),
     /// The list that is fetched wants more.
     Want(ChoiceQuery),
+    /// The tree wants what is below this row.
+    Below(u64),
     /// A button that only closes its window.
     Nothing,
 }
@@ -87,6 +91,7 @@ struct Handles {
     shuttle: Id<Shuttle<Message>>,
     table: (Id<PlanetTable>, Pager<Message>),
     fetched: Id<Dropdown<Message>>,
+    tree: Id<GalleryTree>,
 }
 
 /// What happens to the popup window, which has colours to search in and choose from.
@@ -276,13 +281,14 @@ impl App for Gallery {
                 ui.set_text(status, text.lines().next().unwrap_or_default())
             }
             Message::Shuttle(_) | Message::Stills(_) | Message::Fullscreen => {
-                film(ui, handles, &message)
+                film(ui, &handles, &message)
             }
             Message::Table(wanted) => table::change(ui, handles.table, wanted),
             Message::CloseTab(tab) => ui.remove_tab(tabs, tab),
             Message::Said(what) => ui.set_text(status, what),
             Message::Chosen(what) => ui.set_text(status, &what),
             Message::Want(query) => answer(ui, handles.fetched, &query),
+            Message::Below(row) => tree::answer(ui, handles.tree, row),
             Message::Selected(text) => {
                 ui.offer_selected_text(text);
                 Ok(())
@@ -516,6 +522,7 @@ fn build(ui: &mut Ui<Message>) -> Result<Handles, UiError> {
     ui.add_view(page, Document::default(), Size::new(0, LIST_HEIGHT))?;
     let table = add_table(ui, tabs)?;
     let fetched = add_choices(ui, tabs)?;
+    let tree = add_tree(ui, tabs)?;
     let row = ui.add(root, Row::new())?;
     let status = ui.add_expanding(row, Label::new("Ready.").shortened(150).selectable())?;
     let off = ui.add(row, Button::new("Disabled", Message::Quit))?;
@@ -525,7 +532,7 @@ fn build(ui: &mut Ui<Message>) -> Result<Handles, UiError> {
     ui.set_tip(greet, "Says hello to whoever is named above (Enter)")?;
     ui.accept_drops(greet, accept, |got| Message::Dropped(String::from("Greet"), got))?;
     ui.add(row, Button::new("Quit", Message::Quit))?;
-    Ok(Handles { name, greet, status, details, list, tabs, shuttle, table, fetched })
+    Ok(Handles { name, greet, status, details, list, tabs, shuttle, table, fetched, tree })
 }
 
 fn add_table(
@@ -562,7 +569,7 @@ fn dropped(ui: &mut Ui<Message>, status: Id<Label>, on: &str, got: &Got) -> Resu
 }
 
 /// What a player of films needs.
-fn film(ui: &mut Ui<Message>, handles: Handles, message: &Message) -> Result<(), UiError> {
+fn film(ui: &mut Ui<Message>, handles: &Handles, message: &Message) -> Result<(), UiError> {
     if let Message::Shuttle(what) = message {
         return ui.set_text(handles.status, &format!("{what:?}"));
     }

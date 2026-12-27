@@ -318,6 +318,41 @@ impl<M> Response<M> {
         self
     }
 
+    /// What this has done and the other as well. The messages of this one come first.
+    pub(crate) fn and(mut self, other: Self) -> Self {
+        self.used |= other.used;
+        self.messages.extend(other.messages);
+        self.redraw = match (self.redraw, other.redraw) {
+            (Redraw::Part(one), Redraw::Part(another)) => Redraw::Part(one.union(another)),
+            (Redraw::All, _) | (_, Redraw::All) => Redraw::All,
+        };
+        self.layout |= other.layout;
+        self.timers.extend(other.timers);
+        self.bell |= other.bell;
+        self.drag = other.drag.or(self.drag);
+        self.menu = other.menu.or(self.menu);
+        self.list = other.list.or(self.list);
+        self
+    }
+
+    /// Takes the messages out, for a view that has another within it, and turns those of a menu into its own. That other
+    /// view drags nothing.
+    pub(crate) fn split<N>(self, turn: &dyn Fn(M) -> Option<N>) -> (Vec<M>, Response<N>) {
+        let menu = self.menu.map(|(by, menu)| (by, menu.map(turn)));
+        let response = Response {
+            used: self.used,
+            messages: Vec::new(),
+            redraw: self.redraw,
+            layout: self.layout,
+            timers: self.timers,
+            bell: self.bell,
+            drag: None,
+            menu,
+            list: self.list,
+        };
+        (self.messages, response)
+    }
+
     /// Sends `ViewEvent::Timer` once, after this long. It replaces a timer with the same tag.
     pub fn timer(mut self, tag: u32, after: Duration) -> Self {
         self.timers.push((tag, Some(after)));
@@ -456,6 +491,17 @@ impl Painter<'_> {
         self.edge(mark, if is_on { theme.sunken() } else { theme.raised() }, theme.bevel);
         if is_on && is_lit {
             self.fill(mark.inset(mark.w() / 3), theme.text_on_selected);
+        }
+    }
+
+    /// The sign of a branch: a minus on one that is open, and else a plus.
+    pub(crate) fn sign(&mut self, sign: Rect, is_open: bool, theme: &Theme) {
+        self.fill(sign, theme.face);
+        self.edge(sign, theme.raised(), theme.bevel);
+        let inside = sign.inset(i32::from(theme.bevel).saturating_add(2));
+        self.fill(Rect::new(inside.x(), inside.middle(1), inside.w(), 1), theme.text);
+        if !is_open {
+            self.fill(Rect::new(inside.center(1), inside.y(), 1, inside.h()), theme.text);
         }
     }
 

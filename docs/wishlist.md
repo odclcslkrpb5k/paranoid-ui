@@ -33,15 +33,6 @@ An `Entry` has one line. Notes, mail, commit messages, settings files and code n
 - **Missing first:** input methods, as Chinese and Japanese need. They are missing in an `Entry` too, and are missed more here.
 - **What it is not:** a word processor, or an editor for programmers with all that is expected of one. It knows no languages.
 
-## A tree
-
-Rows that open to show more rows: folders, an outline, the parts of a message, groups of settings.
-
-- **Made of:** `List` with depth, a sign to open and close, and Left and Right on the keyboard. With the columns of `Table` it is the
-  usual view of processes or of files with their sizes, so the two should share their rows.
-- **How:** the application gives the rows below one when it is opened, late if need be. Opening one with 100,000 below stays fast.
-- **Missing first:** nothing.
-
 ## Charts
 
 Lines and bars, for what is measured: load, traffic, temperatures, sizes.

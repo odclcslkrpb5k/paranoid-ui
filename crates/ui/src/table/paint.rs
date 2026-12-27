@@ -45,6 +45,9 @@ impl<D: TableData, M: 'static> Table<D, M> {
                 painter.dotted(line, ink);
             }
         }
+        if self.columns.placed().len() < 2 {
+            return;
+        }
         // Between the columns, down to the end of the rows.
         let line = theme.text_on_view.over(theme.view, 0x30);
         let bottom = self.rect(window.end).y().min(exposed.bottom());
@@ -69,10 +72,18 @@ impl<D: TableData, M: 'static> Table<D, M> {
         let left = inside.w().saturating_sub(before).max(0);
         let text = painter.measure().cut(cell.style(), &cell.text, left);
         let width = painter.measure().width(cell.style(), &text);
-        let free = if is_right { left.saturating_sub(width).max(0) } else { 0 };
+        let free =
+            if is_right && cell.branch.is_none() { left.saturating_sub(width).max(0) } else { 0 };
         let mut x = inside.x().saturating_add(free);
-        if cell.check.is_some() || cell.picture.is_some() {
+        if before > 0 {
             painter.clipped(inside, |painter| {
+                if let Some(branch) = cell.branch {
+                    if let Some(sign) = cell.sign(inside, self.mark) {
+                        painter.sign(sign, branch.is_open == Some(true), theme);
+                    }
+                    x = x.saturating_add(branch.left(self.mark));
+                    x = x.saturating_add(self.mark).saturating_add(ASIDE);
+                }
                 if let Some(is_on) = cell.check {
                     let side = i32::from(theme.indicator);
                     let mark = Rect::new(x, inside.middle(side), side, side);

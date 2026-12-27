@@ -47,5 +47,6 @@ paranoid-ui::table 18
 paranoid-ui::tabs 12
 paranoid-ui::tips 6
 paranoid-ui::tray 6
+paranoid-ui::tree 13
 paranoid-ui::ui 26
 paranoid-ui::view 22
