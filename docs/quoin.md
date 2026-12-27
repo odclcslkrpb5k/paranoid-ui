@@ -56,6 +56,11 @@ where the two differ.
 
 Quoin moves to the toolkit whole or not at all. Whatever its trial finds is improved here.
 
+**Asked for by Quoin's session, and there since 2026-12-27:** `Icon::Menu` and `Icon::Edit`, drawn after Quoin's own two pictures, which
+its owner had approved; `Icon::Home`, and `PathBar::icons` to have it before the label of the home folder, or in place of it
+(`icons_alone`); and `compact()` for a `Button` and a `Toggle::button`, 19 pixels high with a text and 20 with an icon where they are 27
+and 28. They keep their raised edges (owner, 2026-12-27).
+
 ## Not needed at first
 
 Session handling, animation, mnemonics. Right-to-left text is for much later, and dead keys (which have come since) and

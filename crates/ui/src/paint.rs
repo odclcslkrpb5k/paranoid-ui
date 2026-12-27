@@ -272,7 +272,11 @@ fn push(
         }
     });
     if look.outlined {
-        canvas.dotted(rect.inset(i32::from(theme.bevel).saturating_add(2)), ink);
+        // On a low button there is no room for it but beside the edge.
+        let bevel = i32::from(theme.bevel);
+        let above = rect.h().saturating_sub(font.line_height()) / 2;
+        let inset = bevel.saturating_add(2).min(above.saturating_sub(1)).max(bevel);
+        canvas.dotted(rect.inset(inset), ink);
     }
 }
 

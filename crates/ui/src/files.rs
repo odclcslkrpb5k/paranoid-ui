@@ -21,6 +21,7 @@ use self::mounting::{Mounts, with_drives};
 use self::records::{By, Habit, Place, Records};
 use crate::dialog::Dialog;
 use crate::drawings::DrawingFonts;
+use crate::icons::Icon;
 use crate::list::{List, ListRow};
 use crate::path_bar::PathBar;
 use crate::program::{KeepAlive, Program, Window, WindowId};
@@ -347,7 +348,9 @@ impl FileRequest {
         if let Some(parent) = self.parent {
             window = window.follows(parent).modal();
         }
-        let Some((window, handles)) = program.open(window, |ui| self.build(ui, event))? else {
+        let home = records.home.clone();
+        let opened = program.open(window, |ui| self.build(ui, home, event))?;
+        let Some((window, handles)) = opened else {
             return Ok(None);
         };
         let mut dialog = FileDialog {
@@ -381,6 +384,7 @@ impl FileRequest {
     fn build<M: Clone + 'static>(
         &self,
         ui: &mut Ui<M>,
+        home: Option<PathBuf>,
         event: impl Fn(Step) -> M + Clone + 'static,
     ) -> Result<Handles<M>, UiError> {
         let root = ui.root();
@@ -388,7 +392,9 @@ impl FileRequest {
         let did = event.clone();
         let path = ui.add_view(
             row,
-            PathBar::new().on_choose(move |to| did(Step::Path(Option::clone(to)))),
+            PathBar::new()
+                .on_choose(move |to| did(Step::Path(Option::clone(to))))
+                .icons(move |place| (*place == home && home.is_some()).then_some(Icon::Home)),
             PATH,
         )?;
         if matches!(self.purpose, Purpose::Save | Purpose::Folder) {

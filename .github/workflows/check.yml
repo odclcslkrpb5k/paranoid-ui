@@ -60,7 +60,8 @@ jobs:
           docker compose run --rm check
           docker compose run --rm supply-chain
 
-  # Each planted bug is a build of its own: one after another they take hours.
+  # Each planted bug is a build of its own: one after another they take hours. Ten jobs take half an hour each for 200; add
+  # to the list of numbers when they come near the limit.
   plants:
     needs: image
     runs-on: ubuntu-24.04
@@ -68,7 +69,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -82,7 +83,7 @@ jobs:
         run: zstd -dc "$RUNNER_TEMP/image.tar.zst" | docker load
       - name: Planted bugs
         env:
-          SHARD: ${{ matrix.shard }}/6
+          SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
         run: |
           export HOST_UID=$(id -u) HOST_GID=$(id -g)
           docker compose run --rm prove-checks prove-checks --shard "$SHARD"

@@ -45,16 +45,17 @@ pub(crate) fn measure<M: 'static>(
             Size::new(least.w().max(over.w()), least.h().max(over.h()))
         }
         Kind::Button(button) => {
-            let size = push(&button.text, &button.icon, fonts, theme);
+            let is_compact = button.is_compact;
+            let size = push(&button.text, &button.icon, is_compact, fonts, theme);
             // Nothing moves when it begins to wait for a hotkey.
             let prompt = button
                 .recorder
                 .as_ref()
-                .map(|_| push(PROMPT, &ButtonIcon::default(), fonts, theme));
+                .map(|_| push(PROMPT, &ButtonIcon::default(), is_compact, fonts, theme));
             Size::new(size.w().max(prompt.unwrap_or_default().w()), size.h())
         }
         Kind::Toggle(toggle) if toggle.style == ToggleStyle::Button => {
-            push(&toggle.text, &toggle.icon, fonts, theme)
+            push(&toggle.text, &toggle.icon, toggle.is_compact, fonts, theme)
         }
         Kind::Toggle(toggle) => {
             let text = fonts.regular.width(&toggle.text);
@@ -127,12 +128,19 @@ fn panel_edge(theme: &Theme, panel: &Panel) -> i32 {
 }
 
 /// The size of a push button.
-fn push(text: &str, icon: &ButtonIcon, fonts: &mut Fonts, theme: &Theme) -> Size {
+fn push(text: &str, icon: &ButtonIcon, is_compact: bool, fonts: &mut Fonts, theme: &Theme) -> Size {
+    /// The room above and below what is on a button that is to be low.
+    const LOW: i32 = 1;
     let icon = icon.size(fonts);
     let text = fonts.bold.width(text);
     let width = icon.w().saturating_add(icon_gap(icon.w(), text, theme)).saturating_add(text);
     let edge = i32::from(theme.padding).saturating_add(theme.bevel.into());
     let least = control(width, fonts, theme);
+    if is_compact {
+        let line = fonts.regular.line_height().max(fonts.bold.line_height());
+        let around = LOW.saturating_add(theme.bevel.into()).saturating_mul(2);
+        return Size::new(least.w(), line.max(icon.h()).saturating_add(around));
+    }
     Size::new(least.w(), least.h().max(icon.grow(edge).h()))
 }
 

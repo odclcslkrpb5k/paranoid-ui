@@ -312,3 +312,24 @@ fn what_is_meant_once_is_not_done_again_while_the_key_is_held() {
     assert_eq!(types(&mut desk, again, Key::Enter, PLAIN), [""; 0]);
     assert_eq!(types(&mut desk, new, Key::Enter, PLAIN), ["item"]);
 }
+
+#[test]
+fn a_compact_button_is_lower_and_otherwise_the_same() {
+    let mut desk = Desk::new();
+    let row = desk.ui.add(desk.ui.root(), Column::new()).unwrap();
+    let usual = desk.ui.add(row, Button::new("Hidden", "")).unwrap();
+    let low = desk.ui.add(row, Button::new("Hidden", "").compact()).unwrap();
+    let on = desk.ui.add(row, Toggle::button("Hidden").on(true).compact()).unwrap();
+    let icon = desk.ui.add(row, Button::new("", "").icon(Icon::Menu).compact()).unwrap();
+    let [usual, low, on, icon] = [desk.rect(usual), desk.rect(low), desk.rect(on), desk.rect(icon)];
+    let around = i32::from(CLASSIC.padding) + i32::from(CLASSIC.bevel);
+    let line = usual.h() - 2 * around;
+    assert_eq!((low.h(), low.w(), on.h()), (line + 4, usual.w(), line + 4));
+    assert_eq!(icon.h(), 20);
+    // It is still a button, and no flat one.
+    let corner = |desk: &Desk, rect: Rect| desk.canvas.pixel(rect.x(), rect.y());
+    assert_eq!(corner(&desk, low), Some(CLASSIC.light));
+    assert_eq!(corner(&desk, on), Some(CLASSIC.shade));
+    let below = desk.canvas.pixel(low.x() + 5, low.bottom() - 1);
+    assert_eq!(below, Some(CLASSIC.shade));
+}

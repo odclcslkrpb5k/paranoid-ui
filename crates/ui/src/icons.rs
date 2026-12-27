@@ -34,6 +34,12 @@ pub enum Icon {
     /// Corners that point out, and corners that point in.
     Fullscreen,
     Restore,
+    /// Three lines: the menu of a whole window.
+    Menu,
+    /// A pencil: to change what is written.
+    Edit,
+    /// A house: the home folder.
+    Home,
 }
 
 /// The shapes of each, by their corners.
@@ -117,6 +123,28 @@ const RESTORE: &[&[Corner]] = &[
     &[(2.0, 9.0), (7.0, 9.0), (7.0, 14.0), (5.0, 14.0), (5.0, 11.0), (2.0, 11.0)],
 ];
 
+/// Three bars. This and the pencil are drawn after those of Quoin.
+const MENU: &[&[Corner]] = &[
+    &[(1.0, 3.0), (15.0, 3.0), (15.0, 5.0), (1.0, 5.0)],
+    &[(1.0, 7.0), (15.0, 7.0), (15.0, 9.0), (1.0, 9.0)],
+    &[(1.0, 11.0), (15.0, 11.0), (15.0, 13.0), (1.0, 13.0)],
+];
+/// The end, the shaft, the two edges of the bare wood, which is light, and the lead.
+const EDIT: &[&[Corner]] = &[
+    &[(10.7, 2.3), (12.0, 1.0), (13.0, 1.0), (15.0, 3.0), (15.0, 4.0), (13.7, 5.3)],
+    &[(9.9, 2.8), (13.2, 6.1), (6.9, 12.4), (3.6, 9.1)],
+    &[(2.3, 9.8), (3.4, 9.8), (2.2, 13.2), (1.0, 13.2)],
+    &[(6.2, 11.9), (7.0, 12.8), (3.4, 14.8), (2.8, 13.8)],
+    &[(1.1, 12.4), (3.6, 14.9), (0.8, 15.2)],
+];
+/// The roof, and the walls around the door.
+const HOME: &[&[Corner]] = &[
+    &[(8.0, 1.0), (15.5, 8.0), (0.5, 8.0)],
+    &[(3.0, 8.0), (7.0, 8.0), (7.0, 14.0), (3.0, 14.0)],
+    &[(7.0, 8.0), (9.0, 8.0), (9.0, 10.0), (7.0, 10.0)],
+    &[(9.0, 8.0), (13.0, 8.0), (13.0, 14.0), (9.0, 14.0)],
+];
+
 impl Icon {
     /// Polygons that all go round the same way: where two meet, the ink is as dark as elsewhere.
     const fn shapes(self) -> &'static [&'static [Corner]] {
@@ -133,6 +161,9 @@ impl Icon {
             Self::Cross => CROSS,
             Self::Fullscreen => FULLSCREEN,
             Self::Restore => RESTORE,
+            Self::Menu => MENU,
+            Self::Edit => EDIT,
+            Self::Home => HOME,
         }
     }
 
@@ -205,7 +236,7 @@ impl From<Option<Arc<Image>>> for ButtonIcon {
 mod tests {
     use super::*;
 
-    const ALL: [Icon; 12] = [
+    const ALL: [Icon; 15] = [
         Icon::Play,
         Icon::Pause,
         Icon::Stop,
@@ -218,6 +249,9 @@ mod tests {
         Icon::Cross,
         Icon::Fullscreen,
         Icon::Restore,
+        Icon::Menu,
+        Icon::Edit,
+        Icon::Home,
     ];
 
     #[test]
@@ -253,6 +287,7 @@ mod tests {
             (Icon::Pause, "....###..###...."),
             (Icon::Stop, "...##########..."),
             (Icon::Fullscreen, "..##........##.."),
+            (Icon::Menu, "................"),
         ] {
             assert_eq!(rows(icon, 16)[5], row, "{icon:?}");
             assert!(!rows(icon, 32).concat().contains('+'), "{icon:?}");

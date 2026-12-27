@@ -153,6 +153,7 @@ pub struct Button<M> {
     pub(crate) closes: bool,
     pub(crate) letter: Option<char>,
     pub(crate) icon: ButtonIcon,
+    pub(crate) is_compact: bool,
     pub(crate) recorder: Option<Recorder<M>>,
 }
 
@@ -165,6 +166,7 @@ impl<M> Button<M> {
             closes: false,
             letter: None,
             icon: ButtonIcon::default(),
+            is_compact: false,
             recorder: None,
         }
     }
@@ -181,6 +183,15 @@ impl<M> Button<M> {
     #[must_use]
     pub const fn letter(mut self, letter: char) -> Self {
         self.letter = Some(letter);
+        self
+    }
+
+    /// Hardly higher than its text or picture, for a row of small things such as the one at the lower edge of a window. All that
+    /// is in the row has to be low, or this is as high as the rest. The smaller a button is, the harder it is to hit: leave those
+    /// that matter as they are.
+    #[must_use]
+    pub const fn compact(mut self) -> Self {
+        self.is_compact = true;
         self
     }
 
@@ -207,6 +218,7 @@ pub struct Toggle<M> {
     pub(crate) on_change: Option<OnToggle<M>>,
     pub(crate) letter: Option<char>,
     pub(crate) icon: ButtonIcon,
+    pub(crate) is_compact: bool,
 }
 
 impl<M> Toggle<M> {
@@ -218,7 +230,15 @@ impl<M> Toggle<M> {
             on_change: None,
             letter: None,
             icon: ButtonIcon::default(),
+            is_compact: false,
         }
+    }
+
+    /// Hardly higher than its text or picture, for a row of small things. Only for a toggle that looks like a button.
+    #[must_use]
+    pub const fn compact(mut self) -> Self {
+        self.is_compact = true;
+        self
     }
 
     /// A picture before the text, or alone if that is empty. A toggle shows it only if it looks like a

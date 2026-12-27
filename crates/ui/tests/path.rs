@@ -2,7 +2,7 @@
 
 use paranoid_ui::theme::CLASSIC;
 use paranoid_ui::{
-    Action, Button, Canvas, DragOver, Event, FontFiles, Fonts, Got, Id, Key, Menu, MenuItem,
+    Action, Button, Canvas, DragOver, Event, FontFiles, Fonts, Got, Icon, Id, Key, Menu, MenuItem,
     Modifiers, MouseButton, PathBar, Point, Rect, Size, TEXT, Taking, TextSize, Ui, Verdict,
 };
 
@@ -184,4 +184,37 @@ fn nothing_to_show_is_no_trouble() {
     assert_eq!(desk.labels(), "");
     assert_eq!(desk.key(Key::Enter), []);
     assert_eq!(desk.key(Key::Menu), []);
+}
+
+#[test]
+fn a_part_may_have_an_icon_beside_its_label_or_alone() {
+    let mut desk = Desk::new(WIDE, 1);
+    let plain = desk.ui.view(desk.path).unwrap().place_of("ws: me").unwrap().w();
+    let mut width = |is_alone: bool| {
+        let path = PathBar::new()
+            .on_choose(|value: &u32| Message::Go(*value))
+            .icons(|value| (*value == 0).then_some(Icon::Home));
+        desk.ui.remove(desk.path).unwrap();
+        let path = if is_alone { path.icons_alone() } else { path };
+        desk.path = desk.ui.add_view(desk.ui.root(), path, Size::new(100, 0)).unwrap();
+        let crumbs = ["ws: me", "one", "two"].map(str::to_owned).into_iter().zip(0..).collect();
+        desk.ui.update_view(desk.path, |path| path.show(crumbs, 1)).unwrap();
+        desk.ui.layout(WIDE);
+        assert_eq!(desk.labels(), "ws: me|[one]|two", "it is called what it stands for");
+        assert_eq!(desk.click("ws: me", MouseButton::Left), [Message::Go(0)]);
+        desk.ui.view(desk.path).unwrap().place_of("ws: me").unwrap().w()
+    };
+    assert_eq!(width(false) - plain, 16 + i32::from(CLASSIC.spacing));
+    let around = 2 * i32::from(CLASSIC.padding + CLASSIC.bevel);
+    assert_eq!(width(true), 16 + around);
+    // Whoever rests on the icon is told its name.
+    let at = desk.middle("ws: me");
+    desk.ui.event(Event::PointerMoved(at));
+    desk.ui.advance(std::time::Duration::from_secs(1));
+    assert_eq!(desk.ui.popups().len(), 1);
+    // Without room it is in the menu, where it has its label.
+    desk.ui.layout(Size::new(75, 200));
+    assert!(desk.labels().starts_with('\u{2026}'), "{}", desk.labels());
+    desk.click("\u{2026}", MouseButton::Left);
+    assert!(desk.ui.popups().iter().any(|popup| popup.size.w() > 40));
 }

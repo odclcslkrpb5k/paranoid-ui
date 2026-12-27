@@ -179,6 +179,8 @@ plant_subtitles_lie_under_the_controls() { sed -i 's/unwrap_or(film.bottom()).ma
 plant_letters_have_no_outline() { sed -i 's/(around \/ OF_LETTERS).max(THINNEST)/(around \/ OF_LETTERS).min(THINNEST - 2)/' crates/ui/src/subtitles.rs; }
 plant_picture_goes_over_new_letters() { sed -i 's/^        !is_in_the_way$/        self.held.is_some() || !is_in_the_way/' crates/x11/src/film.rs; }
 plant_old_letters_stay() { sed -i 's/self.draw(connection, Some(&before.letters))/self.draw(connection, Some(\&self.room.letters.clone()))/' crates/x11/src/film.rs; }
+plant_compact_is_as_high() { sed -i 's/^    if is_compact {$/    if is_compact \&\& icon.w() > 99 {/' crates/ui/src/layout.rs; }
+plant_path_icon_has_no_room() { sed -i 's/width(label).saturating_add(icon.map_or(0, /width(label).max(icon.map_or(0, /' crates/ui/src/path_bar.rs; }
 plant_popup_keys_go_astray() { sed -i 's/let is_held = self.grab(id, Shared { mouse: true, keys: false })?;/let is_held = self.grab(id, Shared { mouse: true, keys: true })?;/' "$window"; }
 plant_window_stays_too_small() { sed -i 's/fixed.unwrap_or_else(|| now.max(min))/fixed.unwrap_or_else(|| now.max(now))/' "$window"; }
 plant_number_past_its_range() { sed -i 's/number.value = to.clamp(number.least, number.most);/number.value = to.clamp(number.least, number.most.max(9999));/' crates/ui/src/number.rs; }

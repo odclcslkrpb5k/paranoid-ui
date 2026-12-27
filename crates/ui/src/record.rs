@@ -57,6 +57,7 @@ impl<M> Button<M> {
             closes: false,
             letter: None,
             icon: ButtonIcon::default(),
+            is_compact: false,
             recorder: Some(recorder),
         }
     }

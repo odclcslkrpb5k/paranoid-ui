@@ -6,6 +6,7 @@ use std::ops::Range;
 use paranoid_ui_base::{Button as MouseButton, DragOver, Edges, Key, Modifiers, Point, Rect};
 
 use crate::drag::{Taking, Verdict};
+use crate::icons::{Icon, side};
 use crate::menu::{Menu, MenuItem};
 use crate::theme::Theme;
 use crate::view::{Context, Measure, Painter, Response, TextStyle, View, ViewEvent};
@@ -15,6 +16,7 @@ const MORE: &str = "\u{2026}";
 
 type OnChoose<V, M> = Box<dyn Fn(&V) -> M>;
 type OnMenu<V, M> = Box<dyn Fn(&V, Rect) -> M>;
+type FindIcon<V> = Box<dyn Fn(&V) -> Option<Icon>>;
 type Judge<V> = Box<dyn Fn(&V, &DragOver) -> Verdict>;
 type Take<V, M> = Box<dyn Fn(&V, &DragOver) -> Taking<M>>;
 
@@ -52,7 +54,9 @@ enum Part {
 #[derive(Debug)]
 struct Placed {
     part: Part,
+    /// As the user sees it: shortened, or nothing beside an icon that is alone.
     label: String,
+    icon: Option<Icon>,
     rect: Rect,
 }
 
@@ -90,6 +94,9 @@ pub struct PathBar<V, M> {
     on_choose: Option<OnChoose<V, M>>,
     on_menu: Option<OnMenu<V, M>>,
     drops: Option<(Judge<V>, Take<V, M>)>,
+    icon: Option<FindIcon<V>>,
+    /// A part that has an icon shows that and no label.
+    is_alone: bool,
 }
 
 impl<V, M> fmt::Debug for PathBar<V, M> {
@@ -117,6 +124,8 @@ impl<V, M> PathBar<V, M> {
             on_choose: None,
             on_menu: None,
             drops: None,
+            icon: None,
+            is_alone: false,
         }
     }
 
@@ -147,6 +156,26 @@ impl<V, M> PathBar<V, M> {
         self
     }
 
+    /// Gives some parts an icon before their label: the home folder, say.
+    #[must_use]
+    pub fn icons(mut self, icon: impl Fn(&V) -> Option<Icon> + 'static) -> Self {
+        self.icon = Some(Box::new(icon));
+        self
+    }
+
+    /// Shows the icons of `icons` in place of the labels, where there is one. The label is then told when the pointer rests
+    /// there, and is in the menu of those without room.
+    #[must_use]
+    pub const fn icons_alone(mut self) -> Self {
+        self.is_alone = true;
+        self
+    }
+
+    fn icon_of(&self, crumb: usize) -> Option<Icon> {
+        let (_, value) = self.crumbs.get(crumb)?;
+        self.icon.as_ref().and_then(|icon| icon(value))
+    }
+
     /// Shows another path: labels with their values, from the top down, and which of them is shown in the
     /// window.
     pub fn show(&mut self, crumbs: Vec<(String, V)>, current: usize) -> Response<M> {
@@ -157,12 +186,24 @@ impl<V, M> PathBar<V, M> {
         Response::none().layout()
     }
 
-    /// The buttons' texts as they were laid out last, with "[]" around that of the part that is shown: for tests.
+    /// What a button is called: its text, or that which its icon stands for.
+    fn name_of<'a>(&'a self, placed: &'a Placed) -> &'a str {
+        match placed.part {
+            Part::Crumb(crumb) if placed.icon.is_some() && placed.label.is_empty() => {
+                self.crumbs.get(crumb).map_or("", |(label, _)| label)
+            }
+            Part::Crumb(_) | Part::More(_) => &placed.label,
+        }
+    }
+
+    /// The buttons' texts as they were laid out last, with "[]" around that of the part that is shown: for tests. An icon
+    /// that is alone is there as the text that it stands for.
     #[must_use]
     pub fn labels(&self) -> Vec<String> {
         let label = |placed: &Placed| {
             let is_current = placed.part == Part::Crumb(self.current);
-            if is_current { format!("[{}]", placed.label) } else { placed.label.clone() }
+            let name = self.name_of(placed);
+            if is_current { format!("[{name}]") } else { name.to_owned() }
         };
         self.placed.iter().map(label).collect()
     }
@@ -170,7 +211,7 @@ impl<V, M> PathBar<V, M> {
     /// Where the button with this text is in the view: for tests.
     #[must_use]
     pub fn place_of(&self, label: &str) -> Option<Rect> {
-        self.placed.iter().find(|placed| placed.label == label).map(|placed| placed.rect)
+        self.placed.iter().find(|placed| self.name_of(placed) == label).map(|placed| placed.rect)
     }
 
     fn at(&self, at: Point) -> Option<usize> {
@@ -244,6 +285,12 @@ impl<V, M> PathBar<V, M> {
     }
 }
 
+/// What an icon takes before a label, or alone.
+fn beside(label: &str, side: i32, theme: &Theme) -> i32 {
+    let gap = if label.is_empty() { 0 } else { i32::from(theme.spacing) };
+    side.saturating_add(gap)
+}
+
 /// The room around a button's text, on one side.
 fn edge(theme: &Theme) -> i32 {
     i32::from(theme.padding).saturating_add(theme.bevel.into())
@@ -252,9 +299,19 @@ fn edge(theme: &Theme) -> i32 {
 impl<V: 'static, M: 'static> View<M> for PathBar<V, M> {
     fn layout(&mut self, cx: &Context<'_>, text: &mut Measure<'_>) -> Response<M> {
         let around = edge(cx.theme).saturating_mul(2);
+        let icon_side = side(text.fonts);
         let mut width = |label: &str| text.width(TextStyle::Bold, label).saturating_add(around);
         let more = width(MORE);
-        let widths: Vec<i32> = self.crumbs.iter().map(|(label, _)| width(label)).collect();
+        let icons: Vec<Option<Icon>> = (0..self.crumbs.len()).map(|at| self.icon_of(at)).collect();
+        let labels =
+            self.crumbs.iter().zip(&icons).map(|((label, _), icon)| {
+                if self.is_alone && icon.is_some() { "" } else { &**label }
+            });
+        let labels: Vec<&str> = labels.collect();
+        let widths = labels.iter().zip(&icons).map(|(label, icon)| {
+            width(label).saturating_add(icon.map_or(0, |_| beside(label, icon_side, cx.theme)))
+        });
+        let widths: Vec<i32> = widths.collect();
         let shown = fold(&widths, self.current, cx.size.w(), more);
         let mut parts = Vec::new();
         if shown.start > 0 {
@@ -270,16 +327,19 @@ impl<V: 'static, M: 'static> View<M> for PathBar<V, M> {
         let mut left = 0_i32;
         self.placed.clear();
         for part in parts {
-            let (label, wants) = match &part {
-                Part::More(_) => (MORE.to_owned(), more),
+            let (label, wants, icon) = match &part {
+                Part::More(_) => (MORE.to_owned(), more, None),
                 Part::Crumb(at) => {
-                    let label = self.crumbs.get(*at).map_or("", |(label, _)| label);
+                    let label = labels.get(*at).copied().unwrap_or_default();
+                    let icon = icons.get(*at).copied().flatten();
+                    let taken = icon.map_or(0, |_| beside(label, icon_side, cx.theme));
                     let wants = widths.get(*at).copied().unwrap_or(0).min(most);
-                    let room = wants.saturating_sub(around);
-                    (text.shorten(TextStyle::Bold, label, room), wants)
+                    let room = wants.saturating_sub(around).saturating_sub(taken);
+                    (text.shorten(TextStyle::Bold, label, room), wants, icon)
                 }
             };
-            self.placed.push(Placed { part, label, rect: Rect::new(left, 0, wants, cx.size.h()) });
+            let rect = Rect::new(left, 0, wants, cx.size.h());
+            self.placed.push(Placed { part, label, icon, rect });
             left = left.saturating_add(wants);
         }
         let current = |placed: &Placed| placed.part == Part::Crumb(self.current);
@@ -325,7 +385,7 @@ impl<V: 'static, M: 'static> View<M> for PathBar<V, M> {
         text.line_height(TextStyle::Bold).saturating_add(edge(theme).saturating_mul(2))
     }
 
-    /// All of a label that had to be shortened.
+    /// All of a label that had to be shortened, or that an icon stands for.
     fn tip(&self, at: Point) -> Option<(Rect, String)> {
         let placed = self.placed.get(self.at(at)?)?;
         let Part::Crumb(crumb) = placed.part else {
@@ -380,6 +440,12 @@ impl<V: 'static, M: 'static> View<M> for PathBar<V, M> {
             let height = painter.measure().line_height(TextStyle::Bold);
             let x = placed.rect.x().saturating_add(edge(theme));
             let start = Point::new(x, placed.rect.middle(height));
+            let mut start = start;
+            if let Some(icon) = placed.icon {
+                let side = side(painter.measure().fonts);
+                painter.icon(Point::new(x, placed.rect.middle(side)), icon, side, ink);
+                start.x = x.saturating_add(beside(&placed.label, side, theme));
+            }
             painter.text(start, TextStyle::Bold, &placed.label, ink);
             if cx.focus_visible && at == self.cursor {
                 painter.dotted(placed.rect.inset(i32::from(theme.bevel).saturating_add(1)), ink);
