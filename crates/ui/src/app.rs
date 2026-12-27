@@ -603,7 +603,11 @@ fn take_events<A: App>(
                 }
                 let is_input = matches!(
                     event,
-                    Event::Key(..) | Event::Pressed(..) | Event::Released(..) | Event::Wheel(..)
+                    Event::Key(..)
+                        | Event::Pressed(..)
+                        | Event::Released(..)
+                        | Event::Wheel(..)
+                        | Event::WheelAside(..)
                 );
                 let moment = is_input.then(|| Moment::new(screen.display.input()));
                 let find = |popups: &Popups| {

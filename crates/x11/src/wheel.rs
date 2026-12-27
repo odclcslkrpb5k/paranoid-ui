@@ -5,6 +5,7 @@
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
 
+use paranoid_ui_base::{Event, Modifiers, Point};
 use x11rb::protocol::xinput::{DeviceClass, DeviceClassData, Fp3232, ScrollType, XIDeviceInfo};
 
 /// Steps are counted in 120ths, as `Event::Wheel` does.
@@ -37,6 +38,15 @@ struct Gesture {
 pub(crate) enum Way {
     Vertical,
     Horizontal,
+}
+
+impl Way {
+    pub(crate) const fn event(self, at: Point, by: i32, held: Modifiers) -> Event {
+        match self {
+            Self::Vertical => Event::Wheel(at, by, held),
+            Self::Horizontal => Event::WheelAside(at, by, held),
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -94,7 +104,7 @@ impl Wheels {
         }
     }
 
-    /// How far a movement of the pointer scrolled, in 120ths of a step. `mask` says which
+    /// Which way and how far a movement of the pointer scrolled, in 120ths of a step. `mask` says which
     /// valuators changed, a bit for each, and `values` has those in order.
     ///
     /// `None` when it did not scroll at all, and 0 for scrolling that is not meant.
@@ -104,18 +114,18 @@ impl Wheels {
         mask: &[u32],
         values: &[Fp3232],
         time: u32,
-    ) -> Option<i32> {
+    ) -> Option<(Way, i32)> {
         let mut moved = self.turned(device, mask, values);
         // Of one event, too, the larger part leads.
         moved.sort_by_key(|&(_, by)| Reverse(by.unsigned_abs()));
-        let is_scroll = !moved.is_empty();
-        let mut sum = 0_i32;
+        let first = moved.first().map(|&(way, _)| (way, 0));
+        let mut led = first?;
         for (way, by) in moved {
-            if self.leads(device, way, by, time) {
-                sum = sum.saturating_add(by);
+            if self.leads(device, way, by, time) && led.1 == 0 {
+                led = (way, by);
             }
         }
-        is_scroll.then_some(sum)
+        Some(led)
     }
 
     /// Whether this is the way the fingers mean to go.
@@ -320,7 +330,11 @@ mod tests {
         let mut wheels = wheels();
         let both = |right, down| [fixed(right), fixed(down)];
         assert_eq!(wheels.moved(9, &[0b1100], &both(0.0, 0.0), 0), None);
-        assert_eq!(wheels.moved(9, &[0b1100], &both(-1.0, 15.0), 9), Some(120));
-        assert_eq!(wheels.moved(9, &[0b0100], &[fixed(-2.0)], 18), Some(0), "drift, and no move");
+        assert_eq!(wheels.moved(9, &[0b1100], &both(-1.0, 15.0), 9), Some((Way::Vertical, 120)));
+        assert_eq!(
+            wheels.moved(9, &[0b0100], &[fixed(-2.0)], 18),
+            Some((Way::Horizontal, 0)),
+            "drift, and no move"
+        );
     }
 }

@@ -109,6 +109,8 @@ fn main() -> Result<(), RunError> {
   range, whatever is typed there.
 - **Lists:** `List` is a ready `View`: rows with a text, something short at the right and room for a
   picture. Steer it from a search field with `ui.update_view(list, |list| list.step(1))`.
+- **Tables:** `Table` shows rows and columns of data that you keep, however many: headings to sort by, columns to drag wider,
+  move and hide.
 - **Hints and notes:** `Entry::hint` shows in an empty field, and `Label::dim` steps back.
 - **Pictures in buttons:** `.icon(image)` and `ui.set_icon`, before the text or alone.
 - **Menus on widgets:** `ui.on_menu(id, message)` tells of a right press or the Menu key on a widget,

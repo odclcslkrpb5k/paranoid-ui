@@ -9,8 +9,8 @@ use paranoid_ui_text::{ELLIPSIS, Font};
 use crate::entry::Line;
 use crate::fonts::Fonts;
 use crate::host::Attention;
+use crate::host::Held;
 use crate::layout::{icon_gap, title_size};
-use crate::scrollbar::Part;
 use crate::theme::Theme;
 use crate::tree::{Raw, Tree};
 use crate::widget::{Entry, Kind, Label, Look, Panel, Picture, Progress, Toggle, ToggleStyle};
@@ -25,7 +25,7 @@ pub(crate) struct State {
     pub(crate) capture: Option<Raw>,
     pub(crate) pointer: Point,
     /// The part of which view's scrollbar is held down.
-    pub(crate) bar: Option<(Raw, Part)>,
+    pub(crate) bar: Option<(Raw, Held)>,
     pub(crate) default: Option<Raw>,
     /// How far the block of a busy progress bar is on its way to and fro, out of `Progress::WHOLE`.
     pub(crate) phase: u16,

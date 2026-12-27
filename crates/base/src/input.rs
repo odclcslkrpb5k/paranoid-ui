@@ -65,6 +65,8 @@ pub enum Pointer {
     Text,
     /// Over what a click follows.
     Link,
+    /// Over a border that is dragged to the left and right.
+    Sideways,
     /// None is shown.
     Hidden,
 }
@@ -83,8 +85,10 @@ pub enum Event {
     /// two means anything.
     Pressed(Point, Button, Modifiers, u32),
     Released(Point, Button),
-    /// A turn of either wheel, in 120ths of a step, positive for further down or right.
+    /// A turn of the wheel, in 120ths of a step, positive for further down.
     Wheel(Point, i32, Modifiers),
+    /// The same to the side, positive for further right: a second wheel, one that tilts, or two fingers.
+    WheelAside(Point, i32, Modifiers),
     Key(Key, Modifiers),
     /// A key went down: which one, if it can be a hotkey. What it types follows as `Key`, if it types
     /// anything.

@@ -474,6 +474,8 @@ impl<M: 'static> View<M> for List<M> {
             | ViewEvent::Released { .. }
             | ViewEvent::Moved { .. }
             | ViewEvent::Hover(_)
+            | ViewEvent::WheelAside { .. }
+            | ViewEvent::ScrollAsideTo(_)
             | ViewEvent::Timer(_) => Response::none(),
         }
     }

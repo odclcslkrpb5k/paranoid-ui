@@ -836,9 +836,10 @@ impl Display {
         let glyph = match pointer {
             // The desktop's own.
             Pointer::Arrow => None,
-            // xterm and hand2.
+            // xterm, hand2 and sb_h_double_arrow.
             Pointer::Text => Some(152),
             Pointer::Link => Some(60),
+            Pointer::Sideways => Some(108),
             Pointer::Hidden => return self.hide_cursor(id),
         };
         self.set_cursor(id, glyph)
@@ -1425,10 +1426,10 @@ impl Display {
                 match wheels.moved(e.sourceid, &e.valuator_mask, &e.axisvalues, e.time) {
                     None => (e.event, Some(Event::PointerMoved(at))),
                     // Scrolling does not move the pointer.
-                    Some(0) => return Ok(None),
-                    Some(by) => {
+                    Some((_, 0)) => return Ok(None),
+                    Some((way, by)) => {
                         self.used(e.event, e.time)?;
-                        (e.event, Some(Event::Wheel(at, by, held(&e.mods))))
+                        (e.event, Some(way.event(at, by, held(&e.mods))))
                     }
                 }
             }
@@ -1468,9 +1469,10 @@ impl Display {
     ) -> Result<Option<Event>, Error> {
         self.used(window, time)?;
         Ok(match detail {
-            // Up and left, then down and right.
-            4 | 6 => Some(Event::Wheel(at, -STEP, held)),
-            5 | 7 => Some(Event::Wheel(at, STEP, held)),
+            4 => Some(Event::Wheel(at, -STEP, held)),
+            5 => Some(Event::Wheel(at, STEP, held)),
+            6 => Some(Event::WheelAside(at, -STEP, held)),
+            7 => Some(Event::WheelAside(at, STEP, held)),
             other => button(other).map(|b| Event::Pressed(at, b, held, time)),
         })
     }

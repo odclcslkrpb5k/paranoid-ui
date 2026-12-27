@@ -315,6 +315,8 @@ impl<V: 'static, M: 'static> View<M> for PathBar<V, M> {
             | ViewEvent::Hover(_)
             | ViewEvent::Wheel { .. }
             | ViewEvent::ScrollTo(_)
+            | ViewEvent::WheelAside { .. }
+            | ViewEvent::ScrollAsideTo(_)
             | ViewEvent::Timer(_) => Response::none(),
         }
     }

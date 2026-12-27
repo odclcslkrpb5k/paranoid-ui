@@ -415,6 +415,8 @@ impl<M: 'static> View<M> for Shuttle<M> {
             | ViewEvent::Hover(_)
             | ViewEvent::Wheel { .. }
             | ViewEvent::ScrollTo(_)
+            | ViewEvent::WheelAside { .. }
+            | ViewEvent::ScrollAsideTo(_)
             | ViewEvent::Timer(_) => Response::none(),
         }
     }

@@ -66,7 +66,9 @@ impl<M: Clone + 'static> Ui<M> {
         let is_used = match event {
             // A window that opens or goes under it has the server tell where it is, too.
             Event::PointerMoved(at) => at != self.pointer || !self.pointer_inside,
-            Event::Pressed(..) | Event::Released(..) | Event::Wheel(..) => true,
+            Event::Pressed(..) | Event::Released(..) | Event::Wheel(..) | Event::WheelAside(..) => {
+                true
+            }
             Event::PointerLeft
             | Event::Resized(_)
             | Event::Exposed(_)

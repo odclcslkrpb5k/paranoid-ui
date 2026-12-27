@@ -791,7 +791,10 @@ impl<M: Clone + 'static> Ui<M> {
             return;
         }
         self.menu_at = None;
-        if matches!(event, Event::Pressed(..) | Event::Key(..) | Event::Wheel(..)) {
+        if matches!(
+            event,
+            Event::Pressed(..) | Event::Key(..) | Event::Wheel(..) | Event::WheelAside(..)
+        ) {
             self.hide_tip();
         }
         if self.menu.is_some() && self.event_beside_menu(event) {
@@ -814,7 +817,8 @@ impl<M: Clone + 'static> Ui<M> {
                 self.release(at, button);
                 self.hover();
             }
-            Event::Wheel(at, amount, held) => self.wheel(at, amount, held),
+            Event::Wheel(at, amount, held) => self.wheel(at, amount, held, held.shift),
+            Event::WheelAside(at, amount, held) => self.wheel(at, amount, held, true),
             // The next `layout` is given the new size, and a key was seen to above.
             Event::Resized(_) | Event::KeyDown(_) | Event::KeyRepeats => {}
             Event::NoHold => match self.on_no_hold.take() {
@@ -902,7 +906,7 @@ impl<M: Clone + 'static> Ui<M> {
             Event::PointerMoved(at) => (self.pointer, self.pointer_inside) = (at, true),
             Event::PointerLeft => self.pointer_inside = false,
             Event::KeyDown(_) | Event::KeyRepeats => drop(self.key_news(event)),
-            Event::Released(..) | Event::Wheel(..) => {}
+            Event::Released(..) | Event::Wheel(..) | Event::WheelAside(..) => {}
             Event::Active(false) | Event::CloseRequested | Event::NoHold => {
                 self.dismiss_menu();
                 return false;
@@ -1104,7 +1108,7 @@ impl<M: Clone + 'static> Ui<M> {
         }
     }
 
-    fn wheel(&mut self, at: Point, amount: i32, held: Modifiers) {
+    fn wheel(&mut self, at: Point, amount: i32, held: Modifiers, aside: bool) {
         if let Some(raw) = self.under(at) {
             if self.is_tabs(raw) {
                 self.scroll_tabs(raw, amount.signum());
@@ -1113,7 +1117,12 @@ impl<M: Clone + 'static> Ui<M> {
             if self.focus == Some(raw) && amount != 0 {
                 self.step_number(raw, if amount < 0 { 1 } else { -1 });
             }
-            self.tell(raw, ViewEvent::Wheel { amount, held });
+            let has_aside =
+                |node: &Node<M>| matches!(&node.kind, Kind::View(host) if host.has_aside());
+            let is_aside = aside && self.tree.get(raw).is_some_and(has_aside);
+            let event = ViewEvent::Wheel { amount, held };
+            let sideways = ViewEvent::WheelAside { amount, held };
+            self.tell(raw, if is_aside { sideways } else { event });
         }
     }
 

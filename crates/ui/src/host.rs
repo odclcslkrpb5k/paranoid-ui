@@ -14,7 +14,9 @@ use crate::scrollbar::{Bar, Part};
 use crate::theme::Theme;
 use crate::tree::{Id, Node, Raw, UiError};
 use crate::ui::Ui;
-use crate::view::{Axis, Buttons, Context, Measure, Painter, Redraw, Response, View, ViewEvent};
+use crate::view::{
+    Axis, Buttons, Context, Measure, Painter, Redraw, Response, Scroll, View, ViewEvent,
+};
 use crate::widget::{Container, Kind};
 
 /// Holding an arrow or the trough scrolls again after this long, and then this often.
@@ -30,14 +32,74 @@ pub struct Host<M> {
     height: i32,
     /// What the view has, without its edge and scrollbar.
     pub(crate) inside: Rect,
-    pub(crate) bar: Option<Bar>,
+    bars: Bars,
     /// Asked for a layout.
     stale: bool,
     /// The rectangle and look it was last laid out for.
     laid: Option<(Rect, u64)>,
 }
 
+/// A view's scrollbars.
+#[derive(Clone, Copy, Debug, Default)]
+struct Bars {
+    main: Option<Bar>,
+    /// Across the other.
+    aside: Option<Bar>,
+    /// Where the two meet.
+    corner: Rect,
+}
+
+impl Bars {
+    /// Beside or below what they leave of a view's room, which is returned too.
+    fn new(all: Rect, thickness: i32, axis: Axis, has: (bool, bool)) -> (Rect, Self) {
+        let (is_beside, is_below) = match axis {
+            Axis::Vertical => has,
+            Axis::Horizontal => (has.1, has.0),
+        };
+        let w = all.w().saturating_sub(if is_beside { thickness } else { 0 }).max(0);
+        let h = all.h().saturating_sub(if is_below { thickness } else { 0 }).max(0);
+        let inside = Rect::new(all.x(), all.y(), w, h);
+        let (right, bottom) = (all.skip_left(w), all.skip_top(h));
+        let beside = Rect::new(right.x(), all.y(), right.w(), h);
+        let below = Rect::new(all.x(), bottom.y(), w, bottom.h());
+        let bar = |axis, rect, is_there: bool| {
+            is_there.then(|| Bar { rect, scroll: Scroll { axis, ..Scroll::default() } })
+        };
+        let vertical = bar(Axis::Vertical, beside, is_beside);
+        let horizontal = bar(Axis::Horizontal, below, is_below);
+        let corner = Rect::new(right.x(), bottom.y(), right.w(), bottom.h());
+        let (main, aside) = match axis {
+            Axis::Vertical => (vertical, horizontal),
+            Axis::Horizontal => (horizontal, vertical),
+        };
+        (inside, Self { main, aside, corner })
+    }
+
+    fn part(&self, at: Point) -> Option<Held> {
+        let part = |bar: Option<Bar>, is_aside| {
+            bar.and_then(|bar| bar.part(at)).map(|part| Held { is_aside, part })
+        };
+        part(self.main, false).or_else(|| part(self.aside, true))
+    }
+
+    const fn of(&self, held: Held) -> Option<Bar> {
+        if held.is_aside { self.aside } else { self.main }
+    }
+}
+
+/// A part of one of the two scrollbars.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Held {
+    is_aside: bool,
+    part: Part,
+}
+
 impl<M: 'static> Host<M> {
+    /// Whether there is more to the side than has room.
+    pub(crate) const fn has_aside(&self) -> bool {
+        self.bars.aside.is_some()
+    }
+
     /// The least room it takes.
     pub(crate) fn measure(&mut self, fonts: &mut Fonts, theme: &Theme) -> Size {
         self.height = self.view.height(theme, &mut Measure { fonts });
@@ -78,8 +140,8 @@ pub(crate) struct Attention {
     pub(crate) captured: bool,
     /// In the window.
     pub(crate) pointer: Point,
-    /// The part of its scrollbar that is held down.
-    pub(crate) bar: Option<Part>,
+    /// The part of a scrollbar that is held down.
+    pub(crate) bar: Option<Held>,
     pub(crate) drag_threshold: i32,
     pub(crate) is_repeat: bool,
 }
@@ -125,10 +187,21 @@ impl<M: 'static> Host<M> {
             let origin = Point::new(self.inside.x(), self.inside.y());
             self.view.paint(&cx, &mut Painter { canvas, fonts, origin });
         });
-        if let Some(bar) = &self.bar {
-            canvas.clipped(bar.rect, |canvas| bar.paint(canvas, theme, attention.bar, enabled));
+        for (bar, is_aside) in [(&self.bars.main, false), (&self.bars.aside, true)] {
+            if let Some(bar) = bar {
+                let held = attention.bar.filter(|held| held.is_aside == is_aside);
+                let held = held.map(|held| held.part);
+                canvas.clipped(bar.rect, |canvas| bar.paint(canvas, theme, held, enabled));
+            }
         }
+        canvas.fill(self.bars.corner, theme.face);
     }
+}
+
+/// What both scrollbars of a view show.
+fn scrolls<M: 'static>(view: &dyn View<M>) -> (Scroll, Scroll) {
+    let scroll = view.scroll();
+    (scroll, Scroll { axis: scroll.axis.other(), ..view.scroll_aside() })
 }
 
 /// A timer a view set.
@@ -143,7 +216,7 @@ pub(crate) struct Timer {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Hold {
     pub(crate) raw: Raw,
-    pub(crate) part: Part,
+    pub(crate) part: Held,
     /// When it scrolls again.
     due: Duration,
 }
@@ -167,7 +240,7 @@ impl<M: Clone + 'static> Ui<M> {
             min,
             height: 0,
             inside: Rect::default(),
-            bar: None,
+            bars: Bars::default(),
             stale: true,
             laid: None,
         };
@@ -230,13 +303,15 @@ impl<M: Clone + 'static> Ui<M> {
         let (rect, inside) = (*rect, host.inside);
         let response =
             call(&mut *host.view, &attention.context(&self.theme, inside), &mut self.fonts.get());
-        let scroll = host.view.scroll();
-        if let Some(bar) = &mut host.bar
-            && bar.scroll != scroll
-        {
-            bar.scroll = scroll;
-            self.damage = self.damage.union(bar.rect);
-            self.hover_stale = true;
+        let (scroll, aside) = scrolls(&*host.view);
+        for (bar, scroll) in [(&mut host.bars.main, scroll), (&mut host.bars.aside, aside)] {
+            if let Some(bar) = bar
+                && bar.scroll != scroll
+            {
+                bar.scroll = scroll;
+                self.damage = self.damage.union(bar.rect);
+                self.hover_stale = true;
+            }
         }
         let mut is_resized = false;
         if response.layout {
@@ -324,25 +399,25 @@ impl<M: Clone + 'static> Ui<M> {
 
     fn lay_out_view(&mut self, raw: Raw, wanted: (Rect, u64)) {
         let all = wanted.0.inset(self.theme.bevel.into());
-        self.give_room(raw, all, None);
-        let scroll = match self.tree.get(raw) {
-            Some(Node { kind: Kind::View(host), .. }) => host.view.scroll(),
-            _ => return,
-        };
-        if scroll.length > scroll.page {
-            let bar = i32::from(self.theme.scrollbar);
-            let (inside, beside) = match scroll.axis {
-                Axis::Vertical => {
-                    let w = all.w().saturating_sub(bar);
-                    (Rect::new(all.x(), all.y(), w, all.h()), all.skip_left(w.max(0)))
-                }
-                Axis::Horizontal => {
-                    let h = all.h().saturating_sub(bar);
-                    (Rect::new(all.x(), all.y(), all.w(), h), all.skip_top(h.max(0)))
-                }
+        // Each bar takes room, and may make the other one needed. None goes again, even if everything now fits: that
+        // could go on for ever.
+        let mut has = (false, false);
+        loop {
+            let axis = match self.tree.get(raw) {
+                Some(Node { kind: Kind::View(host), .. }) => host.view.scroll().axis,
+                _ => return,
             };
-            // The bar stays even if everything now fits: a third layout could go on for ever.
-            self.give_room(raw, inside, Some(Bar { rect: beside, scroll }));
+            let (inside, bars) = Bars::new(all, self.theme.scrollbar.into(), axis, has);
+            self.give_room(raw, inside, bars);
+            let Some(Node { kind: Kind::View(host), .. }) = self.tree.get(raw) else {
+                return;
+            };
+            let (scroll, aside) = scrolls(&*host.view);
+            let before = has;
+            has = (has.0 || scroll.length > scroll.page, has.1 || aside.length > aside.page);
+            if has == before {
+                break;
+            }
         }
         if let Some(Node { kind: Kind::View(host), .. }) = self.tree.get_mut(raw) {
             host.stale = false;
@@ -352,10 +427,10 @@ impl<M: Clone + 'static> Ui<M> {
         self.damage = self.damage.union(wanted.0);
     }
 
-    fn give_room(&mut self, raw: Raw, inside: Rect, bar: Option<Bar>) {
+    fn give_room(&mut self, raw: Raw, inside: Rect, bars: Bars) {
         if let Some(Node { kind: Kind::View(host), .. }) = self.tree.get_mut(raw) {
             host.inside = inside;
-            host.bar = bar;
+            host.bars = bars;
         }
         self.with_view(raw, |view, cx, fonts| view.layout(cx, &mut Measure { fonts }));
     }
@@ -372,7 +447,7 @@ impl<M: Clone + 'static> Ui<M> {
         let Some(Node { kind: Kind::View(host), .. }) = self.tree.get(raw) else {
             return;
         };
-        let (inside, part) = (host.inside, host.bar.and_then(|bar| bar.part(at)));
+        let (inside, part) = (host.inside, host.bars.part(at));
         if self.capture.is_none()
             && let Some(part) = part
         {
@@ -391,7 +466,7 @@ impl<M: Clone + 'static> Ui<M> {
 
     /// The pointer moved with a button held from a view or on its scrollbar.
     pub(crate) fn move_in_view(&mut self, at: Point) {
-        if matches!(self.hold, Some(Hold { part: Part::Shuttle { .. }, .. })) {
+        if matches!(self.hold, Some(Hold { part: Held { part: Part::Shuttle { .. }, .. }, .. })) {
             self.scroll_by_hold();
         }
         if let Some(raw) = self.capture
@@ -451,17 +526,18 @@ impl<M: Clone + 'static> Ui<M> {
         let Some(Node { kind: Kind::View(host), .. }) = self.tree.get(raw) else {
             return;
         };
-        let Some(bar) = host.bar else {
+        let Some(bar) = host.bars.of(part) else {
             return;
         };
         // An arrow or the trough works only while the pointer is on it, so paging ends under it.
-        let is_shuttle = matches!(part, Part::Shuttle { .. });
-        if !is_shuttle && bar.part(self.pointer) != Some(part) {
+        let is_shuttle = matches!(part.part, Part::Shuttle { .. });
+        if !is_shuttle && bar.part(self.pointer) != Some(part.part) {
             return;
         }
-        let to = bar.target(part, self.pointer);
+        let to = bar.target(part.part, self.pointer);
         if to != bar.scroll.position {
-            self.tell(raw, ViewEvent::ScrollTo(to));
+            let event = ViewEvent::ScrollTo(to);
+            self.tell(raw, if part.is_aside { ViewEvent::ScrollAsideTo(to) } else { event });
         }
     }
 
@@ -496,7 +572,7 @@ impl<M: Clone + 'static> Ui<M> {
     #[must_use]
     pub fn next_due(&self) -> Option<Duration> {
         // The shuttle follows the pointer and repeats nothing.
-        let hold = self.hold.filter(|hold| !matches!(hold.part, Part::Shuttle { .. }));
+        let hold = self.hold.filter(|hold| !matches!(hold.part.part, Part::Shuttle { .. }));
         let dues = self.timers.iter().map(|timer| timer.due).chain(hold.map(|hold| hold.due));
         let dues = dues.chain(self.menu.as_ref().and_then(Open::due)).chain(self.tip_due());
         let dues = dues.chain(self.spin.map(|spin| spin.due));

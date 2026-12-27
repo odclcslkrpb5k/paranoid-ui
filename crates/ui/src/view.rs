@@ -18,7 +18,7 @@ use crate::theme::Theme;
 /// What an application draws itself. It is given all it may use, so a test needs no display.
 pub trait View<M>: Any {
     /// The room, the fonts or the theme changed, or a response asked for a layout: work out where
-    /// everything is. It may be called twice in a row, the second time with less room beside a
+    /// everything is. It may be called two or three times in a row, with less room beside each
     /// scrollbar, so it must not write down a new scroll position.
     fn layout(&mut self, cx: &Context<'_>, text: &mut Measure<'_>) -> Response<M>;
 
@@ -30,6 +30,12 @@ pub trait View<M>: Any {
 
     /// What the scrollbar shows. Asked after each call to `layout` and `event`.
     fn scroll(&self) -> Scroll {
+        Scroll::default()
+    }
+
+    /// What the other scrollbar shows, across that of `scroll`, for a view that is larger in both directions. Its axis
+    /// is the other one, whatever this says. Asked at the same times.
+    fn scroll_aside(&self) -> Scroll {
         Scroll::default()
     }
 
@@ -73,7 +79,7 @@ pub trait View<M>: Any {
 #[derive(Clone, Copy, Debug)]
 #[non_exhaustive]
 pub struct Context<'a> {
-    /// The view's own, without its scrollbar.
+    /// The view's own, without its scrollbars.
     pub size: Size,
     pub theme: &'a Theme,
     /// It has the keyboard, and its window does.
@@ -93,6 +99,17 @@ pub enum Axis {
     Horizontal,
     #[default]
     Vertical,
+}
+
+impl Axis {
+    /// The one across it.
+    #[must_use]
+    pub const fn other(self) -> Self {
+        match self {
+            Self::Horizontal => Self::Vertical,
+            Self::Vertical => Self::Horizontal,
+        }
+    }
 }
 
 /// What a scrollbar shows: `page` pixels of `length` are in sight, from `position` on.
@@ -175,8 +192,15 @@ pub enum ViewEvent {
         amount: i32,
         held: Modifiers,
     },
+    /// The same for the other scrollbar, while there is one: the wheel to the side, or the usual one with Shift.
+    WheelAside {
+        amount: i32,
+        held: Modifiers,
+    },
     /// The user moved the scrollbar. The position is one that `scroll` allows.
     ScrollTo(i64),
+    /// The user moved the other one. The position is one that `scroll_aside` allows.
+    ScrollAsideTo(i64),
     Key(Key, Modifiers),
     /// The view got or lost the keyboard.
     Focus(bool),

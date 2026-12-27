@@ -1,6 +1,7 @@
 //! Every widget in every state, for looking at on a real screen, and an example of an application.
 
 mod rows;
+mod table;
 mod text;
 
 use std::collections::BTreeMap;
@@ -14,6 +15,7 @@ use paranoid_ui::{
 };
 
 use rows::Rows;
+use table::{PlanetTable, Wanted, planets};
 use text::Document;
 
 /// Enough for a handful of rows.
@@ -46,6 +48,8 @@ enum Message {
     Shuttle(Shuttling),
     Stills(Stills),
     Fullscreen,
+    /// Sort the table, or turn a column of it on or off.
+    Table(Wanted),
     /// Start this program once more, and then with the token for it.
     NewProcess,
     Start(LaunchToken),
@@ -74,6 +78,7 @@ struct Handles {
     list: Id<Rows>,
     tabs: Id<TabBar<Message>>,
     shuttle: Id<Shuttle<Message>>,
+    table: Id<PlanetTable>,
 }
 
 /// What happens to the popup window, which has colours to search in and choose from.
@@ -265,6 +270,7 @@ impl App for Gallery {
             Message::Shuttle(_) | Message::Stills(_) | Message::Fullscreen => {
                 film(ui, handles, &message)
             }
+            Message::Table(wanted) => table::change(ui, handles.table, wanted),
             Message::CloseTab(tab) => ui.remove_tab(tabs, tab),
             Message::Said(what) => ui.set_text(status, what),
             Message::Selected(text) => {
@@ -495,6 +501,7 @@ fn build(ui: &mut Ui<Message>) -> Result<Handles, UiError> {
     let page = ui.add(root, Column::new())?;
     ui.set_tab_page(tabs, third, page)?;
     ui.add_view(page, Document::default(), Size::new(0, LIST_HEIGHT))?;
+    let table = add_table(ui, tabs)?;
     let row = ui.add(root, Row::new())?;
     let status = ui.add_expanding(row, Label::new("Ready.").shortened(150).selectable())?;
     let off = ui.add(row, Button::new("Disabled", Message::Quit))?;
@@ -504,7 +511,15 @@ fn build(ui: &mut Ui<Message>) -> Result<Handles, UiError> {
     ui.set_tip(greet, "Says hello to whoever is named above (Enter)")?;
     ui.accept_drops(greet, accept, |got| Message::Dropped(String::from("Greet"), got))?;
     ui.add(row, Button::new("Quit", Message::Quit))?;
-    Ok(Handles { name, greet, status, details, list, tabs, shuttle })
+    Ok(Handles { name, greet, status, details, list, tabs, shuttle, table })
+}
+
+fn add_table(ui: &mut Ui<Message>, tabs: Id<TabBar<Message>>) -> Result<Id<PlanetTable>, UiError> {
+    let tab = ui.add_tab(tabs, "A table")?;
+    let page = ui.add(ui.root(), Column::new())?;
+    ui.set_tab_page(tabs, tab, page)?;
+    let (table, least) = planets();
+    ui.add_view(page, table, least)
 }
 
 /// The seconds of a day, which the shuttle goes along.

@@ -794,6 +794,7 @@ impl<M: Clone + 'static> Program<M> {
             | Event::PointerMoved(_)
             | Event::PointerLeft
             | Event::Wheel(..)
+            | Event::WheelAside(..)
             | Event::Key(..)
             | Event::KeyDown(_)
             | Event::KeyRepeats => {
@@ -853,7 +854,10 @@ impl<M: Clone + 'static> Program<M> {
         size: Size,
         moment: Option<Moment>,
     ) -> Result<(), UiError> {
-        let is_input = matches!(event, Event::Pressed(..) | Event::Released(..) | Event::Wheel(..));
+        let is_input = matches!(
+            event,
+            Event::Pressed(..) | Event::Released(..) | Event::Wheel(..) | Event::WheelAside(..)
+        );
         if is_input && self.menu_elsewhere(None, event) {
             if let Some(tray) = &mut self.tray {
                 tray.let_go();

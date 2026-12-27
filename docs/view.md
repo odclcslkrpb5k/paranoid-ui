@@ -44,14 +44,35 @@ It is made for films (owner, 2026-12-26).
   those, by the places they show: `on_stills`. They may come one by one, in any order and late. Until one is
   there, one from close by stands in, if there is any, and never one from further away.
 
+## The table
+
+`Table` is a ready one for rows and columns to read. It holds data of the application's own, for which that says how many
+rows there are and what is in a cell (`TableData`), and it asks for the cells in sight and no others: a million rows cost what a
+screenful does. Its documentation has an example, and the gallery another.
+
+- **Change the data** with `table.change(|data| ...)`. With `key` and `find` what is selected stays so when rows come, go or
+  are sorted, and a click counts for the row that the user saw: a table that changes every second is safe to click in.
+- **It sorts nothing.** `on_sort` says which heading was clicked. Sort in `change`, and show it with `sorted_by`.
+- **Columns** are dragged wider at their right border, made to fit there by a double click, and moved by their headings.
+  `on_turn_column` gives the headings a menu to hide some. `arrangement` is all of that to be kept, and `arrange` has it back.
+- **A column without a width** gets one from its title and the rows in sight, once. One that `grows` takes the room left over.
+- **Data that takes time** may give empty cells first: `on_sight` says which rows are wanted, and `change` brings them.
+- **All rows are as high,** in one line. A text that has no room is cut at its end.
+- **The keyboard** has what it has in a `List`, and Left and Right scroll to the side. It cannot reach the headings: offer sorting
+  in a menu too.
+
+Measured with `bench` (2026-12-27, a shared machine): a screen of 2560x1440 with some 1,700 cells, all of them others at each step, takes
+6 ms to draw.
+
 ## Layout and scrolling
 
 - **`layout` is called** when the room, the fonts or the theme changed, or a response asked for it. All
   of the view is drawn afterwards. It may send messages: which items came into sight, or that the
   selection lost one.
-- **Up to twice in a row:** first with all the room. If `scroll` then says that there is more than a
+- **Up to three times in a row:** first with all the room. If `scroll` then says that there is more than a
   page, the bar is shown and `layout` is called again with the room beside it. The bar then stays,
-  even if everything fits now. Messages of both calls are delivered.
+  even if everything fits now. With two bars, the room that one takes may make the other needed. Messages of all calls are
+  delivered.
 - **Do not write down a new scroll position in `layout`.** The first call may see more room than there
   will be. Keep what the position means (an item, and how far into it), work out the number in
   `scroll`, and change it only in `event`.
@@ -59,7 +80,9 @@ It is made for films (owner, 2026-12-26).
 - **Widths may be kept** as long as `text.generation()` stays the same.
 - **The view owns the position.** The scrollbar is a picture of `scroll()`, and moving it sends
   `ScrollTo`. Its lengths are `i64`. The axis may change while running, and the bar moves with it.
-- **The wheel has no direction:** either wheel gives 120ths of a step, positive for further on.
+- **In both directions:** `scroll_aside` describes a second scrollbar, across the first. It moves with `ScrollAsideTo`, and with
+  `WheelAside`: a wheel to the side, two fingers, or the usual wheel with Shift. All three are told so only while that bar is there.
+- **Otherwise the wheel has no direction:** either wheel gives 120ths of a step, positive for further on.
   Of two fingers on a touchpad, the way they mostly go counts, and what they drift aside is dropped.
 
 ## Text of mixed styles
@@ -169,4 +192,3 @@ Timers have a tag; setting one again replaces it. `run` keeps the clock. A test 
 - **A way to measure on another thread.** 100,000 names take about 8 ms (2026-12-22, a shared machine:
   `cargo run --release -p paranoid-ui-gallery --bin bench`), and some 25 ms more the first time, to
   open fonts.
-- **Two axes.** Nobody needs them yet.

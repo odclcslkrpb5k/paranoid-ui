@@ -437,7 +437,7 @@ impl<M: Clone + 'static> Ui<M> {
                     self.choose(at, item);
                 }
             }
-            Event::Wheel(_, amount, _) => {
+            Event::Wheel(_, amount, _) | Event::WheelAside(_, amount, _) => {
                 if let Some(level) = open.levels.get_mut(at) {
                     // Three lines of about 20 pixels to a step of 120.
                     level.scroll_to(level.scroll.saturating_add(amount / 2));
