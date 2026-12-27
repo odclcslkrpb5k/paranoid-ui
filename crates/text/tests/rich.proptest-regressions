@@ -1,0 +1,11 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 0530a9826bb3a06c81156eb998529d53b2578cf2263ac329c143ae6cba70d2d1 # shrinks to text = "\u{200f}a", marks = [], room = 536870922
+cc ba4ccc5fda047bc3d2d4f2006d8b1a8d71e01de3bd31f5abc8fec2cdd68ba4f2 # shrinks to text = "一\u{200f}, \u{200f}😀", marks = [], room = 0
+cc a33f9195f53256b7ead3ed78aa2a7bf4479ad6fe30e6ee5513e01f8107e0b2f1 # shrinks to text = "\u{200f}a \u{200e}\t", marks = [], room = 0
+cc db164e55de3f2514f47aa8b433800d10c3be8c75b1dfc18bb2522dd8609095e1 # shrinks to text = "( \u{200f}", marks = [(2, 3, Bold)], room = 0
+cc 3a71302add646ce30809ab63118913b34bb2a333e073925b8dd53084970e8a15 # shrinks to text = "😀\u{200f}\u{200c}", marks = [], room = -1

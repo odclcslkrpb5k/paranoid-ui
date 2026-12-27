@@ -173,8 +173,8 @@ let byte = layout.index_at(point);                  // in `event`, and it needs 
   `cx.pointer`. `ui.offer_selected_text` gives the text to the middle button at the end, in pieces if it
   is large. `View::pointer` says what the mouse looks like.
 - `crates/gallery/src/text.rs` does all of this.
-- **The limits are those of all text here:** one glyph for each character, so no ligatures, Arabic or Hindi.
-  Pairs of letters are kerned: the width of a text is not the sum of the widths of its parts.
+- **The width of a text is not the sum of the widths of its parts:** pairs of letters are kerned, and Arabic ones join. Where a byte of a
+  line is, `Measure::width_to` says. What is in which script, and what is not there: [text.md](text.md).
 - **Emoji are in colour,** in all text here: from the font that fontconfig names for `emoji`, if that
   holds PNG pictures (`CBDT`), as Ubuntu's Noto Color Emoji does. Flags, skins and professions of several
   characters are one picture, and one step for the caret. A sign that is text by itself, like a heart,

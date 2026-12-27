@@ -140,9 +140,8 @@ Answers to what Jackstay, a clipboard history, asked for its own move are in [ja
 
 In this order (owner, 2026-12-27). What a project needs meanwhile goes before it.
 
-1. **Arabic, Hebrew, Hindi and other scripts that need shaping, in text that is shown:** labels, lists, names of files, subtitles.
-   `paranoid-font` and `paranoid-unicode` in paranoid-codecs have the shaping and the bidirectional algorithm; what is to be done here is
-   to use them without making other text slower. With it a **fuzz target for fonts in the gate** (TS-16).
+1. ~~Arabic, Hebrew, Hindi and other scripts that need shaping, in text that is shown.~~ Done (2026-12-27): [text.md](text.md). With it
+   a fuzz target for fonts in the gate (TS-16, `tools/fuzz`).
 2. **An editor for text of many lines** ([wishlist.md](wishlist.md)), with undo, finding and replacing, and a caret that works in both
    directions. With it **input methods**, for Chinese and Japanese, in an `Entry` as well.
 3. **The spreadsheet's next parts:** selecting cells and ranges, then editing.
@@ -179,8 +178,7 @@ Everything is drawn in the pixels of the screen, for some 100 to the inch. The o
 - Xvfb has no device that scrolls in fractions of a step. Quoin's session tried a touchpad on the
   owner's desktop (2026-12-22): no step counted twice. A mouse wheel with fine steps is untried.
 - No input methods, as Chinese and Japanese need. What a dead key has begun is not shown.
-- No ligatures and no right-to-left text. Kerning is there between pairs of letters, by the script and not by the
-  language, and not in a font that only stands in for a missing character.
+- What is left of text in other scripts is in [text.md](text.md), "Not there".
 - The desktop's choices for smoothing and hinting text are not followed: letters are drawn as their font has them, without hints. With light
   hinting, GTK's usual, they are a little sharper there.
 - No accessibility interface.
@@ -190,5 +188,4 @@ Everything is drawn in the pixels of the screen, for some 100 to the inch. The o
 - Pictures can be made smaller (`Image::fitted`), and no widget does it by itself.
 - The tray icon is X11's own kind (XEMBED; owner, 2026-12-22). Wayland will need the D-Bus kind, and
   the interface would do for both.
-- No fuzz target in the gate (TS-16): damaged fonts are attacked by an ignored test, run by hand
-  ([panics.md](panics.md)). Fonts are parsed in the application's process.
+- Fonts are parsed in the application's process: a fault in that costs the program ([panics.md](panics.md)).

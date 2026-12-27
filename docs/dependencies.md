@@ -18,6 +18,8 @@ of the pinned version for the word; no dependency has been audited line by line.
 
 Not used, and why:
 
+- **`libfuzzer-sys`** and `cargo-fuzz` are for the fuzz target alone (`fuzz/`, with a lockfile of its own), and in no program. The first has
+  `unsafe` and C++: it is LLVM's fuzzer.
 - **`skrifa`** read fonts here until 2026-12-27. It is good, and forbids `unsafe`, but brought 17 more crates, several of which have some, and
   has places for a panic. What it did more was hinting: letters are a little softer without (owner, who compared both).
 - **`harfrust`** (shaping) is another large parser, and `paranoid-font` has all of it.

@@ -71,17 +71,17 @@ plant_canvas_never_given_back() { sed -i 's/} else if !display.in_use(frame.show
 plant_more_shown_than_drawn() { sed -i 's/let damage = damage.intersect(Rect::of(canvas.size()));/let damage = Rect::new(0, damage.y(), canvas.size().w(), damage.h());/' crates/x11/src/surface.rs; }
 plant_tab_always_at_the_end() { sed -i 's/insert(at.min(tabs.tabs.len()), tab)/insert(at.max(9).min(tabs.tabs.len()), tab)/' crates/ui/src/tabs.rs; }
 plant_line_breaks_before_an_accent() { sed -i 's/if letters.around(end).0 != end {/if letters.around(end).0 > end {/' crates/text/src/rich.rs; }
-plant_spaces_need_room() { sed -i "s/            if c != ' ' {/            if c != '\\\\t' {/" crates/text/src/rich.rs; }
-plant_clicks_fall_one_letter_late() { sed -i 's/            if x < end {/            if x <= end {/' crates/text/src/rich.rs; }
+plant_spaces_need_room() { sed -i "s/    c == ' ' || !c.is_ascii()/    c == '\\\\t' || !c.is_ascii()/" crates/text/src/rich.rs; }
+plant_clicks_fall_one_letter_late() { sed -i 's/self.letters(run).find(|(_, place)| place.contains(&x))/self.letters(run).find(|(_, place)| x < place.start)/' crates/text/src/rich.rs; }
 plant_pipes_are_offered() { sed -i 's/    (is_folder || meta.is_file()).then_some/    (is_folder || !meta.is_symlink()).then_some/' crates/ui/src/files.rs; }
 plant_enter_replaces_a_file() { sed -i 's/.default_button("Cancel", event(Step::Move(0)))/.default_button("Cancel", event(Step::Replace))/' crates/ui/src/files.rs; }
 plant_late_folder_is_shown() { sed -i 's/Step::Read(asked, listing) if asked == self.asked =>/Step::Read(asked, listing) if asked <= self.asked =>/' crates/ui/src/files.rs; }
 plant_name_hides_its_end() { sed -i 's/202e}/202d}/' crates/ui/src/files.rs; }
 plant_letters_start_over() { sed -i 's/^        while self.last.1 <= at {/        self.last = (0, 0);\n&/' crates/text/src/rich.rs; }
-plant_selection_ends_a_letter_early() { sed -i 's/if x < end.saturating_add(width \/ 2) {/if x < end.saturating_add(width) {/' crates/text/src/rich.rs; }
+plant_selection_ends_a_letter_early() { sed -i 's|place.end.saturating_sub(place.start) / 2)|place.end.saturating_sub(place.start) / 9)|' crates/text/src/rich.rs; }
 plant_mouse_never_shows_text() { sed -i 's/if std::mem::replace(&mut surface.pointer, pointer) == pointer {/if id.0 != 0 || std::mem::replace(\&mut surface.pointer, pointer) == pointer {/' "$window"; }
 plant_emoji_fall_apart() { sed -i 's/Char { c, cluster, apart: false }/Char { c, cluster, apart: true }/' crates/text/src/emoji.rs; }
-plant_emoji_sign_takes_room() { sed -i "s/'..='\\\\u{fe0f}'/'..='\\\\u{fe0e}'/" crates/text/src/font.rs; }
+plant_unseen_sign_takes_room() { sed -i "s/| '\\\\u{feff}'/| '\\\\u{fefe}'/" crates/text/src/font.rs; }
 plant_emoji_font_not_found() { sed -i 's/choices.iter().find(|choice| choice.in_color)/choices.iter().find(|choice| !choice.in_color)/' crates/ui/src/fonts.rs; }
 plant_dead_keys_are_dead() { sed -i 's/let begins = symbol == MULTI_KEY || DEAD.contains(&symbol);/let begins = symbol == MULTI_KEY;/' crates/x11/src/compose.rs; }
 plant_short_rule_hides_a_long_one() { sed -i 's/for length in 1..keys.len() {/for length in 3..keys.len() {/' crates/x11/src/compose.rs; }
@@ -186,12 +186,21 @@ plant_slider_turns_the_film() { sed -i 's/let is_its_own = matches!(&node.kind, 
 plant_late_window_gets_no_keyboard() { sed -i 's/(self.last == 1 \&\& is_new(self.begun.elapsed()))/(self.last == 0 \&\& is_new(self.begun.elapsed()))/' "$program"; }
 plant_chinese_letter_by_letter() { sed -i 's/            self.learn_all(text);/            self.learn_all("");/' crates/text/src/font.rs; }
 plant_turn_changes_over() { sed -i 's/let before = self.turning.filter(goes_on);/let before = self.turning.filter(goes_on).filter(|_| at.x < 0);/' "$ui"; }
+plant_name_turns_itself() { sed -i "s/(None, _) if !c.is_control() \&\& !is_silent(c) => c,/(None, _) if !c.is_control() => c,/" crates/text/src/line.rs; }
+plant_hebrew_from_the_left() { sed -i 's/|spot| edge(spot, false)/|spot| edge(spot, spot.is_backward)/' crates/text/src/line.rs; }
+plant_letters_do_not_join() { sed -i 's/if std::mem::replace(&mut self.has_rules, true)/if !std::mem::replace(\&mut self.has_rules, true)/' crates/text/src/sparse.rs; }
+plant_letters_on_whole_pixels() { sed -i 's/let place = placed.x.rem_euclid(PLACES);/let place = placed.x.rem_euclid(PLACES).min(0);/' crates/text/src/line.rs; }
+plant_letters_turned_around() { sed -i "s/OVERRIDES.contains(&c) => /OVERRIDES.starts_with(\&[c]) => /" crates/text/src/sides.rs; }
+plant_hebrew_begins_left() { sed -i 's/Align::Start if line.is_backward => free,/Align::Start if line.is_backward => 0,/' crates/text/src/rich.rs; }
+plant_space_pushes_the_line() { sed -i 's/if base % 2 == 1 { 0_i32.saturating_sub(hanging) } else { 0 }/if base % 2 == 1 { hanging.min(0) } else { 0 }/' crates/text/src/rich.rs; }
+plant_cut_is_not_measured_again() { sed -i 's/let excess = self.width(&around(text, &out)).saturating_sub(room);/let excess = self.width(ELLIPSIS).saturating_sub(room);/' crates/text/src/fit.rs; }
+plant_fuzzer_finds_a_fault() { sed -i 's/is_some_and(|found| found <= at)/is_some_and(|found| found < at)/' fuzz/fuzz_targets/text.rs; }
 plant_popup_keys_go_astray() { sed -i 's/let is_held = self.grab(id, Shared { mouse: true, keys: false })?;/let is_held = self.grab(id, Shared { mouse: true, keys: true })?;/' "$window"; }
 plant_window_stays_too_small() { sed -i 's/fixed.unwrap_or_else(|| now.max(min))/fixed.unwrap_or_else(|| now.max(now))/' "$window"; }
 plant_number_past_its_range() { sed -i 's/number.value = to.clamp(number.least, number.most);/number.value = to.clamp(number.least, number.most.max(9999));/' crates/ui/src/number.rs; }
 plant_theme_name_leads_away() { sed -i "s/!name.contains('\/')/!name.contains('|')/" crates/x11/src/settings.rs; }
 plant_nearer_menu_passed_over() { sed -i 's/            if menu_of(node, raw).is_some() {/            if menu_of(node, raw).is_some() \&\& node.parent.is_none() {/' "$ui"; }
-plant_ellipsis_cuts_the_copy() { sed -i 's/|| \*stop >= out.end);/|| *stop > out.len());/' "$ui"; }
+plant_ellipsis_cuts_the_copy() { sed -i 's/at <= out.start || at >= out.end)/at <= out.start || at > self.text.len())/' crates/ui/src/paint.rs; }
 plant_shared_letter_clicks() { sed -i 's/if found.len() == 1 {/if !found.is_empty() {/' "$ui"; }
 plant_secret_shows_its_words() { sed -i 's/if count == 2 \&\& !is_secret {/if count == 2 \&\& !(is_secret \&\& count > 2) {/' "$ui"; }
 plant_tip_takes_the_pointer() { sed -i 's/version.is_some_and(|version| version.major_version >= 2)/version.is_some_and(|version| version.major_version >= 20)/' "$window"; }

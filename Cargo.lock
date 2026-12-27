@@ -223,6 +223,7 @@ dependencies = [
  "paranoid-font",
  "paranoid-ui-base",
  "paranoid-ui-image",
+ "paranoid-unicode",
  "proptest",
  "unicode-linebreak",
  "unicode-segmentation",

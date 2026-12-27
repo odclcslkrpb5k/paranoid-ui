@@ -656,3 +656,26 @@ fn the_eye_is_no_part_of_the_text_and_says_what_it_does() {
     desk.ui.event(Event::Pressed(eye, MouseButton::Left, PLAIN, 0));
     assert!(desk.show().is_empty(), "nothing changed");
 }
+
+/// "Shalom" goes from right to left, and so does what is done to it with the mouse.
+#[test]
+fn a_caret_in_hebrew_stands_where_its_letter_is() {
+    let mut desk = Desk::new();
+    let word = "\u{5e9}\u{5dc}\u{5d5}\u{5dd}";
+    let entry = desk.ui.add(desk.ui.root(), Entry::new().value(word)).unwrap();
+    desk.show();
+    let rect = desk.ui.rect(entry).unwrap();
+    // It takes the left of the field, and its first letter is on the right of it.
+    let (left, right) = (rect.x() + 1, rect.right() - 3);
+    let click = |desk: &mut Desk, x: i32| {
+        desk.down(Point::new(x, rect.middle(0)));
+        desk.up(Point::new(x, rect.middle(0)));
+    };
+    click(&mut desk, right);
+    desk.type_text("1");
+    assert_eq!(desk.ui.get(entry).unwrap().text(), format!("1{word}"));
+    desk.ui.set_text(entry, word).unwrap();
+    click(&mut desk, left);
+    desk.type_text("2");
+    assert_eq!(desk.ui.get(entry).unwrap().text(), format!("{word}2"));
+}

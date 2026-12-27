@@ -77,10 +77,10 @@ impl Outline {
 
 /// Font outlines have y upwards; masks have it downwards.
 impl Outline {
-    /// A glyph's outline, in units of its font, of which a pixel has as many as `scale` says.
-    pub(crate) fn of(glyph: &paranoid_font::Outline, scale: f32) -> Self {
+    /// A glyph's outline, in units of its font, each of which is `scale` pixels, moved to the right by `shift` pixels.
+    pub(crate) fn of(glyph: &paranoid_font::Outline, scale: f32, shift: f32) -> Self {
         let mut outline = Self::default();
-        let place = |at: Place| (single(at.x) * scale, single(at.y) * scale);
+        let place = |at: Place| (single(at.x) * scale + shift, single(at.y) * scale);
         for op in &glyph.ops {
             match *op {
                 Op::MoveTo(to) => {

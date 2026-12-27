@@ -8,6 +8,9 @@ use paranoid_ui_base::{Canvas, Color, Point, Rect, Size};
 use unicode_linebreak::{BreakOpportunity, linebreaks};
 use unicode_segmentation::UnicodeSegmentation;
 
+use crate::font::is_silent;
+use crate::line::{Way, joined, order};
+use crate::sides::Sides;
 use crate::{Font, TextSize};
 
 /// How many spaces wide the places are that a tab goes to.
@@ -54,7 +57,9 @@ pub enum Mark {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Align {
+    /// Where the text of each paragraph begins: on the left, and on the right for Arabic or Hebrew.
     #[default]
+    Start,
     Left,
     Center,
     Right,
@@ -74,7 +79,7 @@ impl RichText {
     /// A text in one style, which marks then change in parts.
     #[must_use]
     pub fn new(text: impl Into<Arc<str>>, face: TextFace, color: Color) -> Self {
-        Self { text: text.into(), face, color, align: Align::Left, marks: Vec::new() }
+        Self { text: text.into(), face, color, align: Align::Start, marks: Vec::new() }
     }
 
     /// Marks these bytes of the text. Where marks contradict each other, the one given last counts. A
@@ -223,6 +228,22 @@ struct Run {
     advances: usize,
     /// A tab, or room for something: one thing, whatever its text would be.
     is_whole: bool,
+    /// How deep it is in text of the other direction: from right to left if odd.
+    level: u8,
+}
+
+impl Run {
+    const fn is_backward(&self) -> bool {
+        self.level % 2 == 1
+    }
+
+    const fn way(&self) -> Way {
+        if self.is_backward() { Way::Backward } else { Way::Forward }
+    }
+
+    const fn right(&self) -> i32 {
+        self.x.saturating_add(self.width)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -238,6 +259,8 @@ struct Line {
     left: i32,
     /// Without the spaces that it ends with.
     width: i32,
+    /// Its paragraph begins on the right.
+    is_backward: bool,
 }
 
 /// A text laid out. It is plain data: a thread may make it for another. What its marks say of colour
@@ -260,6 +283,7 @@ pub fn lay_out(rich: &RichText, room: Option<i32>, fonts: &mut impl FindFont) ->
     let looks: Vec<Look> = spans.iter().map(|(_, look)| *look).collect();
     let measures = looks.iter().map(|look| Measures::of(look, fonts)).collect();
     let mut setter = Setter {
+        sides: Some(Sides::of(&rich.text)).filter(|sides| !sides.is_simple()),
         text: &rich.text,
         looks: &looks,
         measures,
@@ -314,7 +338,8 @@ pub fn lay_out(rich: &RichText, room: Option<i32>, fonts: &mut impl FindFont) ->
     for line in &mut lines {
         let free = room.unwrap_or(widest).saturating_sub(line.width).max(0);
         line.left = match rich.align {
-            Align::Left => 0,
+            Align::Start if line.is_backward => free,
+            Align::Start | Align::Left => 0,
             Align::Center => free.div_euclid(2),
             Align::Right => free,
         };
@@ -324,7 +349,7 @@ pub fn lay_out(rich: &RichText, room: Option<i32>, fonts: &mut impl FindFont) ->
 }
 
 /// What ends a line and is not shown.
-const ENDS: [char; 7] = ['\n', '\r', '\u{b}', '\u{c}', '\u{85}', '\u{2028}', '\u{2029}'];
+pub(crate) const ENDS: [char; 7] = ['\n', '\r', '\u{b}', '\u{c}', '\u{85}', '\u{2028}', '\u{2029}'];
 
 /// What a style takes above and below the baseline, and the width of its tab.
 #[derive(Clone, Copy, Debug)]
@@ -350,6 +375,11 @@ impl Measures {
     }
 }
 
+/// What a line may end with that nobody sees.
+const fn is_unseen(c: char) -> bool {
+    c == ' ' || !c.is_ascii() && is_silent(c)
+}
+
 /// The width of `count` characters from number `first`.
 fn sum(advances: &[u16], first: usize, count: usize) -> i32 {
     let widths = advances.iter().skip(first).take(count);
@@ -357,6 +387,8 @@ fn sum(advances: &[u16], first: usize, count: usize) -> i32 {
 }
 
 struct Setter<'a, F> {
+    /// Which way its parts go, if not all from left to right.
+    sides: Option<Sides>,
     text: &'a str,
     looks: &'a [Look],
     measures: Vec<Measures>,
@@ -384,18 +416,10 @@ impl<F: FindFont> Setter<'_, F> {
         let mut runs = Vec::new();
         let (mut width, mut solid) = (0_i32, 0_i32);
         for (bytes, look) in pieces {
-            let run = |bytes, width, advances, is_whole| Run {
-                bytes,
-                look: *look,
-                x: 0,
-                width,
-                advances,
-                is_whole,
-            };
             if let Some(room) = self.looks.get(*look).and_then(|look| look.room) {
                 width = width.saturating_add(room.w());
                 solid = width;
-                runs.push(run(bytes.clone(), room.w(), 0, true));
+                runs.push(self.whole(bytes.clone(), *look, room.w()));
                 continue;
             }
             let mut at = bytes.start;
@@ -403,13 +427,7 @@ impl<F: FindFont> Setter<'_, F> {
                 let words = part.trim_end_matches('\t');
                 let end = at.saturating_add(words.len());
                 if !words.is_empty() {
-                    let first = self.advances.len();
-                    let (all, shown) = self.measure(*look, words);
-                    if shown > 0 {
-                        solid = width.saturating_add(shown);
-                    }
-                    width = width.saturating_add(all);
-                    runs.push(run(at..end, all, first, false));
+                    self.words(*look, at..end, (&mut width, &mut solid), &mut runs);
                 }
                 at = at.saturating_add(part.len());
                 if end < at {
@@ -418,15 +436,58 @@ impl<F: FindFont> Setter<'_, F> {
                     // To the next of the places that tabs go to.
                     let tab = self.measures.get(*look).map_or(0, |measures| measures.tab);
                     let past = self.x.checked_rem(tab).unwrap_or(0);
-                    self.push(run(end..at, tab.saturating_sub(past), 0, true));
+                    self.push(self.whole(end..at, *look, tab.saturating_sub(past)));
                 }
             }
         }
         self.place(runs, solid);
     }
 
+    /// A run that is one thing: a tab, or room for something.
+    fn whole(&self, bytes: Range<usize>, look: usize, width: i32) -> Run {
+        let level = self.sides.as_ref().map_or(0, |sides| sides.at(bytes.start).1);
+        Run { bytes, look, x: 0, width, advances: 0, is_whole: true, level }
+    }
+
+    /// Measures text without tabs, a run for each part that goes one way. Adds to the width of its unit, and to that without the
+    /// spaces at its end.
+    fn words(
+        &mut self,
+        look: usize,
+        bytes: Range<usize>,
+        (width, solid): (&mut i32, &mut i32),
+        runs: &mut Vec<Run>,
+    ) {
+        let mut at = bytes.start;
+        while at < bytes.end {
+            // Nearly all text goes one way.
+            let (level, next) = self.sides.as_ref().map_or((0, usize::MAX), |sides| {
+                let (_, level, next) = sides.at(at);
+                (level, next)
+            });
+            let part = at..next.min(bytes.end);
+            let run = Run {
+                bytes: part.clone(),
+                look,
+                x: 0,
+                width: 0,
+                advances: self.advances.len(),
+                is_whole: false,
+                level,
+            };
+            let (all, shown) =
+                self.measure(look, self.text.get(part.clone()).unwrap_or_default(), run.way());
+            if shown > 0 {
+                *solid = width.saturating_add(shown);
+            }
+            *width = width.saturating_add(all);
+            runs.push(Run { width: all, ..run });
+            at = part.end;
+        }
+    }
+
     /// The width of a text, and that without the spaces at its end. Notes that of each character.
-    fn measure(&mut self, look: usize, text: &str) -> (i32, i32) {
+    fn measure(&mut self, look: usize, text: &str, way: Way) -> (i32, i32) {
         let face = self.looks.get(look).map(|look| look.face);
         let (mut all, mut shown) = (0_i32, 0);
         let advances = &mut self.advances;
@@ -434,12 +495,12 @@ impl<F: FindFont> Setter<'_, F> {
             let advance = u16::try_from(advance).unwrap_or(0);
             advances.push(advance);
             all = all.saturating_add(advance.into());
-            if c != ' ' {
+            if !is_unseen(c) {
                 shown = all;
             }
         };
         if let Some(font) = face.and_then(|face| self.fonts.font(face)) {
-            font.advances(text, each);
+            font.advances(text, way, each);
         } else {
             text.chars().for_each(|c| each(c, 0));
         }
@@ -489,7 +550,7 @@ impl<F: FindFont> Setter<'_, F> {
             let bytes = start..start.saturating_add(letter.len());
             let width = sum(&self.advances, first, count);
             let part = Run { bytes, width, advances: first, ..run.clone() };
-            if letter == " " {
+            if letter.chars().all(is_unseen) {
                 self.push(part);
             } else {
                 self.push_solid(part);
@@ -505,6 +566,7 @@ impl<F: FindFont> Setter<'_, F> {
         if let Some(last) = self.runs.last_mut().filter(|_| has_run && !run.is_whole)
             && !last.is_whole
             && last.look == run.look
+            && last.level == run.level
             && last.bytes.end == run.bytes.start
         {
             last.bytes.end = run.bytes.end;
@@ -514,7 +576,66 @@ impl<F: FindFont> Setter<'_, F> {
         self.runs.push(Run { x, ..run });
     }
 
+    /// Puts the runs of a line in the order that they are seen in, if any goes from right to left.
+    fn arrange(&mut self, base: u8) {
+        self.part_spaces(base);
+        let runs = self.runs.get_mut(self.first..).unwrap_or_default();
+        if base == 0 && runs.iter().all(|run| run.level == 0) {
+            return;
+        }
+        // The spaces that a line ends with hang out of it, on the left if it goes there.
+        let hanging = self.x.saturating_sub(self.solid);
+        let mut x = if base % 2 == 1 { 0_i32.saturating_sub(hanging) } else { 0 };
+        for at in order(runs.iter().map(|run| run.level).collect()) {
+            if let Some(run) = runs.get_mut(at) {
+                run.x = x;
+                x = x.saturating_add(run.width);
+            }
+        }
+    }
+
+    /// The spaces at the end of a line go as its paragraph does, whatever is before them.
+    fn part_spaces(&mut self, base: u8) {
+        let mut at = self.runs.len();
+        while at > self.first {
+            at = at.saturating_sub(1);
+            let Some(run) = self.runs.get_mut(at) else {
+                return;
+            };
+            let text = self.text.get(run.bytes.clone()).unwrap_or_default();
+            if run.is_whole && text != "\t" {
+                return;
+            }
+            let words = text.trim_end_matches(|c| c == '\t' || is_unseen(c));
+            if words.is_empty() {
+                // All of it, and so maybe the run before.
+                run.level = base;
+                continue;
+            }
+            let end = text.get(words.len()..).unwrap_or_default();
+            if let Some(space) = end.find(' ').filter(|_| run.level != base) {
+                let middle = words.len().saturating_add(space);
+                let shown = text.get(..middle).unwrap_or_default().chars().count();
+                let first = run.advances.saturating_add(shown);
+                let width = sum(&self.advances, first, text.chars().count().saturating_sub(shown));
+                let middle = run.bytes.start.saturating_add(middle);
+                let bytes = middle..run.bytes.end;
+                run.bytes.end = middle;
+                run.width = run.width.saturating_sub(width);
+                let spaces = Run { bytes, width, advances: first, level: base, ..run.clone() };
+                self.runs.insert(at.saturating_add(1), spaces);
+            }
+            return;
+        }
+    }
+
     fn end_line(&mut self) {
+        let mut base = 0;
+        if let Some(sides) = &self.sides {
+            let start = self.runs.get(self.first).map_or(self.place, |run| run.bytes.start);
+            base = sides.at(start).0;
+            self.arrange(base);
+        }
         let runs = self.first..self.runs.len();
         let looks = self.runs.get(runs.clone()).unwrap_or_default().iter().map(|run| run.look);
         // An empty line is as high as its text would be.
@@ -532,6 +653,7 @@ impl<F: FindFont> Setter<'_, F> {
             baseline: above,
             left: 0,
             width: self.solid,
+            is_backward: base % 2 == 1,
         });
         self.top = self.top.saturating_add(height);
         (self.first, self.x, self.solid) = (self.runs.len(), 0, 0);
@@ -579,28 +701,35 @@ impl Layout {
     pub fn index_at(&self, at: Point) -> Option<usize> {
         let line = self.lines.get(self.lines.partition_point(|line| line.bottom() <= at.y))?;
         let x = at.x.saturating_sub(line.left);
-        if at.y < line.top || x < 0 {
+        if at.y < line.top {
             return None;
         }
-        let ends_after = |run: &&Run| x < run.x.saturating_add(run.width);
-        let run = self.runs(line).iter().find(ends_after)?;
+        let run = self.runs(line).iter().find(|run| (run.x..run.right()).contains(&x))?;
         if run.is_whole {
             return Some(run.bytes.start);
         }
-        let (mut end, mut first) = (run.x, run.advances);
-        for (index, letter) in self.text.get(run.bytes.clone())?.grapheme_indices(true) {
-            let count = letter.chars().count();
-            end = end.saturating_add(sum(&self.advances, first, count));
-            first = first.saturating_add(count);
-            if x < end {
-                return Some(run.bytes.start.saturating_add(index));
-            }
-        }
-        None
+        self.letters(run).find(|(_, place)| place.contains(&x)).map(|(bytes, _)| bytes.start)
     }
 
-    /// Where these bytes are: a rectangle for each line they are on, as high as that line. Text of no
-    /// width has none.
+    /// What a reader sees as the characters of a run, in the order of the text: their bytes, and from where to where they are.
+    fn letters(&self, run: &Run) -> impl Iterator<Item = (Range<usize>, Range<i32>)> {
+        let (mut before, mut first) = (0_i32, run.advances);
+        self.shown(run).grapheme_indices(true).map(move |(index, letter)| {
+            let count = letter.chars().count();
+            let after = before.saturating_add(sum(&self.advances, first, count));
+            let place = if run.is_backward() {
+                run.right().saturating_sub(after)..run.right().saturating_sub(before)
+            } else {
+                run.x.saturating_add(before)..run.x.saturating_add(after)
+            };
+            (before, first) = (after, first.saturating_add(count));
+            let start = run.bytes.start.saturating_add(index);
+            (start..start.saturating_add(letter.len()), place)
+        })
+    }
+
+    /// Where these bytes are: a rectangle for each line they are on, as high as that line, or several where a line goes
+    /// both ways. Text of no width has none.
     #[must_use]
     pub fn rects(&self, bytes: &Range<usize>) -> Vec<Rect> {
         let mut rects = Vec::new();
@@ -611,18 +740,16 @@ impl Layout {
             if runs.first().is_some_and(|run| run.bytes.start >= bytes.end) {
                 break;
             }
-            let (mut from, mut to) = (i32::MAX, i32::MIN);
+            let mut places = Vec::new();
             for run in runs {
                 let (start, end) = (bytes.start.max(run.bytes.start), bytes.end.min(run.bytes.end));
                 if start < end {
-                    from = from.min(self.x(run, start));
-                    to = to.max(self.x(run, end));
+                    let (one, other) = (self.x(run, start), self.x(run, end));
+                    places.push((one.min(other), one.max(other).saturating_sub(one.min(other))));
                 }
             }
-            if from < to {
-                let (x, w) = (line.left.saturating_add(from), to.saturating_sub(from));
-                rects.push(Rect::new(x, line.top, w, line.height));
-            }
+            let rect = |(x, w)| Rect::new(line.left.saturating_add(x), line.top, w, line.height);
+            rects.extend(joined(places).into_iter().map(rect));
         }
         rects
     }
@@ -638,27 +765,25 @@ impl Layout {
         };
         let x = at.x.saturating_sub(line.left);
         let runs = self.runs(line);
-        let Some(last) = runs.last() else {
+        let Some((first, last)) = runs.first().zip(runs.last()) else {
             return line.start;
         };
-        let Some(run) = runs.iter().find(|run| x < run.x.saturating_add(run.width)) else {
-            return last.bytes.end;
+        let Some(run) = runs.iter().find(|run| (run.x..run.right()).contains(&x)) else {
+            // Beside the line: before its start or after its end.
+            let is_left = runs.iter().all(|run| x < run.right());
+            return if is_left == line.is_backward { last.bytes.end } else { first.bytes.start };
         };
-        let (mut end, mut first) = (run.x, run.advances);
+        let side = |bytes: &Range<usize>, place: &Range<i32>| {
+            let is_right =
+                x >= place.start.saturating_add(place.end.saturating_sub(place.start) / 2);
+            if is_right == run.is_backward() { bytes.start } else { bytes.end }
+        };
         if run.is_whole {
-            let is_after = x >= run.x.saturating_add(run.width / 2);
-            return if is_after { run.bytes.end } else { run.bytes.start };
+            return side(&run.bytes, &(run.x..run.right()));
         }
-        for (index, letter) in self.shown(run).grapheme_indices(true) {
-            let count = letter.chars().count();
-            let width = sum(&self.advances, first, count);
-            if x < end.saturating_add(width / 2) {
-                return run.bytes.start.saturating_add(index);
-            }
-            end = end.saturating_add(width);
-            first = first.saturating_add(count);
-        }
-        run.bytes.end
+        let mut letters = self.letters(run);
+        let under = letters.find(|(_, place)| place.contains(&x));
+        under.map_or(run.bytes.end, |(bytes, place)| side(&bytes, &place))
     }
 
     /// The word around a byte, or the spaces, or a sign: what a double click selects.
@@ -680,15 +805,20 @@ impl Layout {
 
     /// How far from the start of its line a byte of a run is.
     fn x(&self, run: &Run, byte: usize) -> i32 {
-        if byte >= run.bytes.end {
-            return run.x.saturating_add(run.width);
+        let before = if byte >= run.bytes.end {
+            run.width
+        } else if byte <= run.bytes.start || run.is_whole {
+            0
+        } else {
+            let byte = self.text.floor_char_boundary(byte);
+            let before = self.text.get(run.bytes.start..byte).unwrap_or_default();
+            sum(&self.advances, run.advances, before.chars().count())
+        };
+        if run.is_backward() {
+            run.right().saturating_sub(before)
+        } else {
+            run.x.saturating_add(before)
         }
-        if byte <= run.bytes.start || run.is_whole {
-            return run.x;
-        }
-        let byte = self.text.floor_char_boundary(byte);
-        let before = self.text.get(run.bytes.start..byte).unwrap_or_default();
-        run.x.saturating_add(sum(&self.advances, run.advances, before.chars().count()))
     }
 
     /// Draws it with its top left corner at `at`, as far as the clip lets it. Rooms stay empty.
@@ -725,7 +855,9 @@ impl Layout {
         let x = corner.x.saturating_add(run.x);
         let base = corner.y.saturating_add(line.baseline).saturating_sub(look.rise);
         // Spaces that a line ends with are not shown.
-        let width = run.width.min(line.width.saturating_sub(run.x));
+        let from = run.x.max(0);
+        let width = run.right().min(line.width).saturating_sub(from).max(0);
+        let left = corner.x.saturating_add(from);
         let Some(font) = fonts.font(look.face) else {
             return;
         };
@@ -735,19 +867,20 @@ impl Layout {
                 let (top, height) = look.room.map_or((top, font.line_height()), |room| {
                     (base.saturating_sub(room.h()), room.h())
                 });
-                canvas.fill(Rect::new(x, top, width, height), color);
+                canvas.fill(Rect::new(left, top, width, height), color);
             }
             return;
         }
         if !run.is_whole {
             let text = self.text.get(run.bytes.clone()).unwrap_or_default();
             let advances = self.advances.get(run.advances..).unwrap_or_default();
-            font.draw_spaced(canvas, Point::new(x, top), text, look.color, advances);
+            let at = Point::new(x, top);
+            font.draw_spaced(canvas, at, (text, run.way()), look.color, advances);
         }
         let rules = font.rules();
         let shown = [(look.underline, rules.underline), (look.strike, rules.strike)];
         for (_, (offset, thickness)) in shown.into_iter().filter(|(is_shown, _)| *is_shown) {
-            let rule = Rect::new(x, base.saturating_add(offset), width, thickness);
+            let rule = Rect::new(left, base.saturating_add(offset), width, thickness);
             canvas.fill(rule, look.color);
         }
     }

@@ -300,7 +300,8 @@ proptest! {
     fn any_text_is_laid_out_within_its_room(
         text in "([a-z \t\n,()-]|[\u{300}-\u{304}\u{200b}-\u{200f}\u{4e00}-\u{4e09}\u{2028}😀]){0,40}",
         marks in prop::collection::vec((0..60_usize, 0..60_usize, any_mark()), 0..6),
-        room in prop_oneof![1..200_i32, any::<i32>()],
+        // No rectangle is further to the right than that, where a text may stand that begins there.
+        room in prop_oneof![1..200_i32, any::<i32>().prop_map(|room| room.min(1 << 28))],
     ) {
         let mut shelf = Shelf::default();
         let mut styled = rich(&text);

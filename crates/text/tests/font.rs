@@ -68,6 +68,11 @@ fn control_characters_take_no_room_and_draw_nothing() {
     let mut font = Font::new(REGULAR.to_vec(), 0, TextSize::pixels(13), ()).unwrap();
     assert_eq!(font.width("a\n\u{1b}\0b"), font.width("ab"));
     assert!(inked(&mut font, "\n\t\u{7f}").is_empty());
+    // Nor do those that only say something of others, whatever the font has for them.
+    for sign in ['\u{ad}', '\u{200b}', '\u{200e}', '\u{2060}', '\u{feff}', '\u{e0001}'] {
+        assert_eq!(font.width(&format!("a{sign}b")), font.width("ab"), "{sign:?}");
+        assert!(inked(&mut font, &sign.to_string()).is_empty(), "{sign:?}");
+    }
     // A character the font lacks is visible as the font's sign for it.
     assert!(!inked(&mut font, "\u{4e2d}").is_empty());
 }

@@ -62,8 +62,7 @@ two in one list. Line breaks stay, and a line that is too wide is broken as well
 - **Another text** comes with the next picture. If the film stands still, it is drawn at once where the old one was.
 - **The text may be a stranger's.** Of one subtitle 1,000 characters are shown, and of each list eight. Thousands of marks on one letter
   are characters as all others. What has no room is left out, from the top.
-- **Not there yet:** Arabic, Hebrew and Hindi cannot be read, as in all text here. Letters go from left to right, one glyph for each
-  character.
+- **Arabic, Hebrew, Hindi** and the like are set as they should be. Lines are in the middle, whichever way they go.
 
 **What was tried first, and failed (2026-12-27):** to cut the letters out of the film in their exact shape, with nothing to blend. On Xvfb,
 which has no graphics card, that cost nothing. On the owner's laptop, 1920x1080 with xfwm4's compositor, it brought the film from 60 pictures a
@@ -81,5 +80,13 @@ second. It has no card to blend with, so large screens are where it is slow:
 | 2560x1440 | on | 1 of 356 | 38 of 319 |
 | 3840x2160 | off | 2 of 355 | half as many pictures |
 
-**On a real screen it is still to be tried.** `film 20 full`, `film 20 full subtitles still` and `film 20 full subtitles` tell what showing them
-costs from what changing them does.
+**On a real screen it costs nothing that can be measured.** The owner's laptop as above (Capstan's session, 2026-12-27, one run each, 20
+seconds):
+
+| | Pictures shown | Late | Between them, at most |
+|---|---|---|---|
+| `film 20 full` | 1198 | 0 | 16665 us |
+| `film 20 full subtitles still` | 1195 | 0 | 16663 us |
+| `film 20 full subtitles` | 1192 | 1 | 33333 us |
+
+The owner saw no flicker as the text changed. A screen of 2560x1440 is still to be tried.

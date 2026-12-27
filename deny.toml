@@ -17,6 +17,11 @@ allow = ["MIT", "Apache-2.0", "Unicode-3.0", "Zlib"]
 confidence-threshold = 0.93
 unused-allowed-license = "allow"
 
+# libFuzzer's own, a permissive one like MIT. It is in no program: only fuzz/ uses it.
+[[licenses.exceptions]]
+crate = "libfuzzer-sys"
+allow = ["NCSA"]
+
 [bans]
 # Image files are read by paranoid-codecs alone (CLAUDE.md). This list cannot be complete: it stops
 # the crates someone would reach for first.

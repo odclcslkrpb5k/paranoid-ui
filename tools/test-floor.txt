@@ -17,6 +17,7 @@ paranoid-ui-text::emoji 6
 paranoid-ui-text::fit 6
 paranoid-ui-text::font 9
 paranoid-ui-text::kerning 5
+paranoid-ui-text::line 11
 paranoid-ui-text::rich 14
 paranoid-ui-x11 48
 paranoid-ui-x11::clipboard 8
@@ -49,5 +50,5 @@ paranoid-ui::tabs 12
 paranoid-ui::tips 6
 paranoid-ui::tray 6
 paranoid-ui::tree 13
-paranoid-ui::ui 26
+paranoid-ui::ui 27
 paranoid-ui::view 22

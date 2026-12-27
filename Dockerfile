@@ -50,6 +50,13 @@ RUN cd /tmp \
  && tar xzf nextest.tgz -C /usr/local/bin cargo-nextest \
  && rm deny.tgz nextest.tgz
 
+# Only `tools/fuzz` uses this compiler: a fuzzer needs options that the stable one does not have.
+ENV FUZZ_NIGHTLY=nightly-2026-12-15
+RUN cargo install --locked --root /usr/local cargo-fuzz@0.13.2 \
+ && rustup toolchain install "$FUZZ_NIGHTLY" --profile minimal \
+ && rm -rf /opt/cargo/registry /opt/cargo/git \
+ && chmod -R a+rX /opt/rustup
+
 # The standard's own tools. Read each before adopting it, and each change before moving the commit:
 # the gate wants the review in docs/tool-reviews.md (AD-7).
 ARG PARANOID_TOOLS_REV=465162c272e82bea3792550a0972091193eecafc

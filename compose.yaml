@@ -21,7 +21,7 @@ services:
   # Downloads what Cargo.lock names, so that the gate needs no network.
   fetch:
     <<: *tools
-    command: ["cargo", "fetch", "--locked"]
+    command: ["sh", "-c", "cargo fetch --locked && cargo fetch --locked --manifest-path fuzz/Cargo.toml"]
 
   check: &offline
     <<: *tools

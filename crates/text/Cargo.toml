@@ -9,6 +9,7 @@ publish.workspace = true
 
 [dependencies]
 paranoid-font.workspace = true
+paranoid-unicode.workspace = true
 paranoid-ui-base.workspace = true
 paranoid-ui-image.workspace = true
 unicode-linebreak.workspace = true

@@ -1,5 +1,6 @@
 //! Draws the widgets.
 
+use std::borrow::Cow;
 use std::ops::Range;
 
 use paranoid_ui_base::{Canvas, Color, Edges, Point, Rect};
@@ -167,10 +168,11 @@ fn underline(
 ) {
     let is_it = |c: char| c.to_lowercase().eq(letter.to_lowercase());
     if let Some((start, found)) = text.char_indices().find(|&(_, c)| is_it(c)) {
-        let x = at.x.saturating_add(font.width_to(text, start));
-        let width = font.width(found.encode_utf8(&mut [0; 4]));
         let y = at.y.saturating_add(font.ascent()).saturating_add(1);
-        canvas.fill(Rect::new(x, y, width, 1), color);
+        let end = start.saturating_add(found.len_utf8());
+        for (x, width) in font.spans(text, start..end) {
+            canvas.fill(Rect::new(at.x.saturating_add(x), y, width, 1), color);
+        }
     }
 }
 
@@ -186,30 +188,66 @@ fn selected(canvas: &mut Canvas, font: &mut Font, theme: &Theme, rect: Rect, lab
         from = if out.contains(&from) { out.start } else { from };
         to = if out.contains(&to) && to > out.start { out.end } else { to };
     }
-    let mut x_of = |at| rect.x().saturating_add(before(font, &label.text, out.as_ref(), at));
-    let (left, right) = (x_of(from), x_of(to));
+    let shown = Shortened::new(&label.text, out);
+    let spans = font.spans(&shown.text, shown.place(from)..shown.place(to));
     let height = font.line_height();
     let y = rect.middle(height);
-    let place = Rect::new(left, y, right.saturating_sub(left), height);
-    canvas.fill(place, theme.selection);
-    canvas.clipped(place, |canvas| {
-        for line in label.lines(font, rect.w()) {
-            font.draw(canvas, rect.x(), y, &line, theme.text_on_selection);
-        }
-    });
+    for (x, width) in spans {
+        let place = Rect::new(rect.x().saturating_add(x), y, width, height);
+        canvas.fill(place, theme.selection);
+        canvas.clipped(place, |canvas| {
+            font.draw(canvas, rect.x(), y, &shown.text, theme.text_on_selection);
+        });
+    }
 }
 
-/// How wide a text is up to a place, drawn without the part that is left out.
-pub(crate) fn before(font: &mut Font, text: &str, out: Option<&Range<usize>>, at: usize) -> i32 {
-    let Some(out) = out else {
-        return font.width_to(text, at);
-    };
-    let part = |part: Option<&str>| part.unwrap_or_default().to_owned();
-    let (start, end) = (part(text.get(..out.start)), part(text.get(out.end..)));
-    let shown = [&*start, ELLIPSIS, &end].concat();
-    let after = at.checked_sub(out.end);
-    let after = after.map(|by| out.start.saturating_add(ELLIPSIS.len()).saturating_add(by));
-    font.width_to(&shown, after.unwrap_or_else(|| at.min(out.start)))
+/// A text as it is drawn, without the part that is left out.
+pub(crate) struct Shortened<'a> {
+    pub(crate) text: Cow<'a, str>,
+    out: Option<Range<usize>>,
+}
+
+impl<'a> Shortened<'a> {
+    pub(crate) fn new(text: &'a str, out: Option<Range<usize>>) -> Self {
+        let part = |part: Option<&'a str>| part.unwrap_or_default();
+        let shown = out.as_ref().map_or(Cow::Borrowed(text), |out| {
+            let (start, end) = (part(text.get(..out.start)), part(text.get(out.end..)));
+            Cow::Owned([start, ELLIPSIS, end].concat())
+        });
+        Self { text: shown, out }
+    }
+
+    /// Whether a place in the whole text is one here.
+    pub(crate) fn is_shown(&self, at: usize) -> bool {
+        self.out.as_ref().is_none_or(|out| at <= out.start || at >= out.end)
+    }
+
+    /// Where a place in the whole text is here.
+    pub(crate) fn place(&self, at: usize) -> usize {
+        let Some(out) = &self.out else {
+            return at;
+        };
+        let after = at.checked_sub(out.end);
+        let after = after.map(|by| out.start.saturating_add(ELLIPSIS.len()).saturating_add(by));
+        after.unwrap_or_else(|| at.min(out.start))
+    }
+}
+
+/// Which of the places that a caret may stand at is nearest to a point, by how far from the left each is. Of two as near the later:
+/// past the middle of a character is after it.
+pub(crate) fn nearest(
+    stops: impl Iterator<Item = usize>,
+    goal: i32,
+    mut x_of: impl FnMut(usize) -> i32,
+) -> usize {
+    let mut best = (u32::MAX, 0);
+    for stop in stops {
+        let away = x_of(stop).abs_diff(goal);
+        if away <= best.0 {
+            best = (away, stop);
+        }
+    }
+    best.1
 }
 
 /// Lines from the left, the block of them in the middle of the height.
@@ -365,14 +403,15 @@ fn field<M>(
         if !look.focused {
             return;
         }
-        let mut x_of = |at: usize| left.saturating_add(entry.x_of(font, at));
         let selection = entry.line.selection();
-        let (from, to) = (x_of(selection.start), x_of(selection.end));
         let height = font.line_height();
         if selection.is_empty() {
-            canvas.fill(Rect::new(from, y, 1, height), ink);
-        } else {
-            let selected = Rect::new(from, y, to.saturating_sub(from), height);
+            let caret = left.saturating_add(entry.x_of(font, selection.start));
+            canvas.fill(Rect::new(caret, y, 1, height), ink);
+            return;
+        }
+        for (x, width) in entry.spans(font, selection) {
+            let selected = Rect::new(left.saturating_add(x), y, width, height);
             canvas.fill(selected, theme.selection);
             canvas.clipped(selected, |canvas| {
                 font.draw(canvas, left, y, &shown, theme.text_on_selection);

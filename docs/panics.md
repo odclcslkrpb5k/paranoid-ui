@@ -33,6 +33,9 @@ When `paranoid-font` came in the place of `skrifa` (the same day), 158 entries c
 standard library, `panic_bounds_check` and `slice_index_fail`, below `Face::parse`. Its source has no index and no slice. In
 the list of its own release build neither is there: the compiler had found that they cannot fail, and left them out.
 
+When lines of all scripts came (`line.rs`, `sides.rs`), 301 entries came and 293 went, of the kinds above: what splits a text into what a reader
+sees as characters (`unicode-segmentation`), joining strings, and sorting pairs of numbers, whose order cannot contradict itself.
+
 ## What was found
 
 No line of ours was found that outside data can make panic. By kind:
@@ -69,6 +72,8 @@ No line of ours was found that outside data can make panic. By kind:
   2026-12-27 it was another's, with a thousand places, and every call was contained.
 - **Damaged fonts at full speed:** 65514 whole ones and as many read in parts, damaged where their tables are, from the fonts of a
   machine and our fixtures, with checks for overflow (2026-12-27). No panic. Repeat it with the ignored test `damaged_fonts_never_panic`.
+- **Damaged fonts of Arabic, Hebrew and Hindi with texts of all scripts,** found by a fuzzer that sees which code each one reaches: 90,000 of
+  them (2026-12-27), and 30 seconds more in each run of the gate (`tools/fuzz`). No panic, and no text that is wider than it says.
 - **60,000 damaged variants of an emoji font**, tables and pictures: no panic (2026-12-23, with the parser there was before).
 - **Image files:** 20,000 damaged ones of all four formats, and 13,467 found on a machine: no panic. The
   codecs have none of their own and are fuzzed where they are made.

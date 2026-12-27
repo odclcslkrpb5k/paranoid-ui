@@ -3,6 +3,9 @@ and the last two with kerning made up for the tests. cjk-subset.otf is a
 subset of Noto Sans CJK, (c) 2014-2021 Adobe, under the same licence, the SIL Open Font License 1.1.
 emoji-subset.ttf is a subset of Noto Color Emoji 2.047, Copyright 2022 Google Inc., under that licence
 too.
+arabic-subset.ttf, hebrew-subset.ttf and devanagari-subset.ttf are subsets of Noto Naskh Arabic, (c) 2019-2020
+Google LLC, Noto Sans Hebrew, (c) 2019 Google Inc., and Noto Sans Devanagari, (c) 2015 Google Inc., under that
+licence as well.
 What follows is about the Liberation fonts, and holds the licence's text.
 
 Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/

@@ -1,13 +1,14 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::ops::Range;
 use std::sync::Arc;
 
 use paranoid_font::{Face as Parsed, Fuel};
 use paranoid_ui_base::{Canvas, Color, Point};
-use unicode_segmentation::UnicodeSegmentation;
 
 use crate::emoji::{AS_EMOJI, AS_TEXT, Emoji, Shown, is_presented};
 use crate::kern::between;
+use crate::line::{Kept, Way};
 use crate::raster::{Drawn, Outline, signed};
 use crate::sparse::{Source, Sparse};
 
@@ -20,7 +21,7 @@ const MAX_PIXELS: u16 = 256;
 
 /// Glyphs kept. Beyond it the cache starts over, so text of ever new characters cannot grow
 /// it without end.
-const MAX_CACHED: usize = 4096;
+pub(crate) const MAX_CACHED: usize = 4096;
 
 /// ASCII characters, whose pairs are kept in a table: nearly all text is made of these.
 const ASCII: usize = 128;
@@ -105,11 +106,11 @@ impl Fallback for () {
 /// Fallback fonts one `Font` opens. Far more than text mixes, and a bound on the memory they take.
 const MAX_FACES: usize = 16;
 
-struct Glyph {
+pub(crate) struct Glyph {
     advance: i32,
     /// Index into `Font::faces`, and the glyph there.
-    face: usize,
-    id: u16,
+    pub(crate) face: usize,
+    pub(crate) id: u16,
     /// Made when it is first drawn: most text that is measured is never seen.
     drawn: Option<Drawn>,
 }
@@ -153,7 +154,7 @@ const FUEL: u64 = 200_000;
 ///
 /// It is opened anew for each question, for what is opened borrows the file. That is quick, but for a font for Chinese, which
 /// takes a fifth of a millisecond: so whoever has many questions asks them together.
-struct Face {
+pub(crate) struct Face {
     data: Data,
     index: u32,
     /// Pixels to a unit of the font.
@@ -195,7 +196,7 @@ impl Face {
         Ok((face, Vertical { ascent, descent, rules }))
     }
 
-    fn opened(&self) -> Option<Parsed<'_>> {
+    pub(crate) fn opened(&self) -> Option<Parsed<'_>> {
         #[cfg(test)]
         self.opened.set(self.opened.get().saturating_add(1));
         Parsed::parse(self.data.bytes(), self.index).ok()
@@ -226,8 +227,23 @@ impl Face {
         signed((units * self.scale).round())
     }
 
-    /// The glyph's outline: a blank if the font is damaged there.
-    fn outline(&mut self, id: u16) -> Outline {
+    /// Units of the font in pixels, and never further than a glyph may go.
+    pub(crate) fn pixels(&self, units: i32) -> f32 {
+        let most = i32::from(i16::MAX);
+        let units = i16::try_from(units.clamp(0_i32.saturating_sub(most), most)).unwrap_or(0);
+        (f32::from(units) * self.scale).clamp(-self.limit, self.limit)
+    }
+
+    /// Reads the font's rules for scripts whose letters join or change places, if it is read in parts. Without them the
+    /// letters stand side by side.
+    pub(crate) fn load_rules(&mut self) {
+        if let Data::Parts(font) = &mut self.data {
+            drop(font.load_rules());
+        }
+    }
+
+    /// The glyph's outline, moved to the right by a part of a pixel: a blank if the font is damaged there.
+    pub(crate) fn outline(&mut self, id: u16, shift: f32) -> Outline {
         if let Data::Parts(font) = &mut self.data
             && font.load_glyph(id).is_err()
         {
@@ -235,20 +251,26 @@ impl Face {
             return Outline::default();
         }
         let outline = self.opened().and_then(|font| font.outline(id, &mut Fuel::new(FUEL)).ok());
-        outline.map_or_else(Outline::default, |outline| Outline::of(&outline, self.scale))
+        outline.map_or_else(Outline::default, |outline| Outline::of(&outline, self.scale, shift))
     }
 }
 
-/// Whether every character is a letter of its own, or at least no emoji: true for nearly all text, and
-/// quickly found.
-fn is_plain(text: &str) -> bool {
+/// Whether every character is a glyph of its own, from left to right: true for nearly all text, and quickly found. All other text
+/// is set as a line (`line.rs`).
+pub(crate) fn is_plain(text: &str) -> bool {
     let is_plain = |c: char| match c {
+        // Emoji, if asked for.
         '\u{a9}' | '\u{ae}' => false,
-        // Beside letters, what printed text has: quotes, dashes, an ellipsis. Then Japanese, Chinese and
-        // Korean.
-        '\0'..'\u{200d}'
+        // Latin, Greek and Cyrillic without marks of their own, what printed text has beside letters: quotes, dashes, an
+        // ellipsis. Then Japanese, Chinese and Korean.
+        '\0'..='\u{2ff}'
+        | '\u{370}'..='\u{482}'
+        | '\u{48a}'..='\u{52f}'
+        | '\u{1e00}'..='\u{1fff}'
+        | '\u{2000}'..='\u{200b}'
         | '\u{2010}'..='\u{2027}'
-        | '\u{3040}'..='\u{30ff}'
+        | '\u{3041}'..='\u{3098}'
+        | '\u{309b}'..='\u{30ff}'
         | '\u{3400}'..='\u{9fff}'
         | '\u{ac00}'..='\u{d7a3}' => true,
         _ => false,
@@ -256,14 +278,9 @@ fn is_plain(text: &str) -> bool {
     text.is_ascii() || text.chars().all(is_plain)
 }
 
-/// The first character of the next letter, if that is a character of its own and no emoji.
-fn first_of(letter: Option<&&str>) -> Option<char> {
-    letter.filter(|letter| is_plain(letter))?.chars().next()
-}
-
 /// Characters that only say how others are to be shown: what joins them, turns their direction or
 /// chooses their form (the usual ones of Unicode's `Default_Ignorable_Code_Point`).
-const fn is_silent(c: char) -> bool {
+pub(crate) const fn is_silent(c: char) -> bool {
     matches!(
         c,
         '\u{ad}'
@@ -283,7 +300,7 @@ pub struct Font {
     size: TextSize,
     vertical: Vertical,
     /// The font itself, then each fallback in the order it was needed.
-    faces: Vec<Face>,
+    pub(crate) faces: Vec<Face>,
     fallback: Box<dyn Fallback>,
     /// The advance of each ASCII character once known: nearly all text is made of these.
     ascii: [Option<i32>; 128],
@@ -295,6 +312,8 @@ pub struct Font {
     /// The font with emoji in colour, once it was asked for: with the first emoji.
     emoji: Option<Emoji>,
     asked_for_emoji: bool,
+    /// Lines that need more than a glyph beside a glyph.
+    pub(crate) kept: Kept,
 }
 
 impl fmt::Debug for Font {
@@ -332,6 +351,7 @@ impl Font {
             pairs: BTreeMap::new(),
             emoji: None,
             asked_for_emoji: false,
+            kept: Kept::default(),
         })
     }
 
@@ -365,7 +385,10 @@ impl Font {
             }
             return width.saturating_add(self.step(c.into(), None));
         }
-        self.advances(text, |_, advance| width = width.saturating_add(advance));
+        if !is_plain(text) {
+            return self.set(text, Way::Found).width();
+        }
+        self.steps(text, |_, advance| width = width.saturating_add(advance));
         width
     }
 
@@ -387,11 +410,15 @@ impl Font {
         step
     }
 
-    /// How far from the start of a line a byte of it is. The width of the text before it is not the same
-    /// thing: a letter may stand nearer to the one after it.
+    /// How far from the left end of a line the caret before a byte of it is. The width of the text before it is not the same thing:
+    /// a letter may stand nearer to the one after it, and Hebrew starts on the right.
     pub fn width_to(&mut self, text: &str, at: usize) -> i32 {
+        if !is_plain(text) {
+            let before = text.char_indices().take_while(|&(place, _)| place < at).count();
+            return self.set(text, Way::Found).caret(before);
+        }
         let (mut width, mut place) = (0_i32, 0_usize);
-        self.advances(text, |c, advance| {
+        self.steps(text, |c, advance| {
             if place < at {
                 width = width.saturating_add(advance);
             }
@@ -400,44 +427,48 @@ impl Font {
         width
     }
 
-    /// How far each character moves the pen. Of an emoji of several, the first has all of it.
-    pub(crate) fn advances(&mut self, text: &str, mut each: impl FnMut(char, i32)) {
-        if is_plain(text) {
-            self.steps(text, None, each);
+    /// The places of these bytes on a line, from left to right, each with its width: one for most text, and several where
+    /// a line goes both ways.
+    pub fn spans(&mut self, text: &str, bytes: Range<usize>) -> Vec<(i32, i32)> {
+        if !is_plain(text) {
+            let up_to =
+                |at: usize| text.char_indices().take_while(|&(place, _)| place < at).count();
+            return self.set(text, Way::Found).spans(up_to(bytes.start)..up_to(bytes.end));
+        }
+        let from = self.width_to(text, bytes.start);
+        let width = self.width_to(text, bytes.end).saturating_sub(from);
+        if width > 0 { vec![(from, width)] } else { Vec::new() }
+    }
+
+    /// How far each character moves the pen, in the order of the text. `way` is that of all of it. What letters have together is
+    /// shared out among them, and marks on a letter have nothing.
+    pub(crate) fn advances(&mut self, text: &str, way: Way, mut each: impl FnMut(char, i32)) {
+        if way != Way::Backward && is_plain(text) {
+            self.steps(text, each);
             return;
         }
-        let mut letters = text.graphemes(true).peekable();
-        while let Some(letter) = letters.next() {
-            if let Some(mut advance) = self.emoji(letter).map(|shown| shown.advance) {
-                for c in letter.chars() {
-                    each(c, std::mem::take(&mut advance));
-                }
-            } else {
-                self.steps(letter, first_of(letters.peek()), &mut each);
-            }
+        let set = self.set(text, way);
+        for (c, width) in text.chars().zip(set.widths()) {
+            each(c, width);
         }
     }
 
-    /// The same for characters that are no emoji, with `then` after them.
-    fn steps(&mut self, text: &str, then: Option<char>, mut each: impl FnMut(char, i32)) {
+    /// The same for plain text.
+    fn steps(&mut self, text: &str, mut each: impl FnMut(char, i32)) {
         if !text.is_ascii() {
             self.learn_all(text);
         }
         let mut chars = text.chars();
-        let Some(mut c) = chars.next() else {
-            return;
-        };
-        for next in chars.chain(then) {
-            each(c, self.step(c, Some(next)));
-            c = next;
-        }
-        if then.is_none() {
-            each(c, self.step(c, None));
+        let mut c = chars.next();
+        // One place that calls `each`, and so it is compiled in here.
+        while let Some(this) = c {
+            c = chars.next();
+            each(this, self.step(this, c));
         }
     }
 
     /// How far the pen moves from a character to the next. Whatever measures or draws goes by this alone.
-    fn step(&mut self, c: char, next: Option<char>) -> i32 {
+    pub(crate) fn step(&mut self, c: char, next: Option<char>) -> i32 {
         let Some(next) = next else {
             return self.advance(c);
         };
@@ -478,7 +509,7 @@ impl Font {
     }
 
     /// The picture for a letter that is an emoji, or that no other font has.
-    fn emoji(&mut self, letter: &str) -> Option<&Shown> {
+    pub(crate) fn emoji(&mut self, letter: &str) -> Option<&Shown> {
         let first = letter.chars().next()?;
         // A digit is one only on a key.
         let is_key = || !first.is_ascii() || letter.contains('\u{20e3}');
@@ -514,7 +545,7 @@ impl Font {
 
     /// Draws one line with its top left corner at `x`, `y`.
     pub fn draw(&mut self, canvas: &mut Canvas, x: i32, y: i32, text: &str, color: Color) {
-        self.draw_spaced(canvas, Point::new(x, y), text, color, &[]);
+        self.draw_spaced(canvas, Point::new(x, y), (text, Way::Found), color, &[]);
     }
 
     /// The same with the pen moved as `advances` says for each character, where it does: a part of a
@@ -523,58 +554,23 @@ impl Font {
         &mut self,
         canvas: &mut Canvas,
         at: Point,
-        text: &str,
+        (text, way): (&str, Way),
         color: Color,
         advances: &[u16],
     ) {
-        let baseline = at.y.saturating_add(self.vertical.ascent);
-        let mut pen = Point::new(at.x, baseline);
-        let mut advances = advances.iter().copied();
-        if is_plain(text) {
-            self.draw_letters(canvas, &mut pen, (text, None), color, &mut advances);
+        let mut pen = Point::new(at.x, at.y.saturating_add(self.vertical.ascent));
+        if way == Way::Backward || !is_plain(text) {
+            self.draw_set(canvas, pen, (text, way), color, advances);
             return;
         }
-        let mut letters = text.graphemes(true).peekable();
-        while let Some(letter) = letters.next() {
-            if pen.x >= canvas.clip().right() {
-                break;
-            }
-            if let Some(shown) = self.emoji(letter) {
-                for (left, top, image) in &shown.pictures {
-                    let at = (pen.x.saturating_add(*left), baseline.saturating_sub(*top));
-                    canvas.image(at.0, at.1, image, u8::MAX);
-                }
-                pen.x = pen.x.saturating_add(shown.advance);
-                for _ in letter.chars() {
-                    advances.next();
-                }
-            } else {
-                let then = first_of(letters.peek());
-                self.draw_letters(canvas, &mut pen, (letter, then), color, &mut advances);
-            }
-        }
-    }
-
-    /// Draws characters from the pen on, and moves it.
-    fn draw_letters(
-        &mut self,
-        canvas: &mut Canvas,
-        pen: &mut Point,
-        (text, then): (&str, Option<char>),
-        color: Color,
-        advances: &mut impl Iterator<Item = u16>,
-    ) {
-        let mut chars = text.chars().chain(then).peekable();
-        for _ in text.chars() {
-            let Some(c) = chars.next().filter(|_| pen.x < canvas.clip().right()) else {
-                break;
-            };
+        let mut advances = advances.iter().copied();
+        let mut chars = text.chars().peekable();
+        while let Some(c) = chars.next().filter(|_| pen.x < canvas.clip().right()) {
             let step = advances.next().map(i32::from);
             let step = step.unwrap_or_else(|| self.step(c, chars.peek().copied()));
             let next = pen.x.saturating_add(step);
             // An em is room enough for what a glyph shows outside its own advance.
-            let reach = next.saturating_add(self.size.0.div_ceil(64).into());
-            if reach > canvas.clip().x()
+            if next.saturating_add(self.em()) > canvas.clip().x()
                 && let Some(drawn) = self.drawn(c)
             {
                 let (left, top) =
@@ -585,11 +581,16 @@ impl Font {
         }
     }
 
+    /// The size of the text in whole pixels.
+    pub(crate) fn em(&self) -> i32 {
+        self.size.0.div_ceil(64).into()
+    }
+
     fn drawn(&mut self, c: char) -> Option<&Drawn> {
         let glyph = self.glyph(c)?;
         if glyph.drawn.is_none() {
             let (face, id) = (glyph.face, glyph.id);
-            let drawn = self.faces.get_mut(face)?.outline(id).draw();
+            let drawn = self.faces.get_mut(face)?.outline(id, 0.0).draw();
             self.glyphs.get_mut(&c)?.drawn = Some(drawn);
         }
         self.glyphs.get(&c)?.drawn.as_ref()
@@ -597,7 +598,7 @@ impl Font {
 
     /// The glyph of `c`; none for a character that says something about others, and has no shape and
     /// takes no room.
-    fn glyph(&mut self, c: char) -> Option<&Glyph> {
+    pub(crate) fn glyph(&mut self, c: char) -> Option<&Glyph> {
         if c.is_control() || is_silent(c) {
             return None;
         }
@@ -614,7 +615,7 @@ impl Font {
     }
 
     /// Finds what is not known of a text yet, all at once.
-    fn learn_all(&mut self, text: &str) {
+    pub(crate) fn learn_all(&mut self, text: &str) {
         let is_shown = |c: &char| !c.is_control() && !is_silent(*c);
         if text.chars().filter(is_shown).any(|c| !self.glyphs.contains_key(&c)) {
             // More than are kept would only push each other out.
@@ -711,7 +712,7 @@ mod tests {
         for id in 0..glyphs {
             let advance = |face: &Face| face.advance(&face.opened().unwrap(), id);
             assert_eq!(advance(&parts), advance(&whole), "the advance of {id}");
-            let (part, all) = (parts.outline(id).draw(), whole.outline(id).draw());
+            let (part, all) = (parts.outline(id, 0.0).draw(), whole.outline(id, 0.0).draw());
             assert_eq!((part.left, part.top), (all.left, all.top), "the place of {id}");
             assert!(part.mask == all.mask, "the shape of {id}");
         }

@@ -20,7 +20,7 @@ use crate::icons::ButtonIcon;
 use crate::layout::{arrange, measure};
 use crate::menu::{Open, menu_of};
 use crate::number::Spin;
-use crate::paint::{State, before, field_inside, paint, scroll};
+use crate::paint::{Shortened, State, field_inside, nearest, paint, scroll};
 use crate::record::Recording;
 use crate::rest::Rest;
 use crate::surface::Turn;
@@ -1517,16 +1517,11 @@ impl<M: Clone + 'static> Ui<M> {
         let goal =
             at.x.saturating_sub(field_inside(&self.theme, *rect, entry.beside(&self.theme)).x())
                 .saturating_add(entry.scroll);
-        let (mut before, mut place) = (0_i32, 0);
-        for stop in entry.line.stops() {
-            let here = entry.x_of(&mut self.fonts.get().regular, stop);
-            // Past the middle of a character is after it.
-            if before.saturating_add(here.saturating_sub(before) / 2) > goal {
-                break;
-            }
-            (before, place) = (here, stop);
-        }
+        let mut fonts = self.fonts.get();
+        let font = &mut fonts.regular;
+        let place = nearest(entry.line.stops(), goal, |stop| entry.x_of(font, stop));
         entry.line.place(place, select);
+        drop(fonts);
         self.redraw(raw);
     }
 
@@ -1542,16 +1537,9 @@ impl<M: Clone + 'static> Ui<M> {
             return;
         };
         let goal = at.x.saturating_sub(rect.x());
-        let (mut last, mut place) = (0_i32, 0);
-        let is_shown =
-            |stop: &usize| out.as_ref().is_none_or(|out| *stop <= out.start || *stop >= out.end);
-        for stop in line.stops().filter(is_shown) {
-            let here = before(font, line.text(), out.as_ref(), stop);
-            if last.saturating_add(here.saturating_sub(last) / 2) > goal {
-                break;
-            }
-            (last, place) = (here, stop);
-        }
+        let shown = Shortened::new(line.text(), out);
+        let stops = line.stops().filter(|&stop| shown.is_shown(stop));
+        let place = nearest(stops, goal, |stop| font.width_to(&shown.text, shown.place(stop)));
         line.place(place, select);
         drop(guard);
         self.redraw(raw);

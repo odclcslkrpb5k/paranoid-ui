@@ -1,0 +1,28 @@
+# What a font and a text from strangers can do together (TS-16). Outside the workspace, with a lockfile of its own, for it needs a
+# nightly compiler. `tools/fuzz` runs it.
+[workspace]
+
+[package]
+name = "paranoid-ui-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "MIT"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "=0.4.13"
+paranoid-ui-base = { path = "../crates/base" }
+paranoid-ui-text = { path = "../crates/text" }
+
+[[bin]]
+name = "text"
+path = "fuzz_targets/text.rs"
+test = false
+doc = false
+bench = false
+
+[lints.rust]
+unsafe_code = "forbid"

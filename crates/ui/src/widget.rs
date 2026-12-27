@@ -405,6 +405,15 @@ impl<M> Entry<M> {
         }
     }
 
+    /// The places of these bytes as they are drawn, each with its width.
+    pub(crate) fn spans(&self, font: &mut Font, bytes: Range<usize>) -> Vec<(i32, i32)> {
+        if self.is_legible() {
+            return font.spans(self.line.text(), bytes);
+        }
+        let from = self.x_of(font, bytes.start);
+        vec![(from, self.x_of(font, bytes.end).saturating_sub(from))]
+    }
+
     /// What is drawn: the text, or as many bullets as a secret has characters.
     pub(crate) fn shown(&self, text: &str) -> String {
         if self.is_legible() { text.to_owned() } else { "\u{2022}".repeat(text.chars().count()) }

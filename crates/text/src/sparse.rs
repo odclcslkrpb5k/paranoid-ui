@@ -42,6 +42,9 @@ const UNUSED: [&[u8; 4]; 16] = [
     b"CBLC", b"EBDT", b"EBLC", b"sbix", b"gvar", b"VORG",
 ];
 
+/// Those that are read all the same once a text needs shaping.
+const RULES: [&[u8; 4]; 4] = [b"GDEF", b"GSUB", b"GPOS", b"kern"];
+
 /// The tables that pictures need: which character is which glyph, which glyphs are joined to one, where the pictures are,
 /// and what every font has to have.
 const FOR_PICTURES: [&[u8; 4]; 8] =
@@ -70,6 +73,8 @@ pub(crate) struct Sparse {
     outlines: Option<Index>,
     /// Where the tables of the face are, by their names.
     tables: Vec<([u8; 4], Range<usize>)>,
+    /// Whether the rules for scripts are there.
+    has_rules: bool,
 }
 
 /// A list of a `CFF ` table: `count` things of any length, one after the other.
@@ -124,9 +129,28 @@ impl Sparse {
             return Err(io::ErrorKind::FileTooLarge.into());
         }
         // Not `resize`, which would write the zeros and so take the memory.
-        let mut font = Self { source, data: vec![0; length], outlines: None, tables: Vec::new() };
+        let mut font = Self {
+            source,
+            data: vec![0; length],
+            outlines: None,
+            tables: Vec::new(),
+            has_rules: false,
+        };
         font.read_tables(face, wants)?;
         Ok(font)
+    }
+
+    /// Reads what says how letters join, change places and carry marks: none of the plain ones need it.
+    pub(crate) fn load_rules(&mut self) -> io::Result<()> {
+        if std::mem::replace(&mut self.has_rules, true) {
+            return Ok(());
+        }
+        for name in RULES {
+            if let Some(table) = self.table(*name) {
+                self.load(table.start, table.len())?;
+            }
+        }
+        Ok(())
     }
 
     pub(crate) fn bytes(&self) -> &[u8] {
