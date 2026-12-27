@@ -5,16 +5,12 @@
 
 use std::collections::BTreeMap;
 
+use paranoid_font::{Char, Face, Fuel, Picture, Shaping};
 use paranoid_ui_base::{Image, Size as Room};
 use paranoid_ui_image::from_png;
-use skrifa::bitmap::{BitmapData, BitmapGlyph, BitmapStrikes, Origin};
-use skrifa::instance::Size;
-use skrifa::raw::TableProvider;
-use skrifa::raw::tables::gsub::{LigatureSubst, LigatureSubstFormat1, SubstitutionLookup};
-use skrifa::{FontRef, GlyphId, MetadataProvider, Tag};
 
-use crate::font::{TextSize, contained};
-use crate::raster::signed;
+use crate::font::TextSize;
+use crate::raster::{signed, single};
 use crate::sparse::{Source, Sparse};
 
 /// The longest thing looked up as one picture, in bytes. The longest that Unicode lists has 35.
@@ -144,11 +140,8 @@ impl Emoji {
         limit: usize,
     ) -> Option<Self> {
         let font = Sparse::of_pictures(source, index, limit).ok()?;
-        let has_any = contained(|| {
-            let font = FontRef::from_index(font.bytes(), index).ok()?;
-            Some(!BitmapStrikes::new(&font).is_empty())
-        });
-        has_any.flatten().filter(|&has_any| has_any)?;
+        font.table(*b"CBDT").filter(|pictures| !pictures.is_empty())?;
+        Face::parse(font.bytes(), index).ok()?;
         Some(Self { font, index, size, known: BTreeMap::new(), kept: 0 })
     }
 
@@ -158,7 +151,7 @@ impl Emoji {
             return None;
         }
         if !self.known.contains_key(letter) {
-            let shown = contained(|| self.make(letter)).flatten();
+            let shown = self.make(letter);
             let size = shown.iter().flat_map(|shown| &shown.pictures);
             let size = size.fold(MAX_LETTER, |sum, (.., image)| {
                 sum.saturating_add(size_of_val(image.pixels()))
@@ -174,94 +167,59 @@ impl Emoji {
     }
 
     fn make(&mut self, letter: &str) -> Option<Shown> {
+        let glyphs = glyphs(&Face::parse(self.font.bytes(), self.index).ok()?, letter)?;
+        for &glyph in &glyphs {
+            self.font.load_picture(glyph).ok()?;
+        }
+        let font = Face::parse(self.font.bytes(), self.index).ok()?;
+        let units = f32::from(font.units_per_em());
         let mut shown = Shown::default();
-        for glyph in glyphs(&FontRef::from_index(self.font.bytes(), self.index).ok()?, letter)? {
-            self.font.load_picture(self.index, glyph).ok()?;
-            let font = FontRef::from_index(self.font.bytes(), self.index).ok()?;
-            let size = Size::new(self.size.real());
-            let glyph = BitmapStrikes::new(&font).glyph_for_size(size, glyph)?;
-            let (left, top, image) = picture(&glyph, self.size)?;
-            let scale = self.size.real() / glyph.ppem_y;
+        for glyph in glyphs {
+            let (left, top, image) = picture(&font, glyph, self.size)?;
             // As for letters: whole pixels, and never absurdly wide.
             let limit = self.size.real() * 8.0;
-            let advance = signed((glyph.advance? * scale).clamp(0.0, limit).round());
+            let advance = f32::from(font.advance(glyph)) * self.size.real() / units;
             shown.pictures.push((shown.advance.saturating_add(left), top, image));
-            shown.advance = shown.advance.saturating_add(advance);
+            shown.advance = shown.advance.saturating_add(signed(advance.clamp(0.0, limit).round()));
         }
         Some(shown).filter(|shown| !shown.pictures.is_empty())
     }
 }
 
+/// The work that one letter may cost.
+const FUEL: u64 = 100_000;
+
 /// The glyphs of a letter: those that the font joins are one. `None` if it lacks any.
-fn glyphs(font: &FontRef<'_>, letter: &str) -> Option<Vec<GlyphId>> {
-    let map = font.charmap();
-    let letters = letter.chars().filter(|&c| c != AS_EMOJI);
-    let ids: Vec<GlyphId> = letters.map(|c| map.map(c)).collect::<Option<_>>()?;
-    let joiner = map.map(JOINER);
-    let tables = ligatures(font).unwrap_or_default();
-    let mut whole = Vec::new();
-    let mut rest = &ids[..];
-    while let Some((&first, after)) = rest.split_first() {
-        let found = tables.iter().find_map(|table| ligature(table, first, after));
-        let (glyph, count) = found.unwrap_or((first, 0));
-        if Some(glyph) != joiner {
-            whole.push(glyph);
-        }
-        rest = after.get(count..).unwrap_or_default();
+fn glyphs(font: &Face<'_>, letter: &str) -> Option<Vec<u16>> {
+    let how = Shaping {
+        script: *b"DFLT",
+        backward: false,
+        ligatures: true,
+        kerning: false,
+        small_capitals: false,
+        vertical: false,
+    };
+    let letters = letter.chars().filter(|&c| c != AS_EMOJI).enumerate();
+    let text: Vec<Char> = letters.map(|(cluster, c)| Char { c, cluster, apart: false }).collect();
+    if !text.iter().all(|letter| font.glyph(letter.c).is_some()) {
+        return None;
     }
-    Some(whole)
-}
-
-/// The first list of joined glyphs that the font wants used always (`ccmp`).
-fn ligatures<'a>(font: &FontRef<'a>) -> Option<Vec<LigatureSubstFormat1<'a>>> {
-    let gsub = font.gsub().ok()?;
-    let (features, lookups) = (gsub.feature_list().ok()?, gsub.lookup_list().ok()?);
-    let records = features.feature_records();
-    let record = records.iter().find(|record| record.feature_tag() == Tag::new(b"ccmp"))?;
-    let feature = record.feature(features.offset_data()).ok()?;
-    feature.lookup_list_indices().iter().find_map(|index| {
-        let lookup = lookups.lookups().get(index.get().into()).ok()?;
-        let SubstitutionLookup::Ligature(lookup) = lookup else {
-            return None;
-        };
-        Some(lookup.subtables().iter().filter_map(first_format).collect())
-    })
-}
-
-fn first_format<E>(table: Result<LigatureSubst<'_>, E>) -> Option<LigatureSubstFormat1<'_>> {
-    if let Ok(LigatureSubst::Format1(table)) = table { Some(table) } else { None }
-}
-
-/// The glyph that `first` is joined to with the start of `after`, and how many of those.
-fn ligature(
-    table: &LigatureSubstFormat1<'_>,
-    first: GlyphId,
-    after: &[GlyphId],
-) -> Option<(GlyphId, usize)> {
-    let set = table.coverage().ok()?.get(first)?;
-    let set = table.ligature_sets().get(usize::try_from(set).ok()?).ok()?;
-    set.ligatures().iter().filter_map(Result::ok).find_map(|ligature| {
-        let parts = ligature.component_glyph_ids();
-        let has_all = after.len() >= parts.len()
-            && parts.iter().zip(after).all(|(part, id)| GlyphId::from(part.get()) == *id);
-        has_all.then(|| (ligature.ligature_glyph().into(), parts.len()))
-    })
+    let joiner = font.glyph(JOINER);
+    let set = font.shape(&text, how, &mut Fuel::new(FUEL)).ok()?;
+    Some(set.into_iter().map(|glyph| glyph.id).filter(|&id| Some(id) != joiner).collect())
 }
 
 /// A glyph's picture at a size of text, with its place. It is made smaller and never larger: these
 /// pictures are some 130 pixels wide.
-fn picture(glyph: &BitmapGlyph<'_>, size: TextSize) -> Option<(i32, i32, Image)> {
-    let BitmapData::Png(bytes) = glyph.data else {
+fn picture(font: &Face<'_>, glyph: u16, size: TextSize) -> Option<(i32, i32, Image)> {
+    let found = font.picture(glyph, [0, 0, 0, 0xff], &mut Fuel::new(FUEL)).ok()??;
+    let Picture::Image { data, frame: [left, bottom, right, top] } = found else {
         return None;
     };
-    if glyph.placement_origin != Origin::TopLeft {
-        return None;
-    }
-    let image = from_png(bytes).ok()?;
-    let scale = size.real() / glyph.ppem_y;
-    let limit = size.real() * 4.0;
-    let scaled = |pixels: f32| signed((pixels * scale).clamp(-limit, limit).round());
-    let long = |pixels: i32| scaled(f32::from(i16::try_from(pixels).unwrap_or(i16::MAX))).max(1);
-    let image = image.fitted(Room::new(long(image.size().w()), long(image.size().h())));
-    Some((scaled(glyph.inner_bearing_x), scaled(glyph.inner_bearing_y), image))
+    let image = from_png(data).ok()?;
+    let scale = f64::from(size.real()) / f64::from(font.units_per_em());
+    let limit = f64::from(size.real()) * 4.0;
+    let scaled = |units: f64| signed(single((units * scale).clamp(-limit, limit).round()));
+    let (wide, high) = (scaled(right - left).max(1), scaled(top - bottom).max(1));
+    Some((scaled(left), scaled(top), image.fitted(Room::new(wide, high))))
 }

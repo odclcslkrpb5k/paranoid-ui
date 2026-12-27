@@ -1,8 +1,8 @@
 //! Turns an outline into a mask of exact area coverage: each edge adds the area it covers to the
 //! pixels it crosses, and a running sum along each row fills the inside.
 
+use paranoid_font::{Op, Point as Place};
 use paranoid_ui_base::Mask;
-use skrifa::outline::OutlinePen;
 
 /// The longest side of a glyph's mask. Text here is at most `font::MAX_PIXELS` tall, so only a
 /// damaged or hostile outline is larger, and that one is drawn as nothing.
@@ -76,7 +76,36 @@ impl Outline {
 }
 
 /// Font outlines have y upwards; masks have it downwards.
-impl OutlinePen for Outline {
+impl Outline {
+    /// A glyph's outline, in units of its font, of which a pixel has as many as `scale` says.
+    pub(crate) fn of(glyph: &paranoid_font::Outline, scale: f32) -> Self {
+        let mut outline = Self::default();
+        let place = |at: Place| (single(at.x) * scale, single(at.y) * scale);
+        for op in &glyph.ops {
+            match *op {
+                Op::MoveTo(to) => {
+                    let (x, y) = place(to);
+                    outline.move_to(x, y);
+                }
+                Op::LineTo(to) => {
+                    let (x, y) = place(to);
+                    outline.line_to(x, y);
+                }
+                Op::QuadTo(control, to) => {
+                    let ((cx, cy), (x, y)) = (place(control), place(to));
+                    outline.quad_to(cx, cy, x, y);
+                }
+                Op::CurveTo(first, second, to) => {
+                    let ((ax, ay), (bx, by), (x, y)) = (place(first), place(second), place(to));
+                    outline.curve_to(ax, ay, bx, by, x, y);
+                }
+                Op::Close => outline.close(),
+            }
+        }
+        outline.close();
+        outline
+    }
+
     fn move_to(&mut self, x: f32, y: f32) {
         self.close();
         self.at = (x, -y);
@@ -210,6 +239,15 @@ fn share_right_of_edge(x: f32, x0: f32, x1: f32) -> f32 {
 
 fn real(value: usize) -> f32 {
     u16::try_from(value).map_or(f32::MAX, f32::from)
+}
+
+#[expect(
+    clippy::as_conversions,
+    clippy::cast_possible_truncation,
+    reason = "a place in a font has far fewer digits, and what is too large becomes infinite and is refused"
+)]
+pub(crate) const fn single(value: f64) -> f32 {
+    value as f32
 }
 
 #[expect(

@@ -8,11 +8,7 @@
 //! outline is refused or blank.
 
 use std::io;
-
-use skrifa::raw::ps::cff::dict::{Entry, entries};
-use skrifa::raw::tables::glyf::Glyph;
-use skrifa::raw::{FontRef, TableProvider};
-use skrifa::{GlyphId, Tag};
+use std::ops::Range;
 
 /// Where a font's bytes are.
 pub trait Source {
@@ -46,9 +42,10 @@ const UNUSED: [&[u8; 4]; 16] = [
     b"CBLC", b"EBDT", b"EBLC", b"sbix", b"gvar", b"VORG",
 ];
 
-/// The tables that pictures need: which character is which glyph, which glyphs are joined to one, and
-/// where the pictures are.
-const FOR_PICTURES: [&[u8; 4]; 4] = [b"cmap", b"GSUB", b"CBLC", b"maxp"];
+/// The tables that pictures need: which character is which glyph, which glyphs are joined to one, where the pictures are,
+/// and what every font has to have.
+const FOR_PICTURES: [&[u8; 4]; 8] =
+    [b"cmap", b"GSUB", b"GDEF", b"CBLC", b"maxp", b"head", b"hhea", b"hmtx"];
 
 /// The largest picture read, and the sizes of one looked at.
 const MAX_PICTURE: usize = 1 << 20;
@@ -58,15 +55,21 @@ const MAX_STRIKES: usize = 8;
 const MAX_DEPTH: u8 = 8;
 const MAX_PARTS: usize = 256;
 
-/// The longest list of which glyph has which private data: a byte for each of the 65,536 glyphs a
-/// font may have, and a little for its header.
-const FD_SELECT: usize = 65_536 + 16;
+/// The longest list that has something for each glyph: two bytes for each of the 65,536 that a font may have, and a little for
+/// its header.
+const PER_GLYPH: usize = 2 * 65_536 + 16;
+
+/// Glyphs that a font may have, and ranges of them with pictures: beyond these a list says nothing true.
+const MAX_GLYPHS: usize = 65_536;
+const MAX_RANGES: usize = 4096;
 
 pub(crate) struct Sparse {
     source: Box<dyn Source>,
     data: Vec<u8>,
-    /// Where the `CFF ` table and, in the file, its list of outlines are.
+    /// Where the list of outlines of a `CFF ` table is.
     outlines: Option<Index>,
+    /// Where the tables of the face are, by their names.
+    tables: Vec<([u8; 4], Range<usize>)>,
 }
 
 /// A list of a `CFF ` table: `count` things of any length, one after the other.
@@ -103,9 +106,9 @@ impl Sparse {
         let mut font = Self::with(source, face, limit, |name| {
             FOR_PICTURES.iter().any(|wanted| name == wanted.as_slice())
         })?;
-        if let Some(pictures) = font.table(face, *b"CBDT") {
+        if let Some(pictures) = font.table(*b"CBDT") {
             // Its version. The rest is pictures.
-            font.load(pictures, 4)?;
+            font.load(pictures.start, 4)?;
         }
         Ok(font)
     }
@@ -121,7 +124,7 @@ impl Sparse {
             return Err(io::ErrorKind::FileTooLarge.into());
         }
         // Not `resize`, which would write the zeros and so take the memory.
-        let mut font = Self { source, data: vec![0; length], outlines: None };
+        let mut font = Self { source, data: vec![0; length], outlines: None, tables: Vec::new() };
         font.read_tables(face, wants)?;
         Ok(font)
     }
@@ -162,14 +165,17 @@ impl Sparse {
         self.load(first, tables.saturating_mul(16))?;
         for table in 0..tables {
             let record = first.saturating_add(table.saturating_mul(16));
-            let name = self.data.get(record..record.saturating_add(4)).unwrap_or_default();
-            let is_cff = name == b"CFF ";
-            if !wants(name) {
-                continue;
-            }
+            let Some(&name) = self.data.get(record..).and_then(|name| name.first_chunk::<4>())
+            else {
+                break;
+            };
             let at = self.number(record.saturating_add(8), 4);
             let length = self.number(record.saturating_add(12), 4);
-            if is_cff {
+            self.tables.push((name, at..at.saturating_add(length)));
+            if !wants(&name) {
+                continue;
+            }
+            if name == *b"CFF " {
                 self.read_cff(at)?;
             } else {
                 self.load(at, length)?;
@@ -222,54 +228,54 @@ impl Sparse {
         let (dicts, strings) = self.read_whole_index(dicts)?;
         let (_, subroutines) = self.read_whole_index(strings)?;
         self.read_whole_index(subroutines)?;
-        for entry in self.dict(dicts, 0) {
-            self.read_private(table, &entry)?;
-            if let Entry::CharstringsOffset(at) = entry {
-                self.outlines = Some(self.read_index(table.saturating_add(at))?);
-            } else if let Entry::FdSelectOffset(at) = entry {
-                self.load(table.saturating_add(at), FD_SELECT)?;
-            } else if let Entry::FdArrayOffset(at) = entry {
-                let (fonts, _) = self.read_whole_index(table.saturating_add(at))?;
-                for font in 0..fonts.count {
-                    for entry in self.dict(fonts, font) {
-                        self.read_private(table, &entry)?;
-                    }
-                }
+        let top = self.dict(dicts, 0);
+        self.read_private(table, &top)?;
+        let place = |entry: &[usize]| entry.first().map(|&at| table.saturating_add(at));
+        if let Some(at) = find(&top, CHAR_STRINGS).and_then(place) {
+            self.outlines = Some(self.read_index(at)?);
+        }
+        // Lists that are a few bytes for each glyph: which name it has, and which private data.
+        for list in [CHARSET, FD_SELECT] {
+            // Small numbers name a list that every reader knows.
+            if let Some(at) = find(&top, list).filter(|at| at.first() > Some(&2)).and_then(place) {
+                self.load(at, PER_GLYPH)?;
+            }
+        }
+        if let Some(at) = find(&top, FD_ARRAY).and_then(place) {
+            let (fonts, _) = self.read_whole_index(at)?;
+            for font in 0..fonts.count {
+                let inside = self.dict(fonts, font);
+                self.read_private(table, &inside)?;
             }
         }
         Ok(())
     }
 
-    fn dict(&self, index: Index, at: usize) -> Vec<Entry> {
+    fn dict(&self, index: Index, at: usize) -> Dict {
         let (start, length) = self.entry(index, at);
-        let bytes = self.data.get(start..start.saturating_add(length)).unwrap_or_default();
-        entries(bytes, None).filter_map(Result::ok).collect()
+        entries(self.data.get(start..start.saturating_add(length)).unwrap_or_default())
     }
 
-    /// Reads the private data an entry points to, and its subroutines.
-    fn read_private(&mut self, table: usize, entry: &Entry) -> io::Result<()> {
-        let Entry::PrivateDictRange(range) = entry else {
+    /// Reads the private data that a list of settings points to, and its subroutines.
+    fn read_private(&mut self, table: usize, settings: &Dict) -> io::Result<()> {
+        let Some(&[length, at]) = find(settings, PRIVATE) else {
             return Ok(());
         };
-        let start = table.saturating_add(range.start);
-        let end = table.saturating_add(range.end);
-        self.load(start, end.saturating_sub(start))?;
-        let bytes = self.data.get(start..end).unwrap_or_default();
-        let inside: Vec<Entry> = entries(bytes, None).filter_map(Result::ok).collect();
-        for entry in inside {
-            if let Entry::SubrsOffset(at) = entry {
-                self.read_whole_index(start.saturating_add(at))?;
-            }
+        let start = table.saturating_add(at);
+        self.load(start, length)?;
+        let inside =
+            entries(self.data.get(start..start.saturating_add(length)).unwrap_or_default());
+        if let Some(&[at]) = find(&inside, SUBROUTINES) {
+            self.read_whole_index(start.saturating_add(at))?;
         }
         Ok(())
     }
 
     /// Reads a glyph's outline, with those of the glyphs it is made of.
-    pub(crate) fn load_glyph(&mut self, face: u32, id: GlyphId) -> io::Result<()> {
+    pub(crate) fn load_glyph(&mut self, id: u16) -> io::Result<()> {
         if let Some(outlines) = self.outlines {
-            let id = usize::try_from(id.to_u32()).unwrap_or(usize::MAX);
-            if id < outlines.count {
-                let (at, length) = self.entry(outlines, id);
+            if usize::from(id) < outlines.count {
+                let (at, length) = self.entry(outlines, id.into());
                 self.load(at, length)?;
             }
             return Ok(());
@@ -279,12 +285,12 @@ impl Sparse {
             let Some((id, depth)) = ahead.pop() else {
                 break;
             };
-            let Some((at, length)) = self.glyf_place(face, id) else {
+            let Some(place) = self.glyf_place(id) else {
                 continue;
             };
-            self.load(at, length)?;
+            self.load(place.start, place.len())?;
             if depth < MAX_DEPTH {
-                let parts = self.parts(face, id);
+                let parts = self.parts(place);
                 ahead.extend(parts.into_iter().map(|part| (part, depth.saturating_add(1))));
             }
         }
@@ -292,55 +298,183 @@ impl Sparse {
     }
 
     /// Reads the picture of a glyph, in each size there is.
-    pub(crate) fn load_picture(&mut self, face: u32, id: GlyphId) -> io::Result<()> {
-        let Some(pictures) = self.table(face, *b"CBDT") else {
+    pub(crate) fn load_picture(&mut self, id: u16) -> io::Result<()> {
+        let Some(pictures) = self.table(*b"CBDT") else {
             return Ok(());
         };
-        for (at, length) in self.picture_places(face, id).unwrap_or_default() {
+        for (at, length) in self.picture_places(id).unwrap_or_default() {
             if length <= MAX_PICTURE {
-                self.load(pictures.saturating_add(at), length)?;
+                self.load(pictures.start.saturating_add(at), length)?;
             }
         }
         Ok(())
     }
 
-    fn picture_places(&self, face: u32, id: GlyphId) -> Option<Vec<(usize, usize)>> {
-        let places = FontRef::from_index(&self.data, face).ok()?.cblc().ok()?;
-        let sizes = places.bitmap_sizes().iter().take(MAX_STRIKES);
-        let place = sizes.filter_map(|size| size.location(places.offset_data(), id).ok());
-        Some(place.map(|place| (place.data_offset, place.data_size)).collect())
+    /// Where a glyph's pictures are in `CBDT`, and how long: one of each size (OpenType, `CBLC` and `EBLC`).
+    fn picture_places(&self, id: u16) -> Option<Vec<(usize, usize)>> {
+        let list = self.table(*b"CBLC")?.start;
+        let sizes = self.number(list.checked_add(4)?, 4).min(MAX_STRIKES);
+        let of_size = |size: usize| {
+            let size = list.checked_add(8)?.checked_add(size.checked_mul(48)?)?;
+            let parts = list.checked_add(self.number(size, 4))?;
+            let count = self.number(size.checked_add(8)?, 4).min(MAX_RANGES);
+            (0..count).find_map(|part| self.picture_in(parts, part, id.into()))
+        };
+        Some((0..sizes).filter_map(of_size).collect())
     }
 
-    /// Where a table starts in the file.
-    fn table(&self, face: u32, name: [u8; 4]) -> Option<usize> {
-        let font = FontRef::from_index(&self.data, face).ok()?;
-        let mut tables = font.table_directory().table_records().iter();
-        let table = tables.find(|record| record.tag() == Tag::new(&name))?;
-        usize::try_from(table.offset()).ok()
-    }
-
-    fn glyf_place(&self, face: u32, id: GlyphId) -> Option<(usize, usize)> {
-        let font = FontRef::from_index(&self.data, face).ok()?;
-        let is_long = font.head().ok()?.index_to_loc_format() == 1;
-        let loca = font.loca(is_long).ok()?;
-        let id = usize::try_from(id.to_u32()).ok()?;
-        let start = usize::try_from(loca.get_raw(id)?).ok()?;
-        let end = usize::try_from(loca.get_raw(id.checked_add(1)?)?).ok()?;
-        let table = self.table(face, *b"glyf")?;
-        Some((table.checked_add(start)?, end.checked_sub(start)?))
-    }
-
-    /// The glyphs that a glyph already read is made of.
-    fn parts(&self, face: u32, id: GlyphId) -> Vec<GlyphId> {
-        let glyph = FontRef::from_index(&self.data, face).ok().and_then(|font| {
-            let loca = font.loca(font.head().ok()?.index_to_loc_format() == 1).ok()?;
-            loca.get_glyf(id, &font.glyf().ok()?).ok()?
-        });
-        match glyph {
-            Some(Glyph::Composite(glyph)) => {
-                glyph.components().take(MAX_PARTS).map(|part| part.glyph).collect()
+    /// The same in one range of glyphs, if it has this one.
+    fn picture_in(&self, parts: usize, part: usize, id: usize) -> Option<(usize, usize)> {
+        let range = parts.checked_add(part.checked_mul(8)?)?;
+        let first = self.number(range, 2);
+        if !(first..=self.number(range.checked_add(2)?, 2)).contains(&id) {
+            return None;
+        }
+        let nth = id.checked_sub(first)?;
+        let table = parts.checked_add(self.number(range.checked_add(4)?, 4))?;
+        let (kind, pictures) = (self.number(table, 2), self.number(table.checked_add(4)?, 4));
+        let body = table.checked_add(8)?;
+        let numbered = |at: usize, width: usize| {
+            Some(self.number(body.checked_add(at.checked_mul(width)?)?, width))
+        };
+        let (start, end) = match kind {
+            1 => (numbered(nth, 4)?, numbered(nth.checked_add(1)?, 4)?),
+            3 => (numbered(nth, 2)?, numbered(nth.checked_add(1)?, 2)?),
+            // All are as long. The second kind of these lists which glyphs there are.
+            2 | 5 => {
+                let length = self.number(body, 4);
+                let nth = if kind == 2 {
+                    nth
+                } else {
+                    let count = self.number(body.checked_add(12)?, 4).min(MAX_GLYPHS);
+                    let glyph = |at: &usize| {
+                        self.number(body.saturating_add(16).saturating_add(at.saturating_mul(2)), 2)
+                    };
+                    (0..count).find(|at| glyph(at) == id)?
+                };
+                (length.checked_mul(nth)?, length.checked_mul(nth.checked_add(1)?)?)
             }
-            Some(Glyph::Simple(_)) | None => Vec::new(),
+            4 => {
+                let count = self.number(body, 4).min(MAX_GLYPHS);
+                let pair = |at: usize| body.saturating_add(4).saturating_add(at.saturating_mul(4));
+                let at = (0..count).find(|&at| self.number(pair(at), 2) == id)?;
+                let place = |at: usize| self.number(pair(at).saturating_add(2), 2);
+                (place(at), place(at.checked_add(1)?))
+            }
+            _ => return None,
+        };
+        Some((pictures.checked_add(start)?, end.checked_sub(start)?))
+    }
+
+    /// Where a table is in the file.
+    pub(crate) fn table(&self, name: [u8; 4]) -> Option<Range<usize>> {
+        self.tables.iter().find(|table| table.0 == name).map(|table| table.1.clone())
+    }
+
+    fn glyf_place(&self, id: u16) -> Option<Range<usize>> {
+        let is_long = self.number(self.table(*b"head")?.start.checked_add(50)?, 2) == 1;
+        let (list, table) = (self.table(*b"loca")?, self.table(*b"glyf")?);
+        let place = |id: usize| {
+            let (width, unit) = if is_long { (4, 1) } else { (2, 2) };
+            let at = list.start.checked_add(id.checked_mul(width)?)?;
+            let is_there = at.checked_add(width)? <= list.end;
+            is_there.then(|| self.number(at, width).saturating_mul(unit))
+        };
+        let (start, end) = (place(id.into())?, place(usize::from(id).checked_add(1)?)?);
+        (start < end).then_some(table.start.checked_add(start)?..table.start.checked_add(end)?)
+    }
+
+    /// The glyphs that a glyph already read is made of (OpenType, `glyf`).
+    fn parts(&self, place: Range<usize>) -> Vec<u16> {
+        /// What the numbers before each part say: that two words follow and not two bytes, that there is another part, and
+        /// how it is scaled.
+        const WORDS: usize = 0x1;
+        const MORE: usize = 0x20;
+        const SCALES: [(usize, usize); 3] = [(0x8, 2), (0x40, 4), (0x80, 8)];
+        let mut parts = Vec::new();
+        // A number of outlines below 0 says that it is made of others.
+        if self.number(place.start, 2) < 0x8000 {
+            return parts;
+        }
+        let mut at = place.start.saturating_add(10);
+        while at < place.end && parts.len() < MAX_PARTS {
+            let flags = self.number(at, 2);
+            parts.push(u16::try_from(self.number(at.saturating_add(2), 2)).unwrap_or(0));
+            let place = if flags & WORDS == 0 { 2 } else { 4 };
+            let scale = SCALES.iter().find(|scale| flags & scale.0 != 0).map_or(0, |scale| scale.1);
+            at = at.saturating_add(4).saturating_add(place).saturating_add(scale);
+            if flags & MORE == 0 {
+                break;
+            }
+        }
+        parts
+    }
+}
+
+/// Settings of a `CFF ` table that say where something is, by their numbers. Those from 1200 on have two bytes, of which the
+/// first is 12.
+const CHARSET: u16 = 15;
+const CHAR_STRINGS: u16 = 17;
+const PRIVATE: u16 = 18;
+const SUBROUTINES: u16 = 19;
+const FD_ARRAY: u16 = 1236;
+const FD_SELECT: u16 = 1237;
+
+/// Settings, each with its numbers.
+type Dict = Vec<(u16, Vec<usize>)>;
+
+fn find(settings: &Dict, wanted: u16) -> Option<&[usize]> {
+    settings.iter().find(|setting| setting.0 == wanted).map(|setting| &*setting.1)
+}
+
+/// Reads settings (Adobe Technical Note 5176, 4). Of what is no place in the file, such as a fraction or a number below 0,
+/// only that it is there is kept.
+fn entries(bytes: &[u8]) -> Dict {
+    /// More than one setting may have.
+    const MAX_NUMBERS: usize = 48;
+    let (mut settings, mut numbers) = (Vec::new(), Vec::new());
+    let mut bytes = bytes.iter().map(|&byte| usize::from(byte));
+    while let Some(first) = bytes.next() {
+        let mut next = || bytes.next().unwrap_or(0);
+        let number = match first {
+            12 => {
+                let name = u16::try_from(next().saturating_add(1200)).unwrap_or(0);
+                settings.push((name, std::mem::take(&mut numbers)));
+                continue;
+            }
+            0..=21 => {
+                let name = u16::try_from(first).unwrap_or(0);
+                settings.push((name, std::mem::take(&mut numbers)));
+                continue;
+            }
+            28 => next() << 8 | next(),
+            29 => next() << 24 | next() << 16 | next() << 8 | next(),
+            // A fraction: two digits to a byte, of which 15 is the end.
+            30 => {
+                for _ in 0..bytes.len() {
+                    let digits = bytes.next().unwrap_or(0xff);
+                    if digits & 0xf == 0xf || digits >> 4 == 0xf {
+                        break;
+                    }
+                }
+                0
+            }
+            32..=246 => first.saturating_sub(139),
+            247..=250 => first
+                .saturating_sub(247)
+                .saturating_mul(256)
+                .saturating_add(next())
+                .saturating_add(108),
+            // Below 0, with a second byte.
+            251..=254 => {
+                next();
+                0
+            }
+            _ => 0,
+        };
+        if numbers.len() < MAX_NUMBERS {
+            numbers.push(number);
         }
     }
+    settings
 }

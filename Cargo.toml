@@ -17,13 +17,13 @@ paranoid-ui-text = { path = "crates/text" }
 paranoid-ui-x11 = { path = "crates/x11" }
 paranoid-ui = { path = "crates/ui" }
 # Font files: outlines, hinting and character maps, in Rust that forbids unsafe (docs/dependencies.md).
-skrifa = { version = "=0.50.0", default-features = false, features = ["std"] }
 # Where a caret may stand: user-perceived characters.
 unicode-segmentation = { version = "=1.14.0" }
 # Where a line may break (UAX 14).
 unicode-linebreak = { version = "=0.1.5" }
 # Image files, by the owner's own codecs: no unsafe, no panics, their work metered. All of one commit.
 # Only crates/image.
+paranoid-font = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "25079f94a9bb3c70c3bc21ff2695e0fcd61931b6" }
 paranoid-gif = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "25079f94a9bb3c70c3bc21ff2695e0fcd61931b6" }
 paranoid-jpeg = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "25079f94a9bb3c70c3bc21ff2695e0fcd61931b6" }
 paranoid-pixels = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "25079f94a9bb3c70c3bc21ff2695e0fcd61931b6" }

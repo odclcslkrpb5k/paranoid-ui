@@ -165,51 +165,6 @@ proptest! {
     }
 }
 
-/// A font file whose reading panics after so many reads, as a parser with a bug would.
-struct Panics(Vec<u8>, AtomicUsize);
-
-#[expect(clippy::expect_used, reason = "to panic is what it is for")]
-impl Source for Panics {
-    fn length(&self) -> u64 {
-        self.0.length()
-    }
-
-    fn read(&self, at: u64, into: &mut [u8]) -> std::io::Result<()> {
-        let left = self.1.load(Ordering::Relaxed).checked_sub(1);
-        self.1.store(left.expect("a bug in the parser"), Ordering::Relaxed);
-        self.0.read(at, into)
-    }
-}
-
-/// Offers it once.
-struct Once(Option<Panics>);
-
-impl Fallback for Once {
-    fn find(&mut self, _c: char) -> Option<(Box<dyn Source>, u32)> {
-        Some((Box::new(self.0.take()?), 0))
-    }
-}
-
-#[test]
-fn a_panic_in_a_font_costs_its_letters_and_not_the_program() {
-    // Other tests want to see theirs.
-    let mut blank = 0;
-    for reads in 0..40 {
-        let once = Once(Some(Panics(REGULAR.to_vec(), AtomicUsize::new(reads))));
-        let mut font = Font::new(without_a(), 0, TextSize::pixels(13), once).unwrap();
-        let width = font.width("B");
-        for _ in 0..2 {
-            // Only the other font has it.
-            if font.width("A") == 0 || inked(&mut font, "A").is_empty() {
-                blank += 1;
-            }
-        }
-        assert_eq!(font.width("B"), width, "the rest of the text is as it was");
-        assert!(!inked(&mut font, "B").is_empty());
-    }
-    assert!(blank > 0, "no panic came while a letter was read");
-}
-
 /// Damages fonts where their tables are, for as long as asked: `FOR_SECONDS=60 FONTS=list cargo nextest
 /// run -p paranoid-ui-text --run-ignored all damaged_fonts --no-capture`.
 #[test]
@@ -220,7 +175,6 @@ fn damaged_fonts_never_panic() {
     let list = std::fs::read_to_string(std::env::var("FONTS").unwrap()).unwrap();
     let fonts: Vec<Vec<u8>> = list.lines().map(|path| std::fs::read(path).unwrap()).collect();
     let seconds = std::env::var("FOR_SECONDS").unwrap().parse().unwrap();
-    // Contained or not, a panic is a bug.
     let panics = Arc::new(AtomicUsize::new(0));
     let count = Arc::clone(&panics);
     std::panic::set_hook(Box::new(move |info| {

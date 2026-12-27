@@ -59,19 +59,15 @@ No line of ours was found that outside data can make panic. By kind:
 
 ## What the list cannot see
 
-**A panic inside a dependency's ordinary function.** The font parser, `skrifa` with `read-fonts`, has
-about a thousand places for one, and `x11rb-protocol` over five hundred. Instead of reading those:
+**A panic inside a dependency's ordinary function.** `x11rb-protocol` has over five hundred places for one. Instead of reading those:
 
-- **The font parser is contained** (ER-5). A letter that makes it panic is blank, and a font read in
-  parts is given up. The message still goes to standard error: it is a bug to report.
-- **Damaged fonts at full speed:** 218,000 whole ones and 17,000 read whole and in parts, damaged where
-  their tables are, from 98 fonts and our fixtures. No panic. Repeat it with the ignored test
-  `damaged_fonts_never_panic`.
-- **60,000 damaged variants of an emoji font**, tables and pictures: no panic. Its parts are read by the
-  same contained parser.
+- **The font parser has none of its own** (`paranoid-font`, by its own gate), and each question to it has a limit on its work. Until
+  2026-12-27 it was another's, with a thousand places, and every call was contained.
+- **Damaged fonts at full speed:** 65514 whole ones and as many read in parts, damaged where their tables are, from the fonts of a
+  machine and our fixtures, with checks for overflow (2026-12-27). No panic. Repeat it with the ignored test `damaged_fonts_never_panic`.
+- **60,000 damaged variants of an emoji font**, tables and pictures: no panic (2026-12-23, with the parser there was before).
 - **Image files:** 20,000 damaged ones of all four formats, and 13,467 found on a machine: no panic. The
-  codecs have none of their own and are fuzzed where they are made. They are not contained as the font
-  parser is.
+  codecs have none of their own and are fuzzed where they are made.
 - **`unicode-linebreak`** looks up tables with numbers it worked out itself: tried with every character,
   and with every sequence of four of its 42 kinds of character. No panic.
 - **200,000 random texts with random styles** laid out, drawn and asked about: no panic.

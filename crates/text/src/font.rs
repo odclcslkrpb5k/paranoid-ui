@@ -1,17 +1,13 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
-use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 
+use paranoid_font::{Face as Parsed, Fuel};
 use paranoid_ui_base::{Canvas, Color, Point};
-use skrifa::instance::{LocationRef, Size};
-use skrifa::metrics::Decoration;
-use skrifa::outline::{DrawSettings, Engine, HintingInstance, HintingOptions};
-use skrifa::{FontRef, GlyphId, MetadataProvider};
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::emoji::{AS_EMOJI, AS_TEXT, Emoji, Shown, is_presented};
-use crate::kern::Kerning;
+use crate::kern::between;
 use crate::raster::{Drawn, Outline, signed};
 use crate::sparse::{Source, Sparse};
 
@@ -113,7 +109,7 @@ struct Glyph {
     advance: i32,
     /// Index into `Font::faces`, and the glyph there.
     face: usize,
-    id: GlyphId,
+    id: u16,
     /// Made when it is first drawn: most text that is measured is never seen.
     drawn: Option<Drawn>,
 }
@@ -132,12 +128,6 @@ impl Data {
     }
 }
 
-/// Calls the font parser, which is not ours and reads what strangers made. If it panics, that costs
-/// this one piece of work and not the program (ER-5). Nothing it was changing may be used afterwards.
-pub(crate) fn contained<T>(work: impl FnOnce() -> T) -> Option<T> {
-    catch_unwind(AssertUnwindSafe(work)).ok()
-}
-
 /// Where the lines under and through text go: from the baseline down to their tops, and how thick.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Rules {
@@ -153,17 +143,26 @@ struct Vertical {
     rules: Rules,
 }
 
+/// The glyph that a font shows for what it lacks.
+const MISSING: u16 = 0;
+
+/// The work that one outline may cost: a point or a step is one unit, and Chinese letters have some hundred.
+const FUEL: u64 = 200_000;
+
 /// One font file at one size.
+///
+/// It is opened anew for each question, for what is opened borrows the file. That is quick, but for a font for Chinese, which
+/// takes a fifth of a millisecond: so whoever has many questions asks them together.
 struct Face {
-    /// The parser gave up in the middle of reading more of it: it has no characters any more.
-    is_broken: bool,
     data: Data,
     index: u32,
-    size: Size,
-    hinting: Option<HintingInstance>,
-    kerning: Kerning,
-    /// Units of the font in an em.
-    units: f32,
+    /// Pixels to a unit of the font.
+    scale: f32,
+    /// The furthest that a glyph moves the pen, in pixels.
+    limit: f32,
+    /// How often it was opened.
+    #[cfg(test)]
+    opened: std::cell::Cell<usize>,
 }
 
 impl Face {
@@ -171,116 +170,72 @@ impl Face {
         if data.bytes().len() > MAX_FONT_BYTES {
             return Err(FontError::TooLarge);
         }
-        let size = Size::new(text.real());
-        let font =
-            FontRef::from_index(data.bytes(), index).map_err(|_broken| FontError::Unreadable)?;
-        let metrics = font.metrics(size, LocationRef::default());
-        // The automatic hinter studies the shapes of many glyphs, which a font read in parts does not
-        // have: only hints of its own are used there.
-        let engine = match &data {
-            Data::Whole(_) => Engine::default(),
-            Data::Parts(_) => Engine::Interpreter,
+        let (metrics, scale) = {
+            let font =
+                Parsed::parse(data.bytes(), index).map_err(|_broken| FontError::Unreadable)?;
+            (font.metrics(), text.real() / f32::from(font.units_per_em().max(1)))
         };
-        let options = HintingOptions { engine, ..HintingOptions::default() };
-        // A font whose hints cannot run is drawn without them.
-        let hinting =
-            HintingInstance::new(&font.outline_glyphs(), size, LocationRef::default(), options)
-                .ok();
         // A line is never taller than four times its text, whatever the font says.
         let limit = text.real() * 2.0;
-        let ascent = signed(metrics.ascent.clamp(0.0, limit).ceil());
-        let descent = signed((-metrics.descent).clamp(0.0, limit).ceil());
-        let rule = |rule: Option<Decoration>, offset: f32| {
-            // Of the font's, whose offsets go up. Without any, a fourteenth of the size.
-            let usual = Decoration { offset, thickness: text.real() / 14.0 };
-            let Decoration { offset, thickness } = rule.unwrap_or(usual);
-            let thickness = signed(thickness.clamp(1.0, limit).round());
-            (signed((-offset).clamp(-limit, limit).round()), thickness)
+        let up = |units: i16| f32::from(units) * scale;
+        let ascent = signed(up(metrics.ascent).clamp(0.0, limit).ceil());
+        let descent = signed((-up(metrics.descent)).clamp(0.0, limit).ceil());
+        let thickness = signed(up(metrics.underline_thickness).clamp(1.0, limit).round());
+        let rule = |offset: i16| (signed((-up(offset)).clamp(-limit, limit).round()), thickness);
+        let rules = Rules { underline: rule(metrics.underline), strike: rule(metrics.strikeout) };
+        let limit = text.real() * 8.0;
+        let face = Self {
+            data,
+            index,
+            scale,
+            limit,
+            #[cfg(test)]
+            opened: std::cell::Cell::default(),
         };
-        let rules = Rules {
-            underline: rule(metrics.underline, text.real() / -9.0),
-            strike: rule(metrics.strikeout, text.real() / 3.5),
-        };
-        let vertical = Vertical { ascent, descent, rules };
-        Ok((
-            Self {
-                is_broken: false,
-                data,
-                index,
-                size,
-                hinting,
-                kerning: Kerning::default(),
-                units: f32::from(metrics.units_per_em.max(1)),
-            },
-            vertical,
-        ))
+        Ok((face, Vertical { ascent, descent, rules }))
     }
 
-    fn id(&self, c: char) -> Option<GlyphId> {
-        if self.is_broken {
-            return None;
-        }
-        let find = || {
-            let font = FontRef::from_index(self.data.bytes(), self.index).ok()?;
-            font.charmap().map(c).filter(|&id| id != GlyphId::NOTDEF)
-        };
-        contained(find).flatten()
+    fn opened(&self) -> Option<Parsed<'_>> {
+        #[cfg(test)]
+        self.opened.set(self.opened.get().saturating_add(1));
+        Parsed::parse(self.data.bytes(), self.index).ok()
     }
 
-    /// How much more room there is between two glyphs than their advances give, in whole pixels as those
+    /// The glyphs of those characters that it has, and how far each moves the pen.
+    fn find(&self, wanted: impl Iterator<Item = char>) -> Vec<(char, u16, i32)> {
+        let Some(font) = self.opened() else {
+            return Vec::new();
+        };
+        let find = |c: char| font.glyph(c).map(|id| (c, id, self.advance(&font, id)));
+        wanted.filter_map(find).collect()
+    }
+
+    /// In whole pixels, so that the same word is drawn the same wherever it stands.
+    fn advance(&self, font: &Parsed<'_>, id: u16) -> i32 {
+        signed((f32::from(font.advance(id)) * self.scale).clamp(0.0, self.limit).round())
+    }
+
+    /// How much more room there is between two characters than their advances give, in whole pixels as those
     /// are. A fallback font read in parts has none: what it is for is mostly Chinese.
-    fn kern(&mut self, first: char, pair: (GlyphId, GlyphId)) -> i32 {
-        let Data::Whole(bytes) = &self.data else {
+    fn kern(&self, first: char, second: char) -> i32 {
+        if matches!(self.data, Data::Parts(_)) {
             return 0;
-        };
-        let (kerning, index) = (&mut self.kerning, self.index);
-        let find = || Some(kerning.between(&FontRef::from_index(bytes, index).ok()?, first, pair));
-        let units = contained(find).flatten().unwrap_or(0);
+        }
+        let units = self.opened().map_or(0, |font| between(&font, first, second));
         let units = f32::from(i16::try_from(units).unwrap_or(0));
-        signed((units * self.size.ppem().unwrap_or(0.0) / self.units).round())
+        signed((units * self.scale).round())
     }
 
-    /// The glyph's advance and outline: a blank of no width if the font is damaged there.
-    fn outline(&mut self, id: GlyphId) -> (i32, Outline) {
-        if self.is_broken {
-            return (0, Outline::default());
-        }
-        contained(|| self.read_outline(id)).unwrap_or_else(|| {
-            // The whole file was only read. Of parts, one may be half copied.
-            self.is_broken = matches!(self.data, Data::Parts(_));
-            (0, Outline::default())
-        })
-    }
-
-    fn read_outline(&mut self, id: GlyphId) -> (i32, Outline) {
-        let mut outline = Outline::default();
+    /// The glyph's outline: a blank if the font is damaged there.
+    fn outline(&mut self, id: u16) -> Outline {
         if let Data::Parts(font) = &mut self.data
-            && font.load_glyph(self.index, id).is_err()
+            && font.load_glyph(id).is_err()
         {
-            // The file went away: a blank of no width.
-            return (0, outline);
+            // The file went away.
+            return Outline::default();
         }
-        let Ok(font) = FontRef::from_index(self.data.bytes(), self.index) else {
-            return (0, outline);
-        };
-        let metrics = font.glyph_metrics(self.size, LocationRef::default());
-        let mut advance = metrics.advance_width(id).unwrap_or(0.0);
-        if let Some(glyph) = font.outline_glyphs().get(id) {
-            let unhinted = || DrawSettings::unhinted(self.size, LocationRef::default());
-            let settings =
-                self.hinting.as_ref().map_or_else(unhinted, |h| DrawSettings::hinted(h, false));
-            let result = glyph.draw(settings, &mut outline).or_else(|_bad_hints| {
-                outline = Outline::default();
-                glyph.draw(unhinted(), &mut outline)
-            });
-            match result {
-                Ok(adjusted) => advance = adjusted.advance_width.unwrap_or(advance),
-                Err(_damaged) => outline = Outline::default(),
-            }
-        }
-        // Whole pixels, so that the same word is drawn the same wherever it stands.
-        let limit = self.size.ppem().unwrap_or(0.0) * 8.0;
-        (signed(advance.clamp(0.0, limit).round()), outline)
+        let outline = self.opened().and_then(|font| font.outline(id, &mut Fuel::new(FUEL)).ok());
+        outline.map_or_else(Outline::default, |outline| Outline::of(&outline, self.scale))
     }
 }
 
@@ -364,7 +319,7 @@ impl Font {
         }
         let (face, vertical) = {
             let data = Data::Whole(data.into());
-            contained(|| Face::new(data, face, size)).ok_or(FontError::Unreadable)??
+            Face::new(data, face, size)?
         };
         Ok(Self {
             size,
@@ -465,6 +420,9 @@ impl Font {
 
     /// The same for characters that are no emoji, with `then` after them.
     fn steps(&mut self, text: &str, then: Option<char>, mut each: impl FnMut(char, i32)) {
+        if !text.is_ascii() {
+            self.learn_all(text);
+        }
         let mut chars = text.chars();
         let Some(mut c) = chars.next() else {
             return;
@@ -510,11 +468,13 @@ impl Font {
 
     /// Only between glyphs of the font itself: two fonts know nothing of each other.
     fn find_kern(&mut self, first: char, second: char) -> i32 {
-        let mut own = |c| self.glyph(c).filter(|glyph| glyph.face == 0).map(|glyph| glyph.id);
-        let Some(pair) = own(first).zip(own(second)) else {
+        // Nor is there anything between two signs for letters that no font has.
+        let mut is_own =
+            |c| self.glyph(c).is_some_and(|glyph| glyph.face == 0 && glyph.id != MISSING);
+        if !(is_own(first) && is_own(second)) {
             return 0;
-        };
-        self.faces.first_mut().map_or(0, |face| face.kern(first, pair))
+        }
+        self.faces.first().map_or(0, |face| face.kern(first, second))
     }
 
     /// The picture for a letter that is an emoji, or that no other font has.
@@ -530,15 +490,14 @@ impl Font {
         if !std::mem::replace(&mut self.asked_for_emoji, true) {
             let found = self.fallback.emoji();
             let size = self.size;
-            self.emoji = found.and_then(|(source, index)| {
-                contained(|| Emoji::new(source, index, size, MAX_FONT_BYTES)).flatten()
-            });
+            self.emoji =
+                found.and_then(|(source, index)| Emoji::new(source, index, size, MAX_FONT_BYTES));
         }
         self.emoji.as_mut()?.get(letter)
     }
 
     fn is_missing(&mut self, c: char) -> bool {
-        self.glyph(c).is_some_and(|glyph| glyph.id == GlyphId::NOTDEF)
+        self.glyph(c).is_some_and(|glyph| glyph.id == MISSING)
     }
 
     pub(crate) fn advance(&mut self, c: char) -> i32 {
@@ -630,7 +589,7 @@ impl Font {
         let glyph = self.glyph(c)?;
         if glyph.drawn.is_none() {
             let (face, id) = (glyph.face, glyph.id);
-            let drawn = self.faces.get_mut(face)?.outline(id).1.draw();
+            let drawn = self.faces.get_mut(face)?.outline(id).draw();
             self.glyphs.get_mut(&c)?.drawn = Some(drawn);
         }
         self.glyphs.get(&c)?.drawn.as_ref()
@@ -643,12 +602,7 @@ impl Font {
             return None;
         }
         if !self.glyphs.contains_key(&c) {
-            if self.glyphs.len() >= MAX_CACHED {
-                self.glyphs.clear();
-            }
-            let (face, id) = self.find(c);
-            let advance = self.faces.get_mut(face).map_or(0, |f| f.outline(id).0);
-            self.glyphs.insert(c, Glyph { advance, face, id, drawn: None });
+            self.learn(std::iter::once(c));
         }
         self.glyphs.get(&c)
     }
@@ -659,30 +613,64 @@ impl Font {
         Face::new(Data::Parts(font), index, size).ok().map(|(face, _)| face)
     }
 
-    /// The face that has `c` and its glyph there: this font, a fallback already open, or a new one.
-    /// If none has it, this font's sign for a character it lacks.
-    fn find(&mut self, c: char) -> (usize, GlyphId) {
-        let open = self.faces.iter().enumerate().find_map(|(at, face)| Some((at, face.id(c)?)));
-        if let Some(found) = open {
-            return found;
+    /// Finds what is not known of a text yet, all at once.
+    fn learn_all(&mut self, text: &str) {
+        let is_shown = |c: &char| !c.is_control() && !is_silent(*c);
+        if text.chars().filter(is_shown).any(|c| !self.glyphs.contains_key(&c)) {
+            // More than are kept would only push each other out.
+            self.learn(text.chars().filter(is_shown).take(MAX_CACHED / 2));
         }
-        if self.faces.len() < MAX_FACES
-            && let Some((source, index)) = self.fallback.find(c)
-            && let Some(face) = contained(|| Self::open(source, index, self.size)).flatten()
-            && let Some(id) = face.id(c)
-        {
-            self.faces.push(face);
-            return (self.faces.len().saturating_sub(1), id);
+    }
+
+    /// Finds the glyphs of characters that are not known yet, each in this font, in a fallback that is open, or in a new one. If
+    /// none has it, it gets this font's sign for a character it lacks. Many at once cost little more than one.
+    fn learn(&mut self, wanted: impl Iterator<Item = char>) {
+        let mut wanted: BTreeSet<char> = wanted.filter(|c| !self.glyphs.contains_key(c)).collect();
+        if self.glyphs.len().saturating_add(wanted.len()) > MAX_CACHED {
+            self.glyphs.clear();
         }
-        (0, GlyphId::NOTDEF)
+        for face in 0..self.faces.len() {
+            self.take(face, &mut wanted);
+        }
+        // Each of those left is asked for once, and what a font for one of them has is no question any more.
+        for c in wanted.clone() {
+            if wanted.contains(&c)
+                && self.faces.len() < MAX_FACES
+                && let Some((source, index)) = self.fallback.find(c)
+                && let Some(face) = Self::open(source, index, self.size)
+                // Whoever found it may be wrong.
+                && !face.find(std::iter::once(c)).is_empty()
+            {
+                self.faces.push(face);
+                self.take(self.faces.len().saturating_sub(1), &mut wanted);
+            }
+        }
+        if wanted.is_empty() {
+            return;
+        }
+        let missing =
+            self.faces.first().and_then(|face| Some(face.advance(&face.opened()?, MISSING)));
+        let advance = missing.unwrap_or(0);
+        let missing = |c| (c, Glyph { advance, face: 0, id: MISSING, drawn: None });
+        self.glyphs.extend(wanted.into_iter().map(missing));
+    }
+
+    /// Takes the glyphs of those characters that a face has.
+    fn take(&mut self, face: usize, wanted: &mut BTreeSet<char>) {
+        if wanted.is_empty() {
+            return;
+        }
+        let found = self.faces.get(face).map(|font| font.find(wanted.iter().copied()));
+        for (c, id, advance) in found.unwrap_or_default() {
+            wanted.remove(&c);
+            self.glyphs.insert(c, Glyph { advance, face, id, drawn: None });
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
-
-    use skrifa::raw::TableProvider;
 
     use super::*;
 
@@ -700,6 +688,13 @@ mod tests {
         }
     }
 
+    /// How many glyphs a face has, as its table `maxp` says.
+    fn glyphs(data: &[u8], index: u32) -> u16 {
+        let font = Sparse::new(Box::new(data.to_vec()), index, MAX_FONT_BYTES).unwrap();
+        let table = font.table(*b"maxp").unwrap().start;
+        u16::from_be_bytes(*data[table..][4..].first_chunk().unwrap())
+    }
+
     /// Draws every glyph of a face from the whole file and from parts of it. Returns how many
     /// glyphs there are, and how many bytes were read before the first.
     fn parts_equal_the_whole(data: &[u8], index: u32) -> (u32, usize) {
@@ -712,20 +707,41 @@ mod tests {
         let (mut whole, of_whole) =
             Face::new(Data::Whole(data.into()), index, TextSize::pixels(16)).unwrap();
         assert_eq!(of_parts, of_whole);
-        // The one setting that differs on purpose.
-        let font = FontRef::from_index(data, index).unwrap();
-        let options = HintingOptions { engine: Engine::Interpreter, ..HintingOptions::default() };
-        let (outlines, location) = (font.outline_glyphs(), LocationRef::default());
-        whole.hinting = HintingInstance::new(&outlines, whole.size, location, options).ok();
-        let glyphs = font.maxp().unwrap().num_glyphs();
-        for id in (0..glyphs).map(GlyphId::from) {
-            let (part, all) = (parts.outline(id), whole.outline(id));
-            assert_eq!(part.0, all.0, "the advance of {id}");
-            let (part, all) = (part.1.draw(), all.1.draw());
+        let glyphs = glyphs(data, index);
+        for id in 0..glyphs {
+            let advance = |face: &Face| face.advance(&face.opened().unwrap(), id);
+            assert_eq!(advance(&parts), advance(&whole), "the advance of {id}");
+            let (part, all) = (parts.outline(id).draw(), whole.outline(id).draw());
             assert_eq!((part.left, part.top), (all.left, all.top), "the place of {id}");
             assert!(part.mask == all.mask, "the shape of {id}");
         }
         (glyphs.into(), before)
+    }
+
+    /// Opening a font for Chinese takes a fifth of a millisecond, which a page of new letters must not take for each.
+    #[test]
+    fn many_new_letters_are_found_at_once() {
+        /// Offers its font once: it has none for what that lacks.
+        struct Chinese(Option<Vec<u8>>);
+        impl Fallback for Chinese {
+            fn find(&mut self, _c: char) -> Option<(Box<dyn Source>, u32)> {
+                Some((Box::new(self.0.take()?), 0))
+            }
+        }
+        let chinese = include_bytes!("../../../fixtures/fonts/cjk-subset.otf").to_vec();
+        let latin = include_bytes!("../../../fixtures/fonts/LiberationSans-Regular.ttf");
+        let mut font =
+            Font::new(latin.to_vec(), 0, TextSize::pixels(13), Chinese(Some(chinese))).unwrap();
+        font.width("\u{4e2d}");
+        let opened = |font: &Font| font.faces.iter().map(|face| face.opened.get()).sum::<usize>();
+        let before = opened(&font);
+        let text: String = ('\u{4e00}'..'\u{4e80}').collect();
+        font.width(&text);
+        // Once in each font, and once for the sign that stands for what neither has.
+        assert!(opened(&font) - before <= 3, "{}", opened(&font) - before);
+        font.glyphs.clear();
+        font.learn_all("\u{4e2d}\u{6587}\n\u{200d}ab");
+        assert_eq!(font.glyphs.len(), 4, "and nothing for what has no shape");
     }
 
     #[test]
@@ -748,7 +764,7 @@ mod tests {
             let data = std::fs::read(path).unwrap();
             let faces = if data.starts_with(b"ttcf") { 2 } else { 1 };
             for index in 0..faces {
-                if FontRef::from_index(&data, index).is_ok_and(|font| font.head().is_ok()) {
+                if Parsed::parse(&data, index).is_ok() {
                     let (glyphs, read) = parts_equal_the_whole(&data, index);
                     #[expect(clippy::print_stderr, reason = "a person reads it")]
                     {

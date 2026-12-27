@@ -8,9 +8,9 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+paranoid-font.workspace = true
 paranoid-ui-base.workspace = true
 paranoid-ui-image.workspace = true
-skrifa.workspace = true
 unicode-linebreak.workspace = true
 unicode-segmentation.workspace = true
 

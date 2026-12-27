@@ -69,8 +69,7 @@ Wayland equivalent.
 - **A fallback font is read in parts** (`crates/text/src/sparse.rs`): 2.3 MB of the 19.5 MB of Noto Sans
   CJK, and each outline as it is needed. Mapping the file would need `unsafe`, and a file that changes
   under a mapping can kill the process. Every glyph of 118 faces was drawn both ways and was the same
-  (2026-12-22). Such a font uses only hints of its own, since the automatic hinter would read much of
-  it.
+  (2026-12-22, and again on 2026-12-27 with `paranoid-font`).
 - **The canvas and the frame shared with the server are given back** after a second without a change.
   Each is as large as the window. The window needs neither to stay as it is: only what changed is drawn
   and sent, so the next canvas has only that on it.
@@ -182,8 +181,8 @@ Everything is drawn in the pixels of the screen, for some 100 to the inch. The o
 - No input methods, as Chinese and Japanese need. What a dead key has begun is not shown.
 - No ligatures and no right-to-left text. Kerning is there between pairs of letters, by the script and not by the
   language, and not in a font that only stands in for a missing character.
-- The desktop's choices for smoothing and hinting text are not followed. With light hinting, GTK's
-  usual, a few letters are a pixel wider there.
+- The desktop's choices for smoothing and hinting text are not followed: letters are drawn as their font has them, without hints. With light
+  hinting, GTK's usual, they are a little sharper there.
 - No accessibility interface.
 - The file dialogs mount drives (gvfs's service on the session's bus) and cannot let them go again. Phones are not among them. Bookmarks to
   other computers (`sftp://`) are kept and not shown. GNOME's switch for recent files, which it does not
@@ -192,4 +191,4 @@ Everything is drawn in the pixels of the screen, for some 100 to the inch. The o
 - The tray icon is X11's own kind (XEMBED; owner, 2026-12-22). Wayland will need the D-Bus kind, and
   the interface would do for both.
 - No fuzz target in the gate (TS-16): damaged fonts are attacked by an ignored test, run by hand
-  ([panics.md](panics.md)). Fonts are parsed in the application's process, where a panic is contained.
+  ([panics.md](panics.md)). Fonts are parsed in the application's process.
