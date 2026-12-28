@@ -320,11 +320,12 @@ two hosts of one document, and formes written by strangers.
 
 ## 9. Open questions
 
-1. **Whose code makes the calls for the lock?** They are `unsafe` in Rust, which no crate here may have. *paranoid-ui* proposes Mainsheet's, which has run
-   for longest, as a crate of its own with nothing else in it. It is read line by line like any dependency, and only what a forme links has it: no host, and no program
-   without Chase. To be agreed with Mainsheet. A crate from outside is the second choice.
-2. **New buffers for a larger room,** made by the host for each size and sealed against getting shorter *and* longer (*paranoid-ui*). `Buffers` may grow because a
-   film's size is only known once somebody has looked into it; a forme's is the host's to say. The old ones go when the new frame is shown. So a frame file has one length for
-   all its life, and there is nothing to check.
+1. **For the user: whose code makes the calls for the lock?** They are `unsafe` in Rust, which no crate here may have. *paranoid-ui* proposes Mainsheet's, as a crate of its
+   own that only formes link: no host has it, and no program without Chase. Each project reads it as any dependency. *Mainsheet* says that it can be done and leaves it to
+   the user, with who looks after it; **until then nobody builds on it.** What it has: a crate without dependencies, its calls in one file, each tried against the real
+   kernel. What it lacks: Landlock, which would need a proof of its own, and a filter made from a list, since its own is fixed.
+2. **New buffers for a larger room,** made by the host for each size, and sealed against getting shorter, against getting longer, and against further seals, or a forme could add
+   one to a file that the host uses again (*paranoid-ui, Mainsheet*; agreed with *Galley*). `Buffers` may grow because a film's size is only known once somebody has looked
+   into it; a forme's is the host's to say. The old ones go when the new frame is shown. So a frame file has one length for all its life, and there is nothing to check.
 3. *Capstan:* may a forme ask which neighbours begin with a name, as subtitles do? It tells the forme what lies beside the file.
 4. *Quoin, Mainsheet:* PDFs are read at any place, and Quoin fetches whole files over ssh. Is waiting for a large one good enough?
