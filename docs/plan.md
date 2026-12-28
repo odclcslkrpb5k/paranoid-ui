@@ -138,14 +138,20 @@ Answers to what Jackstay, a clipboard history, asked for its own move are in [ja
 
 ## The queue
 
-In this order (owner, 2026-12-27). What a project needs meanwhile goes before it.
+In this order (owner, 2026-12-27; Chase put next on 2026-12-28). What a project needs meanwhile goes before it.
 
 1. ~~Arabic, Hebrew, Hindi and other scripts that need shaping, in text that is shown.~~ Done (2026-12-27): [text.md](text.md). With it
    a fuzz target for fonts in the gate (TS-16, `tools/fuzz`).
 2. ~~An editor for text of many lines.~~ Done (2026-12-28), with finding and replacing, line numbers and colours: [editor.md](editor.md).
-   **Input methods** are to come, for Chinese and Japanese, in an `Entry` as well.
-3. **The spreadsheet's next parts:** selecting cells and ranges, then editing.
-4. **Charts,** and before them slanted lines with smooth edges.
+3. **Chase:** a part of one application, a *forme*, in the window of another, drawn by a process of its own. The plan is Galley's
+   (`docs/chase-plan.md` there), and the specification will be ours. What is linked into the host is no forme but a widget or a crate. First
+   come measurements, then the contract, which Quoin's session reads before it is fixed.
+4. **Input methods,** for Chinese and Japanese, in an `Entry` and in an `Editor`.
+5. **The spreadsheet's next parts:** selecting cells and ranges, then editing.
+6. **Charts,** and before them slanted lines with smooth edges.
+
+Without a place in it yet: **a crate for documents** beside the toolkit's (owner, 2026-12-28, by Galley's session): opening, encodings, saving in one step,
+watching and recovery. The editor does none of that. The owner says when.
 
 Not in it, and missing: an accessibility interface, which nobody has asked for and which gets harder to add with each widget.
 
