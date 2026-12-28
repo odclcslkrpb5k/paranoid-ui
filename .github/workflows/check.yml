@@ -87,3 +87,9 @@ jobs:
         run: |
           export HOST_UID=$(id -u) HOST_GID=$(id -g)
           docker compose run --rm prove-checks prove-checks --shard "$SHARD"
+      # prove-checks prints only the lines that say FAIL, and not every step has one.
+      - name: The end of the gate's log
+        if: failure()
+        run: |
+          df -h .
+          tail -n 60 .cache/plants/full/unplanted.log

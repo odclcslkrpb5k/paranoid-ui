@@ -221,7 +221,7 @@ A deadline is a point in time and not a time for each read.
 | Crate | What | Needs |
 |---|---|---|
 | `paranoid-ui-forme` (built, `crates/forme`) | The bytes: messages to and from them, limits, the checks. For both sides, and for programs without this toolkit | nothing |
-| in `paranoid-ui` | `Chase`, a widget: starts a forme, asks, shows, menus and tips, deadlines, starting again | `paranoid-ui-forme` |
+| `paranoid-ui-chase` (`crates/chase`) | `Chase`, a widget: starts a forme, asks, shows, menus and tips, deadlines, starting again, and the rules of "Who decides". A crate of its own, so that only programs that show formes have the lock's crate, whose safe functions start one and see whether it is locked in | `paranoid-ui`, `paranoid-ui-forme`, the lock's crate |
 | `paranoid-ui-forme-program` (`crates/forme-program`) | For the forme's side: a `Ui` as a forme, the slices, and what shortens texts. The only one that needs `paranoid-sandbox` and draws into one canvas made once | both, and the lock |
 
 In the toolkit itself: `Fonts` from given files with families, and with a font added later (built); the host's part of finding fonts, reading them once for all formes.
@@ -231,6 +231,10 @@ In the toolkit itself: `Fonts` from given files with families, and with a font a
 **For whoever writes a forme:** `panic = "unwind"` in the root manifest, and the list of what may not be used from the sandbox's `clippy.toml`: `Instant`, files, the environment. One trial does not reach every path. The toolkit's drawing side has
 none of it (looked through on 2026-12-28), but for the search for fonts, which a forme does not do. **`HashMap`** is in crates that Galley needs. It asks the system for random keys once for each thread, and then keeps them, so our crate for the forme's side makes one before the lock (*Galley* tried it with
 Mainsheet's proof). That leans on how the standard library is made: a test makes many maps after the lock, with each C library that is used. If it changes, the forme is ended, which is the safe side (*Mainsheet*).
+
+**To try it:** `cargo run --bin host -- target/debug/plain FILE` in this repository, after `cargo build --bins`. `crates/gallery/src/bin/host.rs` is what an application has to write.
+
+**What the application decides,** with `Told`: whether an address is opened and how, which files beside the shown one it reads (`Told::WantFile`), and what the user is asked for images from the network (`Told::WantImage`; answer `None` for a program without that). `Chase` has seen to all other rules.
 
 ## Measured (2026-12-28)
 

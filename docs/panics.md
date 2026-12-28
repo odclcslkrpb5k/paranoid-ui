@@ -53,6 +53,11 @@ The crate for the bytes of Chase (the same day), which reads what a forme says t
 The side of a forme that is shown (the same day) brought 111 entries and took 86, of the kinds above: the standard library's maps and lists checking themselves, and its
 cells that are filled once. No new kind. A panic there ends the forme, which the lock's own code catches, and the host goes on.
 
+The host's side (the same day) is generic over its program's messages, as the forme's is over its page: neither was in the list but for a few functions. So two programs came into it,
+`plain` and `host`, with 6,231 entries, which are the toolkit once more in each. Those of the two crates themselves were read by kind: starting a process and its thread, channels, `rustix` finding
+the kernel's clock, maps checking themselves, and a list from which is removed what was found in it just before. No new kind. No text or number of a forme's reaches one: all of them were checked or bounded
+when they were read.
+
 ## What was found
 
 No line of ours was found that outside data can make panic. By kind:

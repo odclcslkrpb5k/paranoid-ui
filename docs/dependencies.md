@@ -10,7 +10,7 @@ of the pinned version for the word; no dependency has been audited line by line.
 | `bitflags`, `gethostname` | Come with `rustix` and `x11rb` | 2 lines each |
 | `paranoid-png`, `-jpeg`, `-gif`, `-svg`, and what they need: `-inflate`, `-lzw`, `-pixels`, `-xml`, `-vector`, `-webp` | Image files, by the owner's rule; `-xml` also reads the desktop's list of recent files | Forbidden in all |
 | `paranoid-dbus` | The desktop's services, by the owner's own client: drives in the file dialog | Forbidden |
-| `paranoid-sandbox` | The lock for a program that shows strangers' files in another's window, by the owner's own crate. Only in formes: `crates/forme-program` | Yes: system calls and a heap, in three places, each with its reason |
+| `paranoid-sandbox` | The lock for a program that shows strangers' files in another's window, by the owner's own crate. Only in programs that are formes or show them: `crates/forme-program` and `crates/chase` | Yes: system calls and a heap, in three places, each with its reason |
 | `unicode-segmentation` | Where a caret may stand | Denied |
 | `unicode-linebreak` | Where a line may break (UAX 14, Unicode 15) | None found |
 | `x11rb` | The X protocol without Xlib | Forbidden, as its `allow-unsafe-code` is off |

@@ -203,6 +203,10 @@ impl Fonts {
         covers(file, index, c)
     }
 
+    pub(crate) fn typefaces(&self) -> Typefaces {
+        self.typesetter.typefaces().clone()
+    }
+
     /// The characters that no font has had since this was last asked, for fonts made by `given`. Find one that has
     /// them, and make others with that.
     #[must_use]
@@ -682,6 +686,38 @@ impl Typefaces {
             self.used(used);
         }
         found.as_ref()
+    }
+
+    /// All styles of all families, for a program that is to be given its fonts (`Fonts::given`). It reads those that were not used yet,
+    /// so do it on a thread. The first is the plain one of the desktop's family.
+    #[must_use]
+    pub fn all(&self) -> Vec<GivenFont> {
+        let mut all = Vec::new();
+        for family in FAMILIES {
+            self.load(family);
+            for (bold, italic) in STYLES_OF_ONE {
+                if let Some(Ok(face)) = self.known(family, (bold, italic)) {
+                    let (data, index) = (Arc::clone(&face.data), face.index);
+                    all.push(GivenFont { data, index, family, bold, italic });
+                }
+            }
+        }
+        all
+    }
+
+    /// A font file that has some of these characters, as fontconfig chooses. It asks another program and reads the file, so do
+    /// it on a thread.
+    #[must_use]
+    pub fn with_characters(characters: &str) -> Option<Vec<u8>> {
+        let codes: Vec<_> = characters.chars().map(|c| format!("{:x}", u32::from(c))).collect();
+        let choices = choices(&{
+            let child = fc_match(&format!(":charset={}", codes.join(" ")));
+            let output = child.and_then(Child::wait_with_output).ok()?;
+            String::from_utf8_lossy(&output.stdout).into_owned()
+        });
+        let is_right = |choice: &&Choice| characters.chars().any(|c| choice.has(c));
+        let choice = choices.iter().find(is_right).filter(|choice| is_file(&choice.path))?;
+        read(&choice.path).ok()
     }
 
     /// The files again, for the text of SVG drawings.

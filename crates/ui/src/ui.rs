@@ -14,7 +14,7 @@ use crate::choices::OpenList;
 use crate::clipboard::{ClipboardAsk, Reader};
 use crate::drag::{Drag, Guest, Rule};
 use crate::entry::Outcome;
-use crate::fonts::{Fonts, SharedFonts};
+use crate::fonts::{Fonts, SharedFonts, Typefaces};
 use crate::host::{Hold, Timer};
 use crate::icons::ButtonIcon;
 use crate::layout::{arrange, measure};
@@ -300,6 +300,12 @@ impl<M: Clone + 'static> Ui<M> {
     pub fn set_fonts(&mut self, fonts: Fonts) {
         self.fonts.replace(fonts);
         self.fonts_changed();
+    }
+
+    /// The font files of this window: a thread can have them, such as to give them to another program.
+    #[must_use]
+    pub fn typefaces(&self) -> Typefaces {
+        self.fonts.get().typefaces()
     }
 
     /// The characters that no font has had since this was last asked. See `Fonts::given`.

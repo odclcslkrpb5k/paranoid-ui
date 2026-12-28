@@ -45,6 +45,9 @@ impl Part for Side {
 pub struct Times120(u32);
 
 impl Times120 {
+    /// As they are.
+    pub const ONE: Self = Self(120);
+
     #[must_use]
     pub fn new(scale: u32) -> Option<Self> {
         (1..=960).contains(&scale).then_some(Self(scale))

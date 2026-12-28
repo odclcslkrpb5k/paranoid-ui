@@ -47,6 +47,12 @@ impl TextSize {
         Self(parts)
     }
 
+    /// Its 64ths of a pixel, as `parts` takes them.
+    #[must_use]
+    pub const fn to_parts(self) -> u16 {
+        self.0
+    }
+
     /// This many percent of it, and never less than a pixel or more than text may be.
     #[must_use]
     pub fn scaled(self, percent: u16) -> Self {

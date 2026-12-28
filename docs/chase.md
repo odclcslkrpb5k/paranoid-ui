@@ -279,7 +279,7 @@ be loaded, and what fetches images left out.
 | 5 | **Measuring,** on a virtual screen and on a real desktop: done | Galley, paranoid-ui | nothing |
 | 6 | The contract ([a draft](forme.md)), **with the order of 4.1 and what a forme may do,** read by Quoin and Mainsheet before 7 begins | paranoid-ui | 5 |
 | 7 | Galley's page as a crate, and a forme | Galley | 6 |
-| 8 | Confinement, and the program that fetches images | paranoid-ui, Galley | 7 |
+| 8 | Confinement (built, with both sides), and the program that fetches images | paranoid-ui, Galley | 7 |
 | 9 | Quoin shows Galley in a tab | Quoin | 8, and its own switch from C |
 | 10 | Mainsheet, Cartouche and Capstan as formes | each, if the user wants it | 9 |
 

@@ -145,7 +145,8 @@ In this order (owner, 2026-12-27; Chase put next on 2026-12-28). What a project 
 2. ~~An editor for text of many lines.~~ Done (2026-12-28), with finding and replacing, line numbers and colours: [editor.md](editor.md).
 3. **Chase:** a part of one application, a *forme*, in the window of another, drawn by a process of its own: [chase.md](chase.md), approved by the owner. The
    measuring is done (its step 5), the contract is read and agreed
-   by the sessions of Quoin, Mainsheet and Galley ([forme.md](forme.md)). Built: the bytes (`crates/forme`) and the side that is shown (`crates/forme-program`). Next: `Chase`, the widget that shows a forme.
+   by the sessions of Quoin, Mainsheet and Galley ([forme.md](forme.md)). Built: the bytes (`crates/forme`), the side that is shown
+   (`crates/forme-program`) and the widget that shows it (`crates/chase`). Next: Mainsheet reads the widget, somebody tries it on a real screen, and Galley's page becomes a forme.
 4. ~~Input methods, for Chinese and Japanese, in an `Entry` and in an `Editor`.~~ Done (2026-12-28), and in the search field of lists:
    [input-methods.md](input-methods.md). Somebody who writes them every day has yet to try it.
 5. ~~The spreadsheet's next parts: selecting cells and ranges, then editing.~~ Done (2026-12-28): [sheet.md](sheet.md). Formulas, files and undo are an

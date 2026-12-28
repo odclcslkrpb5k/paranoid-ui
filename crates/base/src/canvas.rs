@@ -22,6 +22,12 @@ pub struct Color {
 }
 
 impl Color {
+    /// Its red, green and blue.
+    #[must_use]
+    pub const fn parts(self) -> (u8, u8, u8) {
+        (self.r, self.g, self.b)
+    }
+
     #[must_use]
     pub const fn rgb(r: u8, g: u8, b: u8) -> Self {
         Self { r, g, b }
@@ -301,6 +307,29 @@ impl Canvas {
                     blend(target, Color::rgb(r, g, b), mix(a, 0, alpha));
                 }
             });
+        }
+    }
+
+    /// Copies another canvas onto this one, with its top left corner at `x`, `y`.
+    pub fn canvas(&mut self, x: i32, y: i32, from: &Self) {
+        let size = from.size;
+        self.each_row(Rect::new(x, y, size.w(), size.h()), |left, row_y, row| {
+            let above = to_usize(row_y.saturating_sub(y)).saturating_mul(from.width);
+            let start = above.saturating_add(to_usize(left.saturating_sub(x)));
+            let pixels = from.pixels.get(start..).unwrap_or_default();
+            if let Some(pixels) = pixels.get(..row.len()) {
+                row.copy_from_slice(pixels);
+            }
+        });
+    }
+
+    /// Puts whole rows in, from the row `top` on: bytes as `rows` gives them. What is beyond the last row is left out.
+    pub fn set_rows(&mut self, top: u32, bytes: &[u8]) {
+        let start = usize::try_from(top).unwrap_or(usize::MAX).saturating_mul(self.width);
+        let (pixels, _) = bytes.as_chunks::<4>();
+        let rows = self.pixels.get_mut(start..).unwrap_or_default();
+        for (to, from) in rows.iter_mut().zip(pixels) {
+            *to = *from;
         }
     }
 

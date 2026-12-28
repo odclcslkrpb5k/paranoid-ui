@@ -580,6 +580,12 @@ impl Painter<'_> {
         self.canvas.dotted(self.placed(rect), color);
     }
 
+    /// Pixels that were drawn elsewhere, without anything of what is below.
+    pub fn canvas(&mut self, at: Point, from: &Canvas) {
+        let at = self.placed(Rect::new(at.x, at.y, 0, 0));
+        self.canvas.canvas(at.x(), at.y(), from);
+    }
+
     pub fn image(&mut self, at: Point, image: &Image) {
         let at = self.placed(Rect::new(at.x, at.y, 0, 0));
         self.canvas.image(at.x(), at.y(), image, u8::MAX);

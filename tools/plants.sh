@@ -276,6 +276,14 @@ plant_asking_ends_for_good() { sed -i 's/^        self.files = 0;/        self.f
 plant_page_says_too_much() { sed -i 's/limits::MESSAGES.saturating_sub(LAST_MESSAGES)/limits::MESSAGES.saturating_add(LAST_MESSAGES)/' crates/forme-program/src/desk.rs; }
 plant_one_font_comes_many_times() { sed -i 's/if self.to_ask.is_empty() || !self.asked.is_empty() {/if self.to_ask.is_empty() || self.asked.len() > 99 {/' crates/forme-program/src/stage.rs; }
 plant_image_addresses_have_no_end() { sed -i 's/if bytes > limits::IMAGE_BYTES {/if bytes > limits::MESSAGE_BYTES {/' crates/forme-program/src/desk.rs; }
+plant_click_opens_what_nobody_saw() { sed -i 's/self.address.clone().filter(|_| is_seen)/self.address.clone().filter(|_| is_seen || self.since.is_some())/' crates/chase/src/chase.rs; }
+plant_click_opens_another_address() { sed -i 's/Some(link) if link == address.as_str() => {/Some(link) if link.len() >= address.as_str().len().min(1) => {/' crates/chase/src/chase.rs; }
+plant_any_key_fills_the_clipboard() { sed -i 's/Board::Clipboard if asked.may_copy =>/Board::Clipboard if !asked.is_file =>/' crates/chase/src/chase.rs; }
+plant_image_after_a_look_beside() { sed -i 's/self.wants.is_late |= is_file;/self.wants.is_late |= is_file \&\& bytes.is_some();/' crates/chase/src/chase.rs; }
+plant_file_starts_formes_for_ever() { sed -i 's/self.in_a_row < IN_A_ROW \&\& self.recent.len() < RECENT/self.in_a_row < IN_A_ROW || self.recent.len() < RECENT/' crates/chase/src/ends.rs; }
+plant_new_room_overtakes_a_click() { sed -i 's/skip(old).all(|waiting| newest(waiting).is_some())/skip(old).any(|waiting| newest(waiting).is_some())/' crates/chase/src/queue.rs; }
+plant_unlocked_forme_is_told_of_the_file() { sed -i 's/Ok(lockdown::is_confined(self.child.id()))/Ok(!lockdown::is_confined(self.child.id()))/' crates/chase/src/line.rs; }
+plant_back_is_lost_when_it_ends() { sed -i 's/state.as_slice().clone_into(\&mut file.state);/file.state.extend(state.as_slice().first());/' crates/chase/src/chase.rs; }
 plant_popup_keys_go_astray() { sed -i 's/let is_held = self.grab(id, Shared { mouse: true, keys: false })?;/let is_held = self.grab(id, Shared { mouse: true, keys: true })?;/' "$window"; }
 plant_window_stays_too_small() { sed -i 's/fixed.unwrap_or_else(|| now.max(min))/fixed.unwrap_or_else(|| now.max(now))/' "$window"; }
 plant_number_past_its_range() { sed -i 's/number.value = to.clamp(number.least, number.most);/number.value = to.clamp(number.least, number.most.max(9999));/' crates/ui/src/number.rs; }

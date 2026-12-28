@@ -12,5 +12,9 @@ paranoid-sandbox.workspace = true
 paranoid-ui.workspace = true
 paranoid-ui-forme.workspace = true
 
+[dev-dependencies]
+paranoid-ui-chase.workspace = true
+rustix.workspace = true
+
 [lints]
 workspace = true

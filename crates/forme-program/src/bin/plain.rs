@@ -68,7 +68,7 @@ impl Page for Plain {
         held: Modifiers,
     ) -> Result<bool, UiError> {
         // As an example of asking the host: the licence, if there is one beside the file.
-        let is_mine = held.ctrl && key == Key::Char('l');
+        let is_mine = held.ctrl && key == Key::Char('b');
         if is_mine {
             desk.want_file("LICENSE");
         }

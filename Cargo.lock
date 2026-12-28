@@ -201,6 +201,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "paranoid-ui-chase"
+version = "0.1.0"
+dependencies = [
+ "paranoid-sandbox",
+ "paranoid-ui",
+ "paranoid-ui-forme",
+ "rustix",
+]
+
+[[package]]
 name = "paranoid-ui-document"
 version = "0.1.0"
 dependencies = [
@@ -221,7 +231,9 @@ version = "0.1.0"
 dependencies = [
  "paranoid-sandbox",
  "paranoid-ui",
+ "paranoid-ui-chase",
  "paranoid-ui-forme",
+ "rustix",
 ]
 
 [[package]]
@@ -230,6 +242,7 @@ version = "0.1.0"
 dependencies = [
  "paranoid-dbus",
  "paranoid-ui",
+ "paranoid-ui-chase",
  "paranoid-ui-document",
  "x11rb",
 ]

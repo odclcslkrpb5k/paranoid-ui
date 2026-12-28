@@ -177,6 +177,30 @@ fn one_canvas_does_for_pictures_of_every_size_up_to_its_own() {
     assert!(!c.reshape(Size::new(MAX_SIDE + 1, 0)));
 }
 
+#[test]
+fn a_canvas_is_copied_where_it_may_be_and_nowhere_else() {
+    let mut from = canvas(3, 2);
+    // Six pixels that all differ, by rows.
+    let bytes: Vec<u8> = (0..6).flat_map(|n| [n, 10 + n, 20 + n, 0]).collect();
+    from.set_rows(0, &bytes);
+    let pixel = |n: u8| Some(Color::rgb(20 + n, 10 + n, n));
+    assert_eq!((from.pixel(0, 0), from.pixel(2, 1)), (pixel(0), pixel(5)));
+    let mut to = canvas(4, 4);
+    to.canvas(-1, 1, &from);
+    let row = |c: &Canvas, y| [0, 1, 2, 3].map(|x| c.pixel(x, y));
+    let black = Some(Color::rgb(0, 0, 0));
+    assert_eq!(row(&to, 0), [black; 4]);
+    assert_eq!(row(&to, 1), [pixel(1), pixel(2), black, black]);
+    assert_eq!(row(&to, 2), [pixel(4), pixel(5), black, black]);
+    to.clipped(Rect::new(3, 3, 1, 1), |c| c.canvas(2, 2, &from));
+    assert_eq!(row(&to, 3), [black, black, black, pixel(4)]);
+    // One row, more than there is room for, and one that is not there.
+    from.set_rows(1, &[9; 100]);
+    assert_eq!((from.pixel(2, 0), from.pixel(0, 1)), (pixel(2), Some(Color::rgb(9, 9, 9))));
+    from.set_rows(7, &[1; 100]);
+    from.set_rows(u32::MAX, &[1; 100]);
+}
+
 /// The C library gives the first large block back when it is free, and keeps later ones of its size.
 #[test]
 fn a_large_canvas_gives_its_memory_back_each_time() {

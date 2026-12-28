@@ -266,7 +266,7 @@ fn what_it_does_not_have_it_asks_for() {
     assert_ne!(host.picture(300, 200), without);
     // A key of its own, and one that it has no use for.
     let ctrl = Held { ctrl: true, ..PLAIN };
-    let (said, done) = host.key(Key::Char('l'), ctrl);
+    let (said, done) = host.key(Key::Char('b'), ctrl);
     assert!(done.used);
     let Some(Said::Want { ask, what: What::File(name) }) = said.first() else { panic!("{said:?}") };
     assert_eq!(name.as_str(), "LICENSE");
@@ -285,7 +285,7 @@ fn asking_begins_anew_with_each_text() {
     for _ in 0..3 {
         host.open("text", "");
         for _ in 0..600 {
-            let (said, _) = host.key(Key::Char('l'), ctrl);
+            let (said, _) = host.key(Key::Char('b'), ctrl);
             let Some(Said::Want { ask, .. }) = said.first() else { panic!("{said:?}") };
             assert!(*ask > last, "no number comes twice");
             last = *ask;
@@ -294,11 +294,11 @@ fn asking_begins_anew_with_each_text() {
     }
     // For one text there is an end to it.
     for _ in 0..400 {
-        host.key(Key::Char('l'), ctrl);
+        host.key(Key::Char('b'), ctrl);
         last += 1;
         host.ask(&Request::Answer { ask: last, bytes: Granted::None });
     }
-    assert_eq!(host.key(Key::Char('l'), ctrl).0, []);
+    assert_eq!(host.key(Key::Char('b'), ctrl).0, []);
 }
 
 /// A font with thousands of characters comes once, not once for each 64 of them.
