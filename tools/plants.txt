@@ -239,6 +239,8 @@ old_points_are_kept|tests|FAIL .*points_are_kept_in_order_and_old_ones_go
 bars_do_not_stand_on_zero|tests|FAIL .*bars_stand_on_zero_and_hang_below_it
 line_has_dark_corners|tests|FAIL .*every_line_is_where_it_should_be
 password_window_has_a_line_out|tests|FAIL .*nothing_overtakes_a_key
+labels_lie_over_each_other|tests|FAIL .*labels_that_have_no_room_are_left_out
+letters_stay_behind|tests|FAIL .*letters_that_were_there_stay
 popup_keys_go_astray|tests|FAIL .*a_popup_window_is_typed_in
 window_stays_too_small|tests|FAIL .*a_window_grows_when_its_widgets_need
 number_past_its_range|tests|FAIL .*(arrows_and_keys_step_a_number|no_typing_leads_out)

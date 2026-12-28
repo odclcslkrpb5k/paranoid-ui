@@ -182,7 +182,7 @@ fn block(layout: Layout, y: i32, end: i32, place: Place) -> Block {
 }
 
 /// Pixels of blue, green, red and how opaque they are, by which the others are weakened already.
-type Clear = [u8; 4];
+pub(crate) type Clear = [u8; 4];
 
 /// Draws texts with their outline into one picture, within the free part of the film. None if there is nothing to be seen, or no memory for it.
 fn draw(blocks: &[Block], thick: i32, free: Rect, fonts: &mut Fonts) -> Option<Letters> {
@@ -244,7 +244,7 @@ fn outlined(dark: &Canvas, light: &Canvas, thick: i32) -> Vec<Clear> {
 }
 
 /// A row of letters freed of the black and the white behind them.
-fn uncovered(dark: &[Clear], light: &[Clear]) -> Vec<Clear> {
+pub(crate) fn uncovered(dark: &[Clear], light: &[Clear]) -> Vec<Clear> {
     /// So many pixels with nothing on them, as canvases have them.
     const BLACK: [Clear; MANY] = [[0, 0, 0, 0]; MANY];
     const WHITE: [Clear; MANY] = [[0xff, 0xff, 0xff, 0]; MANY];
@@ -277,7 +277,7 @@ fn covering([blue, green, red, _]: Clear, light: Clear) -> Clear {
 }
 
 /// A letter's pixel with the outline behind it.
-fn over_outline([blue, green, red, letter]: Clear, edge: u8) -> Clear {
+pub(crate) fn over_outline([blue, green, red, letter]: Clear, edge: u8) -> Clear {
     if letter == 0xff || edge == 0 {
         return [blue, green, red, letter];
     }

@@ -762,6 +762,7 @@ impl<M: Clone + 'static> Ui<M> {
             self.lay_out_views();
         }
         self.check_tip();
+        self.settle_labels();
         self.settle_subtitles();
         self.tell_room();
     }

@@ -4,7 +4,7 @@
 //! `film SECONDS` ends after so long and says how steadily the pictures came. `film SECONDS full` does so on the whole monitor
 //! with pictures as large as that, and `film SECONDS full subtitles` with two long lines over them, which are others four times
 //! a second: the most that subtitles can ask of a display. With `still` as well they stay the same, which tells what showing them
-//! costs from what changing them does.
+//! costs from what changing them does. `film SECONDS full labels` has thirty numbers over them, of which one is another four times a second.
 
 use std::fs::File;
 use std::io::Write as _;
@@ -16,8 +16,8 @@ use std::time::Duration;
 
 use paranoid_ui::{
     App, Buffer, Buffers, Button, FilmNews, Icon, Id, Key, Label, MouseButton, Options, Panel,
-    Program, Proxy, Row, Showing, Shuttle, Shuttling, Size, Subtitle, Surface, Time, UiError,
-    Window, WindowId, run,
+    Program, Proxy, Row, Showing, Shuttle, Shuttling, Size, Subtitle, Surface, SurfaceLabel, Time,
+    UiError, Window, WindowId, run,
 };
 
 /// How large the pictures are: enough to see, and quickly drawn.
@@ -44,6 +44,8 @@ const REST: Duration = Duration::from_secs(2);
 enum Message {
     /// A buffer has this picture, of this size.
     Drawn(Buffer, i64, Size),
+    /// The numbers of a scale, of which one goes on.
+    Labels(u32),
     /// Other subtitles, by their number.
     Say(usize),
     Film(FilmNews),
@@ -148,6 +150,7 @@ impl App for Player {
                 let said = WORDS.iter().cycle().nth(number).map(|text| Subtitle::new(text));
                 ui.set_subtitles(self.surface, vec![], said.into_iter().collect())?;
             }
+            Message::Labels(number) => ui.set_labels(self.surface, labels(number))?,
             Message::Drawn(buffer, picture, size) => {
                 let showing = Showing { buffer, size, not_before: None };
                 ui.show_film(self.surface, showing)?;
@@ -218,6 +221,17 @@ fn paint(buffers: &Buffers, orders: &Receiver<(Buffer, i64, Size)>, proxy: &Prox
     }
 }
 
+/// Thirty, along three sides.
+fn labels(number: u32) -> Vec<SurfaceLabel> {
+    let time = SurfaceLabel::new(&number.to_string(), 0.5, 0.1);
+    let along = |n: u32| f64::from(n).mul_add(0.09, 0.09);
+    let left = |n: u32| SurfaceLabel::new(&format!("{n} kHz"), 0.0, along(n)).pivot(0.0, 0.5);
+    let right = |n: u32| SurfaceLabel::new(&format!("-{n}0 dB"), 1.0, along(n)).pivot(1.0, 0.5);
+    let above = |n: u32| SurfaceLabel::new(&format!("0:{n}0"), along(n), 0.0).pivot(0.5, 0.0);
+    let sides = (0..10).map(left).chain((0..10).map(right)).chain((0..9).map(above));
+    std::iter::once(time).chain(sides).collect()
+}
+
 /// Whether the program was started with this word.
 fn has(word: &str) -> bool {
     std::env::args().skip(1).any(|given| given == word)
@@ -264,6 +278,17 @@ fn start(program: &mut Program<Message>, buffers: &Buffers) -> Result<Player, Ui
     let is_full = has("full");
     if is_full && let Some(ui) = program.window(window) {
         ui.set_fullscreen(true);
+    }
+    if has("labels") {
+        let proxy = program.proxy();
+        drop(thread::Builder::new().spawn(move || {
+            for number in 0.. {
+                if proxy.send(Message::Labels(number)).is_err() {
+                    return;
+                }
+                thread::sleep(QUICK);
+            }
+        }));
     }
     if has("subtitles") {
         let is_still = has("still");

@@ -6,6 +6,7 @@ use std::fmt;
 use paranoid_ui_base::{Button as MouseButton, Modifiers, Rect, Size};
 use paranoid_ui_x11::{Buffer, Buffers, FilmNews, Room, Time};
 
+use crate::labels::Labels;
 use crate::subtitles::Subtitles;
 use crate::tree::{Id, Node, Raw, UiError};
 use crate::ui::Ui;
@@ -44,7 +45,7 @@ pub struct Turn {
 /// It holds other widgets too: they lie over its lower edge, one below the other and as wide as it is. They
 /// are not transparent. Hide them, and the picture is there.
 ///
-/// `Ui::set_subtitles` shows text over it.
+/// `Ui::set_subtitles` shows text over it, and `Ui::set_labels` the numbers of a scale.
 ///
 /// There is one to a window. If there are more, only the last that was added shows anything.
 ///
@@ -65,6 +66,7 @@ pub struct Surface<M> {
     is_at_once: bool,
     asked: Vec<Showing>,
     pub(crate) subtitles: Subtitles,
+    pub(crate) labels: Labels,
     /// The room that the application knows of.
     told: Size,
 }
@@ -89,6 +91,7 @@ impl<M> Surface<M> {
             is_at_once: false,
             asked: Vec::new(),
             subtitles: Subtitles::default(),
+            labels: Labels::default(),
             told: Size::default(),
         }
     }
@@ -181,7 +184,8 @@ impl<M: Clone + 'static> Ui<M> {
             room: Room {
                 rect,
                 covers,
-                letters: surface.subtitles.letters(),
+                // What comes later lies over the others.
+                letters: surface.labels.letters().chain(surface.subtitles.letters()).collect(),
                 is_at_once: surface.is_at_once,
             },
         })

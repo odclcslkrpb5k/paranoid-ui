@@ -246,6 +246,8 @@ plant_old_points_are_kept() { sed -i 's/self.points.drain(..old.max(over).min(se
 plant_bars_do_not_stand_on_zero() { sed -i 's/let zero = (self.has_zero || self.is_bars()).then_some/let zero = (self.has_zero \&\& self.is_bars()).then_some/' crates/ui/src/chart.rs; }
 plant_line_has_dark_corners() { sed -i 's/\*dark = (\*dark).max(coverage(reach + 0.5 - away));/*dark = dark.saturating_add(coverage(reach + 0.5 - away));/' crates/base/src/lines.rs; }
 plant_password_window_has_a_line_out() { sed -i 's/if spot.is_some()$/if spot.is_none()/' crates/ui/src/input_method/typing.rs; }
+plant_labels_lie_over_each_other() { sed -i 's/if is_whole \&\& has_room {/if is_whole || has_room {/' crates/ui/src/labels.rs; }
+plant_letters_stay_behind() { sed -i 's/Some(drawn) => Some(Drawn { place: letters.place, ..drawn }),/Some(drawn) => Some(drawn),/' crates/x11/src/film.rs; }
 plant_popup_keys_go_astray() { sed -i 's/let is_held = self.grab(id, Shared { mouse: true, keys: false })?;/let is_held = self.grab(id, Shared { mouse: true, keys: true })?;/' "$window"; }
 plant_window_stays_too_small() { sed -i 's/fixed.unwrap_or_else(|| now.max(min))/fixed.unwrap_or_else(|| now.max(now))/' "$window"; }
 plant_number_past_its_range() { sed -i 's/number.value = to.clamp(number.least, number.most);/number.value = to.clamp(number.least, number.most.max(9999));/' crates/ui/src/number.rs; }

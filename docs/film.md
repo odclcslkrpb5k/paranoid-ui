@@ -35,7 +35,7 @@ ui.show_film(surface, Showing { buffer, size, not_before: None })?;
   has nothing better. A driver that is neither `libinput` nor `synaptics` says nothing, and then it counts as a wheel. Over a view that lies
   on the film, such as a slider, nothing is told. A turn stays with what had its first step until the pointer moves or a second and a
   half have gone by: controls that come back under the pointer do not take it over. That is so for all widgets.
-- **`ui.set_subtitles(surface, top, bottom)`** shows text over it: see below.
+- **`ui.set_subtitles(surface, top, bottom)`** shows text over it, and **`ui.set_labels(surface, labels)`** the numbers of a scale: see below.
 - **`ui.keep_from_keyboard(controls)`** has Space reach the program, whichever button was clicked last. Give each control a key of its
   own then: Tab no longer finds them.
 - **`ui.set_margin(0)`** lets a film reach the edges of the window, and `ui.set_fullscreen` those of the monitor
@@ -45,6 +45,23 @@ ui.show_film(surface, Showing { buffer, size, not_before: None })?;
 Measured by Capstan's session on the owner's laptop, xfwm4 with its compositor, 1920x1080 at 60 Hz (2026-12-26): the example `film`
 showed 2399 pictures in 40 seconds, 16653 us between them and 16667 at most, so no refresh was missed. The owner saw no tearing. On Xvfb:
 360 pictures in 6 seconds.
+
+## Labels
+
+```rust,ignore
+ui.set_labels(surface, vec![SurfaceLabel::new("20 kHz", 0.0, 0.0).pivot(0.0, 0.0), SurfaceLabel::new("1:00", 0.5, 1.0).pivot(0.5, 1.0)])?;
+```
+
+The numbers of a scale, for a picture whose maker has no fonts: a waveform, a map, a chart drawn elsewhere. Give all of them at each change.
+
+- **A place is a part of the surface's width and height,** so it stays right in any window, also while the next picture is on its way. `pivot` says which point of the
+  text goes there.
+- **They are in the user's font,** light on a dark ground that lets some of the picture through. They lie below the controls and the subtitles, and take nothing from the pointer.
+- **One that would lie over another, or not all on the surface, is left out.** The first in the list have the first claim, so put the important ones there: the ends, then the middle.
+- **The same text is the same picture,** which the server keeps: another place, or another number beside it, costs nothing for the rest. At most 100, of 100 characters each.
+
+Measured on Xvfb with xfwm4, 1920x1080, `film 7 full labels` against `film 7 full`, twice each (2026-12-28): thirty labels, of which one changes four times a second, make no
+difference (418 and 418 pictures against 417 and 419, none late, at most 18.5 ms between two against 18.4). A real graphics card has yet to say the same.
 
 ## Subtitles
 

@@ -14,6 +14,7 @@ mod fonts;
 mod host;
 mod icons;
 mod input_method;
+mod labels;
 mod launch;
 mod layout;
 mod list;
@@ -54,6 +55,7 @@ pub use editor::{Edit, Editor, Edits, Find, FindBar, Finding, LinePart, LinePoin
 pub use files::{FileAnswer, FileDialog, FileEvent, FileRequest};
 pub use fonts::{FontChoice, FontFiles, Fonts, FontsError, Typefaces, Typesetter};
 pub use icons::{ButtonIcon, Icon};
+pub use labels::SurfaceLabel;
 pub use launch::{Launch, LaunchToken, without_token};
 pub use list::{List, ListRow};
 pub use menu::{Menu, MenuItem, PopupId, PopupPlan};
@@ -66,7 +68,7 @@ pub use paranoid_ui_image::{
     Format as ImageFormat, ImageError, ImageFile, NoFonts, ReadImage, from_png,
 };
 pub use paranoid_ui_text::{Align, Family, Layout, Mark, RichText, TextFace, TextSize};
-pub use paranoid_ui_x11::{Buffer, Buffers, FilmNews, Room, Time};
+pub use paranoid_ui_x11::{Buffer, Buffers, FilmNews, Letters, Room, Time};
 pub use path_bar::PathBar;
 pub use program::{
     App, Ended, KeepAlive, Moment, Opening, Order, Program, Proxy, Window, WindowId,

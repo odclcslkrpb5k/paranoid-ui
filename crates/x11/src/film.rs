@@ -246,6 +246,13 @@ impl Letters {
         self.place
     }
 
+    /// The same picture with its corner somewhere else. The server need not be given it again.
+    #[must_use]
+    pub fn at(&self, corner: Point) -> Self {
+        let place = Rect::new(corner.x, corner.y, self.place.w(), self.place.h());
+        Self { place, file: Arc::clone(&self.file) }
+    }
+
     /// What is in it, for tests.
     ///
     /// # Errors
@@ -429,7 +436,8 @@ pub(crate) struct Film {
     inside: Gcontext,
     pub(crate) outside: Gcontext,
     region: Region,
-    letters: Vec<Drawn>,
+    /// With what is in each, to know it again.
+    letters: Vec<(Arc<File>, Drawn)>,
     blend: Option<Blend>,
     /// The window, for letters beside the picture.
     paint: Option<Paint>,
@@ -527,15 +535,27 @@ impl Film {
         let before = std::mem::replace(&mut self.room, room);
         let is_other_text = before.letters != self.room.letters;
         if is_other_text {
-            self.drop_letters(connection)?;
+            // Those that were there already stay: of thirty numbers often one is another.
+            let mut old = std::mem::take(&mut self.letters);
             for letters in self.room.letters.clone() {
-                self.letters.extend(self.take(connection, &letters)?);
+                let known = old.iter().position(|(file, _)| Arc::ptr_eq(file, &letters.file));
+                let drawn = match known.map(|at| old.swap_remove(at).1) {
+                    Some(drawn) => Some(Drawn { place: letters.place, ..drawn }),
+                    None => self.take(connection, &letters)?,
+                };
+                self.letters.extend(drawn.map(|drawn| (letters.file, drawn)));
             }
+            free(connection, old)?;
         }
         if before.rect == self.room.rect && before.covers == self.room.covers {
-            // Only what is where the letters were, and where they are.
-            let places = before.letters.iter().chain(&self.room.letters).map(Letters::place);
-            let both = places.fold(Rect::default(), Rect::union);
+            // Only what is where other letters were, and where they are.
+            let (old, new) = (&before.letters, &self.room.letters);
+            let gone = old.iter().filter(|letters| !new.contains(letters));
+            let come = new.iter().filter(|letters| !old.contains(letters));
+            let both = gone.chain(come).map(Letters::place).fold(Rect::default(), Rect::union);
+            if both.is_empty() {
+                return Ok(());
+            }
             if self.coming.is_some() {
                 self.owed = Some(self.owed.unwrap_or_default().union(both));
                 return Ok(());
@@ -572,11 +592,7 @@ impl Film {
     }
 
     fn drop_letters(&mut self, connection: &RustConnection) -> Result<(), Error> {
-        for letters in self.letters.drain(..) {
-            connection.render_free_picture(letters.paint)?;
-            connection.free_pixmap(letters.pixmap)?;
-        }
-        Ok(())
+        free(connection, std::mem::take(&mut self.letters))
     }
 
     fn drop_blend(&mut self, connection: &RustConnection) -> Result<(), Error> {
@@ -596,7 +612,8 @@ impl Film {
     ) -> Result<Pixmap, Error> {
         let place = self.room.place(size);
         let is_over = |letters: &&Drawn| !letters.place.intersect(place).is_empty();
-        let over: Vec<Drawn> = self.letters.iter().filter(is_over).copied().collect();
+        let over: Vec<Drawn> =
+            self.letters.iter().map(|(_, drawn)| drawn).filter(is_over).copied().collect();
         let Some(format) = over.first().map(|letters| letters.opaque) else {
             return Ok(pixmap);
         };
@@ -629,7 +646,7 @@ impl Film {
     ) -> Result<(), Error> {
         let is_there = |place: Rect| black.iter().any(|part| !part.intersect(place).is_empty());
         let over: Vec<Drawn> =
-            self.letters.iter().filter(|letters| is_there(letters.place)).copied().collect();
+            self.letters.iter().map(|one| one.1).filter(|drawn| is_there(drawn.place)).collect();
         let Some(format) = over.first().map(|letters| letters.opaque) else {
             return Ok(());
         };
@@ -928,6 +945,15 @@ impl Film {
 fn detach(connection: &RustConnection, attached: Attached) -> Result<(), Error> {
     connection.free_pixmap(attached.pixmap)?;
     connection.shm_detach(attached.segment)?;
+    Ok(())
+}
+
+/// The server need not keep these any longer.
+fn free(connection: &RustConnection, letters: Vec<(Arc<File>, Drawn)>) -> Result<(), Error> {
+    for (_, Drawn { paint, pixmap, .. }) in letters {
+        connection.render_free_picture(paint)?;
+        connection.free_pixmap(pixmap)?;
+    }
     Ok(())
 }
 

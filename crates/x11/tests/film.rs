@@ -7,7 +7,7 @@ use std::process::{Child, Command, Stdio};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-use paranoid_ui_base::{Canvas, Color, Event, Rect, Size};
+use paranoid_ui_base::{Canvas, Color, Event, Point, Rect, Size};
 use paranoid_ui_x11::{
     Asked, Buffer, Buffers, Display, FilmNews, Incoming, Letters, Options, Room, Time, WindowId,
 };
@@ -438,6 +438,37 @@ fn letters_that_come_while_a_picture_is_on_its_way_are_seen_with_no_other() {
     desk.display.set_film(id, Some((&desk.buffers, with(&[])))).unwrap();
     desk.await_shown(blue);
     assert_eq!(desk.pixel(155, 105), BLUE);
+}
+
+/// Thirty numbers beside a picture, of which one changes: the rest stay, and are where they were.
+#[test]
+fn letters_that_were_there_stay_when_others_come_or_all_move() {
+    let mut desk = Desk::new();
+    let id = desk.open();
+    let place = |desk: &mut Desk, letters: &[Letters]| {
+        desk.display.set_film(id, Some((&desk.buffers, with(letters)))).unwrap();
+    };
+    let all: Vec<Letters> =
+        (0..30).map(|n| letters(Rect::new(110 + n * 6, 100, 4, 4), GREEN)).collect();
+    place(&mut desk, &all);
+    let red = desk.draw(0, FULL, RED);
+    desk.show(id, red, FULL);
+    desk.await_shown(red);
+    let at = |desk: &mut Desk, n: i16| desk.pixel(112 + n * 6, 102);
+    assert_eq!([at(&mut desk, 0), at(&mut desk, 29)], [GREEN; 2]);
+    let mut others = all.clone();
+    others[7] = letters(all[7].place(), BLUE);
+    others.swap_remove(0);
+    place(&mut desk, &others);
+    assert_eq!([0, 6, 7, 8, 29].map(|n| at(&mut desk, n)), [RED, GREEN, BLUE, GREEN, GREEN]);
+    // The same pictures somewhere else.
+    let moved: Vec<Letters> =
+        others.iter().map(|one| one.at(Point::new(one.place().x(), 130))).collect();
+    place(&mut desk, &moved);
+    assert_eq!([at(&mut desk, 6), at(&mut desk, 7)], [RED; 2]);
+    assert_eq!([desk.pixel(112 + 36, 132), desk.pixel(112 + 42, 132)], [GREEN, BLUE]);
+    place(&mut desk, &[]);
+    assert_eq!(desk.pixel(112 + 42, 132), RED);
 }
 
 #[test]

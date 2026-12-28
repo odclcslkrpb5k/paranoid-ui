@@ -3,9 +3,9 @@
 
 use paranoid_ui::theme::CLASSIC;
 use paranoid_ui::{
-    Buffer, Buffers, Button, Canvas, Color, Event, FilmNews, FontFiles, Fonts, Id, Key, Modifiers,
-    MouseButton, Point, Rect, Room, Showing, Shuttle, Size, Subtitle, Surface, TextSize, Turn, Ui,
-    UiError,
+    Buffer, Buffers, Button, Canvas, Color, Event, FilmNews, FontFiles, Fonts, Id, Key, Letters,
+    Modifiers, MouseButton, Point, Rect, Room, Showing, Shuttle, Size, Subtitle, Surface,
+    SurfaceLabel, TextSize, Turn, Ui, UiError,
 };
 use proptest::prelude::*;
 
@@ -444,4 +444,98 @@ fn a_surface_may_show_its_pictures_at_once() {
     ui.add_expanding(ui.root(), surface).unwrap();
     ui.layout(SCREEN);
     assert!(ui.film().unwrap().room.is_at_once);
+}
+
+fn label(text: &str, across: f64, down: f64) -> SurfaceLabel {
+    SurfaceLabel::new(text, across, down)
+}
+
+#[expect(clippy::unwrap_used, reason = "test helpers: a panic is the failure")]
+impl Desk {
+    /// Where the labels are that are shown.
+    fn labels(&mut self, labels: Vec<SurfaceLabel>) -> Vec<Rect> {
+        self.ui.set_labels(self.surface, labels).unwrap();
+        self.places(SCREEN)
+    }
+
+    fn places(&mut self, size: Size) -> Vec<Rect> {
+        self.ui.layout(size);
+        self.room().letters.iter().map(Letters::place).collect()
+    }
+}
+
+#[test]
+fn labels_stay_at_their_places_in_any_window() {
+    let mut desk = Desk::new();
+    let all = vec![
+        label("0 Hz", 0.0, 1.0).pivot(0.0, 1.0),
+        label("20 kHz", 0.0, 0.0).pivot(0.0, 0.0),
+        label("-60 dB", 1.0, 0.5).pivot(1.0, 0.5),
+        label("1:00", 0.5, 0.25),
+    ];
+    let places = desk.labels(all);
+    let film = desk.room().rect;
+    assert_eq!(places.len(), 4);
+    assert_eq!((places[0].x(), places[0].bottom()), (film.x(), film.bottom()));
+    assert_eq!((places[1].x(), places[1].y()), (film.x(), film.y()));
+    assert_eq!(places[2].right(), film.right());
+    assert!(places[2].middle(0).abs_diff(film.middle(0)) <= 1);
+    assert!(places[3].center(0).abs_diff(film.center(0)) <= 1);
+    // The pictures are the same in another window, and only the places are others.
+    let before = desk.room().letters;
+    let larger = desk.places(Size::new(800, 600));
+    let film = desk.room().rect;
+    assert_eq!((larger[0].bottom(), larger[2].right()), (film.bottom(), film.right()));
+    for (old, new) in before.iter().zip(&desk.room().letters) {
+        assert_eq!(&old.at(Point::new(new.place().x(), new.place().y())), new);
+    }
+    // And one that is another text leaves the rest as they are.
+    let mut all = vec![label("20 kHz", 0.0, 0.0).pivot(0.0, 0.0), label("1:01", 0.5, 0.25)];
+    let one = desk.labels(all.clone());
+    let first = desk.room().letters[0].clone();
+    all[1] = label("1:02", 0.5, 0.25);
+    assert_eq!((desk.labels(all).len(), one.len()), (2, 2));
+    assert_eq!(desk.room().letters[0], first);
+}
+
+#[test]
+fn labels_that_have_no_room_are_left_out_and_the_first_come_have_it() {
+    let mut desk = Desk::new();
+    let both = [label("first", 0.5, 0.5), label("second", 0.51, 0.5)];
+    let first = desk.labels(both[..1].to_vec());
+    assert_eq!(desk.labels(both.to_vec()), first);
+    let second = desk.labels(vec![both[1].clone(), both[0].clone()]);
+    assert!(second.len() == 1 && second != first);
+    // Nor what is not all on the surface, or says nothing.
+    let none = [
+        label("half", 0.0, 0.5),
+        label("", 0.5, 0.5),
+        label("\n", 0.5, 0.5),
+        label("no", f64::NAN, 9.0),
+    ];
+    assert_eq!(desk.labels(none.to_vec()), []);
+    let column =
+        |n: u32| label("1", f64::from(n % 20) / 20.0 + 0.02, f64::from(n / 20) / 10.0 + 0.05);
+    assert!(desk.labels((0..200).map(column).collect()).len() <= 100);
+}
+
+#[test]
+fn labels_are_read_on_any_picture_and_lie_below_the_subtitles() {
+    let mut desk = Desk::new();
+    desk.labels(vec![label("440 Hz", 0.5, 0.5)]);
+    let pixels = desk.seen();
+    // All of its ground is there, half dark, and light letters on it.
+    assert!(pixels.iter().all(|(.., p)| p[3] >= 0xa0));
+    let light = pixels.iter().filter(|(.., p)| p[1] > 180 && p[3] > 240).count();
+    assert!(light > 15, "{light}");
+    let ground = pixels.iter().filter(|(.., p)| p[1] < 20 && p[3] < 0xb0).count();
+    assert!(ground > light);
+    let label = desk.room().letters;
+    desk.ui.set_subtitles(desk.surface, vec![], vec![Subtitle::new("over it")]).unwrap();
+    desk.ui.layout(SCREEN);
+    let both = desk.room().letters;
+    assert_eq!((both.len(), &both[0]), (2, &label[0]), "what comes later is above");
+    // A press on it is one on the film.
+    let at = Point::new(label[0].place().x() + 3, label[0].place().y() + 3);
+    assert_eq!(desk.click(at), [Message::Press(MouseButton::Left, 1)]);
 }
