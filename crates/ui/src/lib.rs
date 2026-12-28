@@ -46,7 +46,7 @@ pub use clipboard::ClipboardAsk;
 pub use dialog::Dialog;
 pub use drag::{Accept, Drag, DragPlan, Taking, Verdict, Wanted};
 pub use drawings::DrawingFonts;
-pub use editor::{Edit, Editor, Edits, Find, FindBar, Finding, LinePoint};
+pub use editor::{Edit, Editor, Edits, Find, FindBar, Finding, LinePart, LinePoint, Version};
 pub use files::{FileAnswer, FileDialog, FileEvent, FileRequest};
 pub use fonts::{FontChoice, FontFiles, Fonts, FontsError, Typefaces, Typesetter};
 pub use icons::{ButtonIcon, Icon};

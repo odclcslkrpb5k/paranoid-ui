@@ -401,7 +401,6 @@ paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::drawings::DrawingFont
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::drawings::DrawingFonts>::face -> core::panicking::panic_fmt (through <std::sync::once_lock::OnceLock>::initialize)
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::editor::Editor<paranoid_ui_gallery::Message> as paranoid_ui::view::View<paranoid_ui_gallery::Message>>::pasted -> alloc::raw_vec::capacity_overflow (through <paranoid_ui_base::clipboard::Got>::text)
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::editor::Editor<paranoid_ui_gallery::Message>>::change -> alloc::raw_vec::capacity_overflow (through <paranoid_ui::editor::text::Text>::part)
-paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::editor::Editor<paranoid_ui_gallery::Message>>::change -> alloc::raw_vec::capacity_overflow (through <paranoid_ui::editor::text::Text>::replace)
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::editor::Editor<paranoid_ui_gallery::Message>>::changed -> core::result::unwrap_failed (through core::ptr::drop_glue)
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::editor::Editor<paranoid_ui_gallery::Message>>::check_room -> alloc::raw_vec::capacity_overflow (through <paranoid_ui::fonts::Typesetter>::lay_out)
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::editor::Editor<paranoid_ui_gallery::Message>>::check_room -> alloc::raw_vec::capacity_overflow (through <str>::repeat)
@@ -433,6 +432,8 @@ paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::editor::Editor<parano
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::editor::Editor<paranoid_ui_gallery::Message>>::put -> core::slice::index::slice_index_fail (through <str>::replace)
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::editor::Editor<paranoid_ui_gallery::Message>>::put -> core::str::slice_error_fail (through <core::str::iter::Matches as core::iter::traits::iterator::Iterator>::count)
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::editor::Editor<paranoid_ui_gallery::Message>>::put -> core::str::slice_error_fail (through <str>::replace)
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::editor::Editor<paranoid_ui_gallery::Message>>::put_in -> alloc::raw_vec::capacity_overflow (through <paranoid_ui::editor::follow::Log>::add)
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::editor::Editor<paranoid_ui_gallery::Message>>::put_in -> alloc::raw_vec::capacity_overflow (through <paranoid_ui::editor::text::Text>::replace)
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::editor::Editor<paranoid_ui_gallery::Message>>::selected_text -> alloc::raw_vec::capacity_overflow (through <paranoid_ui::editor::text::Text>::part)
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::editor::Editor<paranoid_ui_gallery::Message>>::shortcut -> core::result::unwrap_failed (through core::ptr::drop_glue)
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::editor::Editor<paranoid_ui_gallery::Message>>::shortcut::{closure#0} -> core::result::unwrap_failed (through core::ptr::drop_glue)
@@ -444,8 +445,7 @@ paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::editor::Editor<parano
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::editor::Editor<paranoid_ui_gallery::Message>>::styled -> core::option::unwrap_failed (through core::ptr::drop_glue)
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::editor::Editor<paranoid_ui_gallery::Message>>::styled -> core::panicking::panic_fmt (through core::ptr::drop_glue)
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::editor::Editor<paranoid_ui_gallery::Message>>::take -> core::result::unwrap_failed (through core::ptr::drop_glue)
-paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::editor::Editor<paranoid_ui_gallery::Message>>::turn_back -> alloc::raw_vec::capacity_overflow (through <paranoid_ui::editor::text::Text>::replace)
-paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::editor::Editor<paranoid_ui_gallery::Message>>::turn_forward -> alloc::raw_vec::capacity_overflow (through <paranoid_ui::editor::text::Text>::replace)
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::editor::Editor<paranoid_ui_gallery::Message>>::tell_sight -> core::result::unwrap_failed (through core::ptr::drop_glue)
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::editor::Editor<paranoid_ui_gallery::Message>>::with_text -> core::option::unwrap_failed (through core::ptr::drop_glue)
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::editor::text::Text>::line -> core::panicking::panic_const::panic_const_add_overflow
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::editor::text::Text>::line -> core::panicking::panic_const::panic_const_sub_overflow
@@ -1612,7 +1612,6 @@ paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::ui::Ui<paranoid_ui::c
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::ui::Ui<paranoid_ui::choices::popup::News>>::key_to -> core::cell::panic_already_borrowed
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::ui::Ui<paranoid_ui::choices::popup::News>>::lay_out -> alloc::raw_vec::capacity_overflow (through paranoid_ui_text::fit::around)
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::ui::Ui<paranoid_ui::choices::popup::News>>::lay_out -> core::cell::panic_already_borrowed
-paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::ui::Ui<paranoid_ui::choices::popup::News>>::lay_out_views -> core::cell::panic_already_borrowed
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::ui::Ui<paranoid_ui::choices::popup::News>>::light_chosen -> alloc::raw_vec::capacity_overflow (through <paranoid_ui::choices::popup::OpenList>::typed)
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::ui::Ui<paranoid_ui::choices::popup::News>>::light_chosen -> core::cell::panic_already_borrowed
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::ui::Ui<paranoid_ui::choices::popup::News>>::light_chosen::{closure#0} -> alloc::raw_vec::capacity_overflow (through <paranoid_ui::choices::popup::OpenList>::typed)
@@ -1686,6 +1685,7 @@ paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::ui::Ui<paranoid_ui::c
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::ui::Ui<paranoid_ui::choices::popup::News>>::suggest -> alloc::raw_vec::capacity_overflow (through <paranoid_ui::ui::Ui>::facts)
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::ui::Ui<paranoid_ui::choices::popup::News>>::tip_here -> core::cell::panic_already_borrowed
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::ui::Ui<paranoid_ui::choices::popup::News>>::tip_here::{closure#0} -> core::cell::panic_already_borrowed
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::ui::Ui<paranoid_ui::choices::popup::News>>::try_bars -> core::cell::panic_already_borrowed
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::ui::Ui<paranoid_ui::choices::popup::News>>::with_shared -> core::option::unwrap_failed (through core::ptr::drop_glue)
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::ui::Ui<paranoid_ui::choices::popup::News>>::with_shared -> core::panicking::panic_fmt (through core::ptr::drop_glue)
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::ui::Ui<paranoid_ui::choices::popup::News>>::with_view::<<paranoid_ui::ui::Ui<paranoid_ui::choices::popup::News>>::clipboard_answer::{closure#0}> -> core::cell::panic_already_borrowed
@@ -5205,6 +5205,7 @@ paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui::drawings::style -> cor
 paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui::drawings::style -> core::slice::index::slice_index_fail (through <&str as core::str::pattern::Pattern>::is_contained_in)
 paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui::drawings::style -> core::str::slice_error_fail (through <&str as core::str::pattern::Pattern>::is_contained_in)
 paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui::drawings::style -> core::str::slice_error_fail (through <str>::to_lowercase)
+paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui::editor::follow::point_at -> core::panicking::panic_fmt
 paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui::editor::text::stop_before -> core::option::unwrap_failed (through <unicode_segmentation::grapheme::Graphemes as core::iter::traits::iterator::Iterator>::next)
 paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui::editor::text::stop_before -> core::panicking::panic_bounds_check (through <unicode_segmentation::grapheme::Graphemes as core::iter::traits::iterator::Iterator>::next)
 paranoid-ui-gallery bin=paranoid-ui-gallery: paranoid_ui::editor::text::stop_before -> core::panicking::panic_const::panic_const_add_overflow (through <unicode_segmentation::grapheme::Graphemes as core::iter::traits::iterator::Iterator>::next)
@@ -8623,6 +8624,7 @@ paranoid-ui: core::ptr::drop_glue::<paranoid_ui::drawings::DrawingFonts> -> core
 paranoid-ui: core::ptr::drop_glue::<paranoid_ui::drawings::DrawingFonts> -> core::panicking::panic_fmt
 paranoid-ui: paranoid_ui::drawings::style::{closure#0}::{closure#0} -> core::panicking::panic_bounds_check (through <str>::contains)
 paranoid-ui: paranoid_ui::drawings::style::{closure#0}::{closure#0} -> core::str::slice_error_fail (through <str>::contains)
+paranoid-ui: paranoid_ui::editor::follow::point_at -> core::panicking::panic_fmt (through <i64 as core::cmp::Ord>::clamp)
 paranoid-ui: paranoid_ui::editor::text::stop_before -> core::option::unwrap_failed (through <core::iter::adapters::take_while::TakeWhile as core::iter::traits::iterator::Iterator>::last)
 paranoid-ui: paranoid_ui::editor::text::stop_before -> core::panicking::panic_bounds_check (through <core::iter::adapters::take_while::TakeWhile as core::iter::traits::iterator::Iterator>::last)
 paranoid-ui: paranoid_ui::editor::text::stop_before -> core::panicking::panic_const::panic_const_add_overflow (through <core::iter::adapters::take_while::TakeWhile as core::iter::traits::iterator::Iterator>::last)

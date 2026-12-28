@@ -6,16 +6,19 @@
 ```rust,ignore
 let notes = Editor::new().with_text(&text).on_change(|| Message::Edited);
 let notes = ui.add_view(ui.root(), notes, Size::new(400, 300))?;
-// To save:
-std::fs::write(path, ui.view(notes)?.text())?;
-ui.update_view(notes, |notes| { notes.saved(); Response::none() })?;
+// To save, on a thread or not:
+let (version, text) = (ui.view(notes)?.version(), ui.view(notes)?.text());
+std::fs::write(path, text)?;
+ui.update_view(notes, |notes| { notes.saved(version); Response::none() })?;
 ```
 
 - **`on_change` does not bring the text,** which may be long. `text()` has it when it is needed, and `is_changed()` says whether there is
   anything to save. Undoing back to what was saved counts as saved.
+- **`saved` wants the version** that was written. What the user typed while a thread was writing is not saved then, and `is_changed()` says so.
 - **For code:** `family(Family::Mono)`, `without_wrapping()`, `keeps_indent()`, `line_numbers()`.
-- **`style`** says what the parts of a line look like, with the marks of `RichText`: colours, bold, a colour behind. It is told one line and
-  nothing around it, so a comment over several lines cannot be known there. Call `restyle` when it would say something else.
+- **`style`** says what the parts of a line look like, with the marks of `RichText`: colours, bold, a colour behind. It is told the text of the line
+  and its number. For what goes over several lines, such as a comment, keep a table by line, made on a thread if need be, and call
+  `restyle` when it is another.
 - **In a form:** `tab_leaves()`. Without it Tab types one, and Ctrl and Tab goes to the next widget.
 - **`read_only()`** is for text to be read and copied. The application can change it all the same.
 - **Places are bytes** of the text, with one for the end of each line, whatever it is in the file. `select`, `replace`, `selection` and `part` go
@@ -53,7 +56,8 @@ A page made of the text beside it, say.
   needs `keeps_edits()`. Each change counts one, `from` and `to` say which text the changes are for and which they make. `None` instead of
   changes means: read all of it again. That is so the first time, after `set_text`, and if over 1 MiB or 10,000 changes came between.
 - **`in_sight`** says which lines are seen, from a place in the first to a place in the last. A `LinePoint` is a line and how much of its height
-  is above: 12.5 is the middle of line 12, however often that is broken.
+  is above: 12.5 is the middle of line 12, however often that is broken. At the start it is exactly line 0 and 0.0, and at the end exactly
+  the last line and 1.0.
 - **`on_sight`** tells when that changed by something the user did: the wheel, the scrollbar, the caret, typing, finding, undoing.
 - **`scroll_to_line`** brings such a place to the top. That is the application's doing, and so `on_sight` is silent: two views can follow each other,
   and neither answers the other for ever.

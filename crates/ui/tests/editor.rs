@@ -1,10 +1,13 @@
 //! An editor, driven without a window.
 
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+
 use paranoid_ui::theme::CLASSIC;
 use paranoid_ui::{
     Canvas, ClipboardAsk, Color, Column, Editor, Edits, Event, Family, Find, FindBar, Finding,
-    FontFiles, Fonts, Got, Id, Key, LinePoint, Mark, Modifiers, MouseButton, Point, Rect, Response,
-    Selection, Size, TextSize, Ui, View as _,
+    FontFiles, Fonts, Got, Id, Key, LinePart, LinePoint, Mark, Modifiers, MouseButton, Point, Rect,
+    Response, Selection, Size, TextSize, Ui, View as _,
 };
 use proptest::prelude::*;
 use unicode_segmentation::UnicodeSegmentation;
@@ -372,7 +375,7 @@ fn undo_takes_back_what_people_think_of_as_a_step() {
     while !desk.held(Key::Char('Z'), BOTH).is_empty() {}
     assert_eq!(desk.text(), "art two words!!");
     desk.change(|editor| {
-        editor.saved();
+        editor.saved(editor.version());
         Response::none()
     });
     assert!(!desk.view().is_changed());
@@ -602,8 +605,8 @@ fn what_is_found_is_lit_and_so_is_what_the_application_says() {
     assert!((both / 3..both * 2 / 3).contains(&count(&mut desk, lit)));
 
     let red = Color::rgb(255, 0, 0);
-    let style = move |line: &str| {
-        let words = line.match_indices("two");
+    let style = move |line: LinePart<'_>| {
+        let words = line.text.match_indices("two");
         words.map(|(at, word)| (at..at + word.len(), Mark::Behind(red))).collect()
     };
     let mut desk = Desk::new(Editor::new().with_text("one tw").style(style));
@@ -611,6 +614,63 @@ fn what_is_found_is_lit_and_so_is_what_the_application_says() {
     desk.held(Key::End, CTRL);
     desk.type_text("o");
     assert!(count(&mut desk, red) > 100, "a line that has changed is asked for again");
+}
+
+#[test]
+fn a_line_can_look_as_its_number_says() {
+    let red = Color::rgb(255, 0, 0);
+    let asked = Rc::new(RefCell::new(Vec::new()));
+    let lit = Rc::new(Cell::new(1));
+    let (note, which) = (Rc::clone(&asked), Rc::clone(&lit));
+    let style = move |part: LinePart<'_>| {
+        note.borrow_mut().push((part.line, part.start));
+        if part.line == which.get() {
+            vec![(0..part.text.len(), Mark::Behind(red))]
+        } else {
+            Vec::new()
+        }
+    };
+    let mut desk = Desk::new(Editor::new().with_text("same\nsame\nsame").style(style));
+    let rows = |desk: &mut Desk| {
+        desk.event(Event::Exposed(Rect::of(SCREEN)));
+        desk.paint();
+        let is_lit = |line: i32| {
+            let y = desk.at(line, 0).y;
+            (0..60).any(|x| desk.canvas.pixel(x, y) == Some(red))
+        };
+        (0..4).map(is_lit).collect::<Vec<bool>>()
+    };
+    assert_eq!(rows(&mut desk), [false, true, false, false], "though all say the same");
+    // With a line before it, it is another that has the number.
+    desk.type_text("x\n");
+    assert_eq!(rows(&mut desk), [false, true, false, false]);
+    lit.set(3);
+    assert_eq!(rows(&mut desk), [false, true, false, false], "nobody said that it is another");
+    desk.change(Editor::restyle);
+    assert_eq!(rows(&mut desk), [false, false, false, true]);
+    // Nobody is asked again about what is as it was.
+    asked.borrow_mut().clear();
+    desk.key(Key::Down);
+    desk.paint();
+    assert_eq!(*asked.borrow(), []);
+    // A part of a long line says where in that it begins.
+    desk.change(|editor| editor.set_text(&["\n", &"word ".repeat(4000)].concat()));
+    desk.held(Key::End, CTRL);
+    let last = asked.borrow().iter().max().copied().unwrap();
+    assert!(last.0 == 1 && last.1 > 16_000 && last.1 < 20_000, "{last:?}");
+}
+
+#[test]
+fn what_is_typed_while_it_is_saved_is_not_saved() {
+    let mut desk = Desk::with("");
+    desk.type_text("ab");
+    let (version, written) = (desk.view().version(), desk.text());
+    desk.type_text("c");
+    desk.change(|editor| {
+        editor.saved(version);
+        Response::none()
+    });
+    assert_eq!((written.as_str(), desk.view().is_changed()), ("ab", true));
 }
 
 #[test]

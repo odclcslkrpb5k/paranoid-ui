@@ -19,6 +19,7 @@ pub use self::find::Find;
 pub use self::find_bar::{FindBar, Finding};
 use self::follow::Log;
 pub use self::follow::{Edit, Edits, LinePoint};
+pub use self::history::Version;
 use self::history::{History, Kind, Step};
 use self::text::{Guess, Text};
 use crate::view::{Context, Measure, Painter, Response, Scroll, View, ViewEvent};
@@ -73,7 +74,18 @@ enum By {
 }
 
 /// What the parts of a line look like.
-type Marks = Box<dyn Fn(&str) -> Vec<(Range<usize>, Mark)>>;
+type Marks = Box<dyn Fn(LinePart<'_>) -> Vec<(Range<usize>, Mark)>>;
+
+/// What `Editor::style` is asked about: a line, or a part of one that is over 8 KiB long.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct LinePart<'a> {
+    /// The number of the line, counted from 0.
+    pub line: usize,
+    /// The byte of the line that the part begins at: 0 for all but the later parts of a long one.
+    pub start: usize,
+    pub text: &'a str,
+}
 
 /// An editor for text of many lines: notes, mail, settings, code. It is a `View`: add it with `Ui::add_view`, and change it with
 /// `Ui::update_view`.
@@ -105,8 +117,8 @@ pub struct Editor<M> {
     /// The widest line seen yet, if none is broken.
     widest: i32,
     shown: Vec<Shown>,
-    /// Layouts by their text, and the length of those.
-    kept: BTreeMap<Arc<str>, Arc<Layout>>,
+    /// Layouts by their text, and by the line and the place in it if they are styled. And the length of those texts.
+    kept: BTreeMap<(usize, usize, Arc<str>), Arc<Layout>>,
     kept_bytes: usize,
     /// What the layouts were made for: their room, and the look.
     made_for: Option<(Option<i32>, u64)>,
@@ -234,11 +246,14 @@ impl<M> Editor<M> {
         self
     }
 
-    /// Says what the parts of a line look like: colours for code, or bold for what a filter has found. It is asked once for each line that
-    /// comes in sight, and again when that has changed. All it is told is the line, or a part of one that is over 8 KiB long; if it goes by
-    /// anything else, call `restyle` when that is another.
+    /// Says what the parts of a line look like: colours for code, or bold for what a filter has found. The bytes are those of the text it
+    /// is told, `LinePart::text`. It is asked for each line that comes in sight, and again when that has changed or has another number. If it
+    /// goes by anything else, by a table that is made on a thread, say, call `restyle` when that is another.
     #[must_use]
-    pub fn style(mut self, marks: impl Fn(&str) -> Vec<(Range<usize>, Mark)> + 'static) -> Self {
+    pub fn style(
+        mut self,
+        marks: impl Fn(LinePart<'_>) -> Vec<(Range<usize>, Mark)> + 'static,
+    ) -> Self {
         self.marks = Some(Box::new(marks));
         self
     }
@@ -323,15 +338,21 @@ impl<M> Editor<M> {
         self.text.part(self.selection())
     }
 
-    /// Whether the text is another than it was when it was set, or at the last `saved`. Undoing back to that is as good.
+    /// Whether the text is another than it was when it was set, or than the last one that was `saved`. Undoing back to that is as good.
     #[must_use]
     pub fn is_changed(&self) -> bool {
         !self.history.is_saved()
     }
 
-    /// The text has been saved as it is now.
-    pub fn saved(&mut self) {
-        self.history.save();
+    /// Which text this is. Read it together with the text that is to be saved, and give it to `saved`.
+    #[must_use]
+    pub const fn version(&self) -> Version {
+        self.history.now()
+    }
+
+    /// The text that had this version has been saved. What was typed while it was written is not, and `is_changed` says so.
+    pub fn saved(&mut self, version: Version) {
+        self.history.save(version);
     }
 
     #[must_use]
@@ -354,7 +375,7 @@ impl<M> Editor<M> {
             Text::new(text, NO_GUESS)
         };
         (self.caret, self.anchor, self.goal) = (Place::default(), 0, None);
-        self.history = History::default();
+        self.history.restart();
         if let Some(log) = &mut self.log {
             log.forget();
         }
@@ -376,7 +397,8 @@ impl<M> Editor<M> {
 
     /// Asks `style` again for all that is in sight.
     pub fn restyle(&mut self) -> Response<M> {
-        self.made_for = None;
+        self.kept.clear();
+        self.kept_bytes = 0;
         self.is_stale = true;
         Response::none().layout()
     }
@@ -539,29 +561,34 @@ impl<M> Editor<M> {
     fn styled(&self, text: &str, cx: &Context<'_>, measure: &Measure<'_>) -> RichText {
         let size = measure.typefaces().size();
         let face = TextFace { family: self.family, bold: false, italic: false, size };
-        let marks = self.marks.iter().flat_map(|marks| marks(text));
-        marks.fold(RichText::new(text, face, cx.theme.text_on_view), |text, (bytes, mark)| {
-            text.mark(bytes, mark)
-        })
+        RichText::new(text, face, cx.theme.text_on_view)
     }
 
     /// The layout of a piece that starts at a byte, and notes how high it is.
     fn lay_out(&mut self, start: usize, cx: &Context<'_>, measure: &mut Measure<'_>) -> Shown {
         let found = self.text.find(start);
         let (at, start, top, ends) = (found.at, found.start, found.top, found.ends);
-        let layout = if let Some(kept) = self.kept.get(found.text) {
+        // Lines that say the same look the same, unless their looks go by their numbers.
+        let line = if self.marks.is_some() { self.text.line(start) } else { 0 };
+        let within =
+            if self.marks.is_some() { start.saturating_sub(self.text.line_start(line)) } else { 0 };
+        let text: Arc<str> = found.text.into();
+        let key = (line, within, Arc::clone(&text));
+        let layout = if let Some(kept) = self.kept.get(&key) {
             Arc::clone(kept)
         } else {
             let room = self.made_for.and_then(|made_for| made_for.0);
-            let styled = self.styled(found.text, cx, measure);
+            let part = LinePart { line, start: within, text: &text };
+            let marks = self.marks.iter().flat_map(|marks| marks(part));
+            let plain = self.styled(&text, cx, measure);
+            let styled = marks.fold(plain, |text, (bytes, mark)| text.mark(bytes, mark));
             let layout = Arc::new(measure.lay_out(&styled, room));
-            let text: Arc<str> = found.text.into();
             if self.kept_bytes.saturating_add(text.len()) > MAX_KEPT {
                 self.kept.clear();
                 self.kept_bytes = 0;
             }
             self.kept_bytes = self.kept_bytes.saturating_add(text.len());
-            self.kept.insert(text, Arc::clone(&layout));
+            self.kept.insert(key, Arc::clone(&layout));
             layout
         };
         self.widest = self.widest.max(layout.size().w());

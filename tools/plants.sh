@@ -199,7 +199,7 @@ plant_menu_of_another_row() { sed -i 's/            let response = self.choose_f
 plant_menu_out_of_sight() { sed -i 's/        let part = self.rect(self.selected).intersect(self.body());/        let part = self.rect(self.selected).moved(0, self.room.h());/' crates/ui/src/table/input.rs; }
 plant_menu_leaves_one_of_many() { sed -i 's/self.chosen.as_ref().map_or(row == self.selected, |(rows, _)| rows.contains(&row));/self.chosen.as_ref().map_or(row == self.selected, |(rows, _)| rows.len() == row);/' crates/ui/src/list.rs; }
 plant_editor_undoes_by_letters() { sed -i 's/let is_new = was_space \&\& !is_space ||/let is_new = !was_space \&\& !is_space ||/' crates/ui/src/editor/history.rs; }
-plant_editor_saved_too_soon() { sed -i 's/        self.saved == self.now()/        self.saved <= self.now()/' crates/ui/src/editor/history.rs; }
+plant_editor_saved_too_soon() { sed -i 's/        self.saved == self.now$/        self.saved <= self.now/' crates/ui/src/editor/history.rs; }
 plant_editor_draws_too_little() { sed -i 's/let is_same = now.size.0 == before.size.0;/let is_same = now.size.0 >= before.size.0;/' crates/ui/src/editor/input.rs; }
 plant_editor_pastes_what_is_unseen() { sed -i 's/let is_kept = |c: \&char| !c.is_control()/let is_kept = |c: \&char| !c.is_whitespace()/' crates/ui/src/editor/input.rs; }
 plant_editor_is_written_in_though_read() { sed -i '/    fn typed(/,/let before/ s/if self.is_read_only {/if self.is_read_only \&\& new.is_empty() {/' crates/ui/src/editor/input.rs; }
@@ -215,7 +215,7 @@ plant_find_back_twice() { sed -i 's/let is_here = range.start <= stop;/let is_he
 plant_replace_all_in_many_steps() { sed -i 's/let response = self.replace(first..last, \&all);/let response = self.replace(first..first, \&all);/' crates/ui/src/editor/find_bar.rs; }
 plant_replace_all_over_the_top() { sed -i 's/if rest.saturating_add(all.len()) > self.max {/if rest.saturating_add(all.len()) > MAX_BYTES {/; s/^use super::{Editor, Find};/use super::{Editor, Find, MAX_BYTES};/' crates/ui/src/editor/find_bar.rs; }
 plant_line_numbers_on_every_piece() { sed -i 's/shown.number = is_first.then_some(number);/shown.number = (is_first \&\& number > 0).then_some(number);/' crates/ui/src/editor.rs; }
-plant_style_is_not_asked_again() { sed -i 's/let layout = if let Some(kept) = self.kept.get(found.text) {/let layout = if let Some(kept) = self.kept.values().next() {/' crates/ui/src/editor.rs; }
+plant_style_is_not_asked_again() { sed -i 's/if let Some(kept) = self.kept.get(&key) {/if let Some(kept) = self.kept.values().next() {/' crates/ui/src/editor.rs; }
 plant_numbers_below_stay_old() { sed -i 's/\&\& now.lines == before.lines;/\&\& now.lines >= before.lines;/' crates/ui/src/editor/input.rs; }
 plant_accent_apart_at_a_seam() { sed -i 's/            if !part.ends {/            if !part.ends \&\& new.is_empty() {/' crates/ui/src/editor/text.rs; }
 plant_edits_forget_undo() { sed -i 's/        self.put_in(step.new_bytes(), \&step.removed);/        self.text.replace(step.new_bytes(), \&step.removed);/' crates/ui/src/editor.rs; }
@@ -223,6 +223,9 @@ plant_edits_without_end() { sed -i 's/if self.bytes > MOST_KEPT || edits/if self
 plant_sight_echoes() { sed -i 's/        self.goes_to = Some(to);/        self.note_sight();\n        self.goes_to = Some(to);/' crates/ui/src/editor/follow.rs; }
 plant_place_lost_with_the_bar() { sed -i 's/if self.goes_to.is_none() \&\& self.position > 0 {/if self.goes_to.is_none() \&\& self.position < 0 {/' crates/ui/src/editor.rs; }
 plant_long_text_laid_out_twice() { sed -i 's/if bars_now == (false, false) || self/if bars_now != (true, true) || self/' crates/ui/src/host.rs; }
+plant_saved_though_never_written() { sed -i 's/        self.saved = version;/        self.saved = version.max(self.now);/' crates/ui/src/editor/history.rs; }
+plant_saved_for_another_text() { sed -i 's/        if version < self.first {/        if version < Version(0) {/' crates/ui/src/editor/history.rs; }
+plant_style_of_another_line() { sed -i 's/let line = if self.marks.is_some() {/let line = if self.marks.is_none() {/' crates/ui/src/editor.rs; }
 plant_popup_keys_go_astray() { sed -i 's/let is_held = self.grab(id, Shared { mouse: true, keys: false })?;/let is_held = self.grab(id, Shared { mouse: true, keys: true })?;/' "$window"; }
 plant_window_stays_too_small() { sed -i 's/fixed.unwrap_or_else(|| now.max(min))/fixed.unwrap_or_else(|| now.max(now))/' "$window"; }
 plant_number_past_its_range() { sed -i 's/number.value = to.clamp(number.least, number.most);/number.value = to.clamp(number.least, number.most.max(9999));/' crates/ui/src/number.rs; }

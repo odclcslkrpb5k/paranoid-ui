@@ -3,6 +3,10 @@
 use std::collections::VecDeque;
 use std::ops::Range;
 
+/// Which of all texts that an editor has had: that after a change, or before the first. Undoing back to a text gives the same one.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Version(u64);
+
 /// The bytes that all steps may hold. Beyond them the oldest are forgotten, but never the last.
 const MOST_BYTES: usize = 16 << 20;
 
@@ -70,41 +74,67 @@ impl Step {
     }
 }
 
+/// A step between two texts.
+#[derive(Clone, Debug)]
+struct Done {
+    step: Step,
+    from: Version,
+    to: Version,
+}
+
 /// Steps done, and those undone that can be done again.
 #[derive(Clone, Debug, Default)]
 pub(super) struct History {
-    done: VecDeque<(u64, Step)>,
-    undone: Vec<(u64, Step)>,
+    done: VecDeque<Done>,
+    undone: Vec<Done>,
     bytes: usize,
     /// What the last step was, while another may become part of it.
     open: Option<Kind>,
-    /// The number of the last step ever, and of the one that was forgotten last.
-    last: u64,
-    forgotten: u64,
-    /// The step after which the text was saved.
-    saved: u64,
+    /// The text that was set, the one there is, and the last one made.
+    first: Version,
+    now: Version,
+    last: Version,
+    /// The one that was saved.
+    saved: Version,
 }
 
 impl History {
+    fn next(&mut self) -> Version {
+        self.last = Version(self.last.0.saturating_add(1));
+        self.last
+    }
+
+    /// Begins anew with another text, which is as it is saved. What was told of those before it means nothing any more.
+    pub(super) fn restart(&mut self) {
+        let last = self.last;
+        *self = Self { last, ..Self::default() };
+        self.first = self.next();
+        (self.now, self.saved) = (self.first, self.first);
+    }
+
     pub(super) fn add(&mut self, step: Step, kind: Kind) {
-        for (_, step) in self.undone.drain(..) {
-            self.bytes = self.bytes.saturating_sub(step.bytes());
+        for done in self.undone.drain(..) {
+            self.bytes = self.bytes.saturating_sub(done.step.bytes());
         }
-        let bytes = step.bytes();
-        self.bytes = self.bytes.saturating_add(bytes);
+        let from = self.now;
+        let to = self.next();
+        self.now = to;
+        self.bytes = self.bytes.saturating_add(step.bytes());
         let is_open = self.open == Some(kind);
         self.open = Some(kind).filter(|&kind| kind != Kind::Other);
-        if is_open && self.done.back_mut().is_some_and(|(_, last)| last.takes(&step, kind)) {
+        if is_open
+            && let Some(last) = self.done.back_mut()
+            && last.step.takes(&step, kind)
+        {
+            last.to = to;
             return;
         }
-        self.last = self.last.saturating_add(1);
-        self.done.push_back((self.last, step));
+        self.done.push_back(Done { step, from, to });
         while self.bytes > MOST_BYTES
             && self.done.len() > 1
-            && let Some((number, step)) = self.done.pop_front()
+            && let Some(done) = self.done.pop_front()
         {
-            self.bytes = self.bytes.saturating_sub(step.bytes());
-            self.forgotten = number;
+            self.bytes = self.bytes.saturating_sub(done.step.bytes());
         }
     }
 
@@ -116,17 +146,21 @@ impl History {
     /// The step to take back now.
     pub(super) fn undo(&mut self) -> Option<Step> {
         self.close();
-        let step = self.done.pop_back()?;
-        self.undone.push(step.clone());
-        Some(step.1)
+        let done = self.done.pop_back()?;
+        self.now = done.from;
+        let step = done.step.clone();
+        self.undone.push(done);
+        Some(step)
     }
 
     /// The step to do again now.
     pub(super) fn redo(&mut self) -> Option<Step> {
         self.close();
-        let step = self.undone.pop()?;
-        self.done.push_back(step.clone());
-        Some(step.1)
+        let done = self.undone.pop()?;
+        self.now = done.to;
+        let step = done.step.clone();
+        self.done.push_back(done);
+        Some(step)
     }
 
     pub(super) fn can_undo(&self) -> bool {
@@ -137,20 +171,25 @@ impl History {
         !self.undone.is_empty()
     }
 
-    /// The number of the last step that is done.
-    fn now(&self) -> u64 {
-        self.done.back().map_or(self.forgotten, |step| step.0)
+    pub(super) const fn now(&self) -> Version {
+        self.now
     }
 
-    /// The text is saved as it is now.
-    pub(super) fn save(&mut self) {
-        self.close();
-        self.saved = self.now();
+    /// This text was saved. One from before another was set says nothing of that.
+    pub(super) fn save(&mut self, version: Version) {
+        if version < self.first {
+            return;
+        }
+        self.saved = version;
+        if version == self.now {
+            // Or it could not be gone back to.
+            self.close();
+        }
     }
 
     /// Whether it is as it was saved.
     pub(super) fn is_saved(&self) -> bool {
-        self.saved == self.now()
+        self.saved == self.now
     }
 }
 
@@ -202,7 +241,7 @@ mod tests {
         assert!(history.is_saved());
         typed(&mut history, "ab");
         assert!(!history.is_saved());
-        history.save();
+        history.save(history.now());
         // Not part of the step before, or that would be as it was saved.
         history.add(step(2, "", "c"), Kind::Typed);
         assert!(!history.is_saved());
@@ -215,6 +254,27 @@ mod tests {
         history.undo();
         history.add(step(0, "", "z"), Kind::Typed);
         assert!(!history.is_saved(), "what was saved cannot be had again");
+    }
+
+    #[test]
+    fn what_was_written_meanwhile_is_not_what_there_is() {
+        let mut history = History::default();
+        history.restart();
+        typed(&mut history, "ab");
+        let written = history.now();
+        history.add(step(2, "", "c"), Kind::Typed);
+        history.save(written);
+        assert!(!history.is_saved(), "the last letter was never written");
+        history.save(history.now());
+        assert!(history.is_saved());
+        // Another text is set while the last one is being written.
+        let old = history.now();
+        history.restart();
+        assert!(history.is_saved());
+        history.save(old);
+        assert!(history.is_saved());
+        history.add(step(0, "", "x"), Kind::Typed);
+        assert!(!history.is_saved());
     }
 
     #[test]
