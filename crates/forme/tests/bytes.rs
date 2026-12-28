@@ -1,15 +1,16 @@
 //! What is written is read as it was, and what is not written so is refused.
 
 use paranoid_ui_forme::{
-    Action, Address, Answers, Board, Button, Bytes, Color, Done, Frame, Free, Granted, HEAD, Held,
-    Key, List, Look, Moment, Nonsense, Place, Problem, Rectangle, Request, Said, Shape, Side, Slot,
-    Text, Times120, Turn, What, Where, Whose,
+    Action, Address, Answers, Board, Button, Bytes, Color, Done, Face, FontFamily, Frame, Free,
+    Granted, HEAD, Held, Key, List, Look, Moment, Nonsense, Place, Problem, Rectangle, Request,
+    Said, Shape, Side, Slot, Text, Times120, Turn, What, Where, Whose, fonts_from_bytes,
+    fonts_to_bytes,
 };
 use proptest::prelude::*;
 use proptest::sample::select;
 
 const MOMENT: Moment =
-    Moment { now: 1, slot: Slot::Second, emptied: true, free: Free, refresh: 16_667 };
+    Moment { now: 1, slot: Slot::Second, emptied: true, free: Free, refresh: 16_667, took: 9 };
 
 fn read_request(bytes: &[u8]) -> Result<(Moment, Request), Nonsense> {
     let (head, rest) = bytes.split_first_chunk::<HEAD>().ok_or(Nonsense)?;
@@ -204,15 +205,33 @@ fn done() -> impl Strategy<Value = Done> {
         .prop_map(|(frame, used, wake)| Done { frame, used, wake })
 }
 
+#[test]
+fn fonts_are_read_as_they_were() {
+    let face = |data, family, bold| Face { data, index: 7, family, bold, italic: !bold };
+    let faces = [
+        face(b"one".as_slice(), FontFamily::Interface, true),
+        face(b"", FontFamily::Sans, false),
+        face(b"three", FontFamily::Mono, true),
+    ];
+    let bytes = fonts_to_bytes(&faces).unwrap();
+    assert_eq!(fonts_from_bytes(&bytes).unwrap(), faces);
+    for length in 0..bytes.len() {
+        assert_eq!(fonts_from_bytes(&bytes[..length]), Err(Nonsense));
+    }
+    assert_eq!(fonts_from_bytes(&[bytes, vec![0]].concat()), Err(Nonsense));
+    assert_eq!(fonts_to_bytes(&[faces[0]; 65]), None);
+    assert_eq!(fonts_from_bytes(&[]), Err(Nonsense));
+}
+
 proptest! {
     #[test]
     fn a_request_is_read_as_it_was(
         request in request(),
-        (now, emptied, refresh) in any::<(u64, bool, u32)>(),
+        (now, emptied, refresh, took) in any::<(u64, bool, u32, u32)>(),
         slot in select(Slot::ALL.to_vec()),
         more in any::<u8>(),
     ) {
-        let moment = Moment { now, slot, emptied, free: Free, refresh };
+        let moment = Moment { now, slot, emptied, free: Free, refresh, took };
         let mut bytes = request.to_bytes(moment);
         prop_assert_eq!(read_request(&bytes), Ok((moment, request)));
         // One byte more or less is nonsense, and nothing is read past the end.

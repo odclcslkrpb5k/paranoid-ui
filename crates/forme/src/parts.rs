@@ -13,7 +13,7 @@ impl<'a> Rest<'a> {
         Self(bytes)
     }
 
-    fn some(&mut self, count: usize) -> Result<&'a [u8], Nonsense> {
+    pub(crate) fn some(&mut self, count: usize) -> Result<&'a [u8], Nonsense> {
         let (some, rest) = self.0.split_at_checked(count).ok_or(Nonsense)?;
         self.0 = rest;
         Ok(some)

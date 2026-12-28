@@ -296,6 +296,18 @@ impl<M: Clone + 'static> Ui<M> {
         &self.theme
     }
 
+    /// Changes the fonts, for a `Ui` that belongs to no window of a `Program`; that has its own `set_fonts`.
+    pub fn set_fonts(&mut self, fonts: Fonts) {
+        self.fonts.replace(fonts);
+        self.fonts_changed();
+    }
+
+    /// The characters that no font has had since this was last asked. See `Fonts::given`.
+    #[must_use]
+    pub fn take_missing(&self) -> Vec<char> {
+        self.fonts.get().take_missing()
+    }
+
     /// Changes the look of everything at once.
     pub fn set_theme(&mut self, theme: Theme) {
         if self.theme != theme {

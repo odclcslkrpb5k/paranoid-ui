@@ -6,6 +6,7 @@
 //! for the host to know.
 
 mod answer;
+mod fonts;
 mod message;
 mod parts;
 mod request;
@@ -15,6 +16,7 @@ use std::fmt;
 pub use answer::{
     Action, Answers, Board, Done, Frame, Problem, Said, Shape, Turn, What, Where, Whose,
 };
+pub use fonts::{Face, FontFamily, fonts_from_bytes, fonts_to_bytes};
 pub use message::{HEAD, Header};
 pub use parts::{Address, Bytes, Color, List, Place, Rectangle, Text};
 pub use request::{Button, Free, Granted, Held, Key, Look, Moment, Request, Side, Slot, Times120};

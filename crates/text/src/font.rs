@@ -103,6 +103,19 @@ impl Fallback for () {
     }
 }
 
+/// Whether a font file has a glyph for this character. Whoever has several asks before it gives one.
+#[must_use]
+pub fn covers(data: &[u8], index: u32, c: char) -> bool {
+    data.len() <= MAX_FONT_BYTES
+        && Parsed::parse(data, index).is_ok_and(|font| font.glyph(c).is_some())
+}
+
+/// Whether the glyphs of a font file are pictures, as of one with emoji in colour.
+#[must_use]
+pub fn has_pictures(data: &[u8], index: u32) -> bool {
+    data.len() <= MAX_FONT_BYTES && Parsed::parse(data, index).is_ok_and(|font| font.has_pictures())
+}
+
 /// Fallback fonts one `Font` opens. Far more than text mixes, and a bound on the memory they take.
 const MAX_FACES: usize = 16;
 

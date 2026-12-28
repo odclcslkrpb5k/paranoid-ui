@@ -14,6 +14,7 @@ publish = false
 paranoid-ui-base = { path = "crates/base" }
 paranoid-ui-document = { path = "crates/document" }
 paranoid-ui-forme = { path = "crates/forme" }
+paranoid-ui-forme-program = { path = "crates/forme-program" }
 paranoid-ui-image = { path = "crates/image" }
 paranoid-ui-text = { path = "crates/text" }
 paranoid-ui-x11 = { path = "crates/x11" }
@@ -35,6 +36,8 @@ paranoid-unicode = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", r
 paranoid-xml = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "f9851683573d12d0cace0d0b3dc44e576bee6519" }
 # The desktop's services, by the owner's own client. Only crates/ui: drives in the file dialog.
 paranoid-dbus = { git = "https://github.com/odclcslkrpb5k/paranoid-dbus", rev = "db629363c6ca814fc0af338e32c3510ba8fc2ae4" }
+# The lock for a program that reads what strangers wrote, by the owner's own crate. Only crates/forme-program.
+paranoid-sandbox = { git = "https://github.com/odclcslkrpb5k/paranoid-sandbox", rev = "2303eb57c611d042096607443e89d0047c8a711a" }
 # The X protocol in Rust: no Xlib, no dlopen. Only crates/x11.
 x11rb = { version = "=0.14.0", default-features = false, features = ["dri3", "present", "randr", "render", "shm", "xfixes", "xinput", "xtest"] }
 # System calls: the memory file behind a shared frame, and poll.

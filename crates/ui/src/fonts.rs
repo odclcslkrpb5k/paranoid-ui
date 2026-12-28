@@ -16,7 +16,7 @@ use std::time::Duration;
 use paranoid_ui_base::{Canvas, Desktop, Point};
 use paranoid_ui_text::{
     Fallback, Family, FindFont, Font, FontError, Layout, MAX_FONT_BYTES, RichText, Source,
-    TextFace, TextSize, lay_out,
+    TextFace, TextSize, covers, has_pictures, lay_out,
 };
 
 use crate::drawings::DrawingFonts;
@@ -171,7 +171,49 @@ pub struct FontFiles<'a> {
     pub bold_italic: &'a [u8],
 }
 
+/// A font file that a program was given, and what it is for.
+#[derive(Clone, Debug)]
+pub struct GivenFont {
+    pub data: Arc<[u8]>,
+    /// Which font of the file, if it has several.
+    pub index: u32,
+    pub family: Family,
+    pub bold: bool,
+    pub italic: bool,
+}
+
 impl Fonts {
+    /// Fonts from files that somebody else has found and read: nothing is looked for and nothing opened. A family or
+    /// style that is not among them is shown in the first. `further` are for characters that those lack; what these lack too is
+    /// told by `take_missing`.
+    ///
+    /// # Errors
+    /// When there is none, one of them is no font, or the size is out of range.
+    pub fn given(
+        faces: &[GivenFont],
+        further: Vec<(Arc<[u8]>, u32)>,
+        size: TextSize,
+    ) -> Result<Self, FontsError> {
+        Self::of(Typefaces::given(faces, further, size)?)
+    }
+
+    /// Whether a font file has a glyph for this character.
+    #[must_use]
+    pub fn covers(file: &[u8], index: u32, c: char) -> bool {
+        covers(file, index, c)
+    }
+
+    /// The characters that no font has had since this was last asked, for fonts made by `given`. Find one that has
+    /// them, and make others with that.
+    #[must_use]
+    pub fn take_missing(&self) -> Vec<char> {
+        let stock = self.typesetter.typefaces.0.stock.as_ref();
+        let missing = stock.map(|stock| {
+            std::mem::take(&mut *stock.missing.lock().unwrap_or_else(PoisonError::into_inner))
+        });
+        missing.unwrap_or_default().into_iter().collect()
+    }
+
     /// The styles from font files alone, at one size, for every family. A character they lack shows as
     /// their sign for one. For tests, whose text must look the same on every machine.
     ///
@@ -243,6 +285,39 @@ struct Files {
     unchecked: Mutex<Vec<Used>>,
     /// Called when a font in use is not the right one any more. Once this is there, checks are made.
     on_change: OnceLock<OnChange>,
+    /// The further fonts, if all were given.
+    stock: Option<Arc<Stock>>,
+}
+
+/// Fonts for characters that the others lack, of a program that opens no files.
+#[derive(Debug)]
+struct Stock {
+    fonts: Vec<(Arc<[u8]>, u32)>,
+    /// What none of them has.
+    missing: Mutex<BTreeSet<char>>,
+}
+
+impl Stock {
+    fn open(&self, is_right: impl Fn(&[u8], u32) -> bool) -> Option<(Box<dyn Source>, u32)> {
+        let (data, index) = self.fonts.iter().find(|(data, index)| is_right(data, *index))?;
+        Some((Box::new(Held(Arc::clone(data))), *index))
+    }
+}
+
+/// A font file in memory.
+struct Held(Arc<[u8]>);
+
+impl Source for Held {
+    fn length(&self) -> u64 {
+        u64::try_from(self.0.len()).unwrap_or(u64::MAX)
+    }
+
+    fn read(&self, at: u64, into: &mut [u8]) -> std::io::Result<()> {
+        let start = usize::try_from(at).unwrap_or(usize::MAX);
+        let part = self.0.get(start..).and_then(|rest| rest.get(..into.len()));
+        into.copy_from_slice(part.ok_or(std::io::ErrorKind::UnexpectedEof)?);
+        Ok(())
+    }
 }
 
 /// Bold, and italic.
@@ -351,6 +426,7 @@ impl Files {
             remembered,
             unchecked: Mutex::default(),
             on_change: OnceLock::new(),
+            stock: None,
         }
     }
 }
@@ -377,6 +453,39 @@ impl Typefaces {
         }
         let files = Files::new(String::new(), size, None);
         Self(Arc::new(Files { known, emoji: OnceLock::from(None), ..files }))
+    }
+
+    fn given(
+        faces: &[GivenFont],
+        further: Vec<(Arc<[u8]>, u32)>,
+        size: TextSize,
+    ) -> Result<Self, FontsError> {
+        let first = faces.first();
+        let first = first.ok_or_else(|| FontsError::NotFound(String::from("no font was given")))?;
+        let known: [OnceLock<_>; 12] = Default::default();
+        for family in FAMILIES {
+            for (bold, italic) in STYLES_OF_ONE {
+                let is_it = |face: &&GivenFont| (face.bold, face.italic) == (bold, italic);
+                let mut styled = faces.iter().filter(is_it);
+                // The style matters more to the eye than the family.
+                let face = styled.clone().find(|face| face.family == family);
+                let face = face.or_else(|| styled.next()).unwrap_or(first);
+                if let Some(place) = known.get(slot(family, (bold, italic))) {
+                    let answer = OnceLock::from(Answer::default());
+                    place.get_or_init(|| {
+                        Ok(Typeface {
+                            data: Arc::clone(&face.data),
+                            index: face.index,
+                            path: PathBuf::new(),
+                            others: Arc::new(Further { answer, ..Further::default() }),
+                        })
+                    });
+                }
+            }
+        }
+        let stock = Some(Arc::new(Stock { fonts: further, missing: Mutex::default() }));
+        let files = Files::new(String::new(), size, None);
+        Ok(Self(Arc::new(Files { known, emoji: OnceLock::from(None), stock, ..files })))
     }
 
     fn system(family: &str, size: TextSize, remembered: Option<Remembered>) -> Self {
@@ -851,6 +960,15 @@ fn open(named: &Named) -> Option<(Box<dyn Source>, u32)> {
 
 impl Fallback for Others {
     fn find(&mut self, c: char) -> Option<(Box<dyn Source>, u32)> {
+        if let Some(stock) = self.faces.as_ref().and_then(|faces| faces.0.stock.as_ref()) {
+            let found =
+                stock.open(|data, index| covers(data, index, c) && !has_pictures(data, index));
+            // An emoji is found, but not by this way.
+            if found.is_none() && !stock.fonts.iter().any(|(data, index)| covers(data, *index, c)) {
+                stock.missing.lock().unwrap_or_else(PoisonError::into_inner).insert(c);
+            }
+            return found;
+        }
         let choices = self.further.get().iter().filter(|choice| choice.has(c));
         let named = choices.map(Choice::named).find(|named| !self.given.contains(named))?;
         // Given once: the font keeps it, and a file that cannot be read is not tried again.
@@ -860,7 +978,11 @@ impl Fallback for Others {
     }
 
     fn emoji(&mut self) -> Option<(Box<dyn Source>, u32)> {
-        open(self.faces.as_ref()?.emoji()?)
+        let faces = self.faces.as_ref()?;
+        match &faces.0.stock {
+            Some(stock) => stock.open(has_pictures),
+            None => open(faces.emoji()?),
+        }
     }
 }
 

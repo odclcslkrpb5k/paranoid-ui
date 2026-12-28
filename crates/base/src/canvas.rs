@@ -153,6 +153,30 @@ impl Canvas {
         Ok(Self { size, width, pixels, clip: Rect::of(size) })
     }
 
+    /// A canvas for pictures of several sizes, of which none has more pixels than this: `reshape` then never asks for memory. It
+    /// takes no more than that, unlike `new`, for a program whose heap clears memory by writing.
+    ///
+    /// # Errors
+    /// When memory runs out.
+    pub fn with_room(count: usize) -> Result<Self, CanvasError> {
+        let (mut pixels, size) = (Vec::new(), Size::default());
+        pixels.try_reserve_exact(count).map_err(|_none| CanvasError::OutOfMemory(size))?;
+        Ok(Self { size, width: 0, pixels, clip: Rect::of(size) })
+    }
+
+    /// Makes it black and this large. `false`, and nothing done, if it has no room for that.
+    pub fn reshape(&mut self, size: Size) -> bool {
+        let (width, height) = (to_usize(size.w()), to_usize(size.h()));
+        let count = width.saturating_mul(height);
+        if size.w() > MAX_SIDE || size.h() > MAX_SIDE || count > self.pixels.capacity() {
+            return false;
+        }
+        self.pixels.clear();
+        self.pixels.resize(count, [0; 4]);
+        (self.size, self.width, self.clip) = (size, width, Rect::of(size));
+        true
+    }
+
     #[must_use]
     pub const fn size(&self) -> Size {
         self.size

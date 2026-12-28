@@ -201,6 +201,8 @@ parts! {
         free: Free,
         /// Microseconds from one refresh of the screen to the next, or 0 if that is not known.
         refresh: u32,
+        /// Microseconds that the last answer took, by the host's clock, and 0 before there was one.
+        took: u32,
     }
 
     /// The theme, and how large things are.

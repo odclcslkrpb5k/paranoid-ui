@@ -160,6 +160,23 @@ fn a_picture_has_its_header_and_red_first() {
     assert_eq!(c.to_ppm(), b"P6\n1 1\n255\n\xfa\x78\x1e");
 }
 
+#[test]
+fn one_canvas_does_for_pictures_of_every_size_up_to_its_own() {
+    let mut c = Canvas::with_room(24).unwrap();
+    assert_eq!(c.size(), Size::new(0, 0));
+    assert!(c.reshape(Size::new(4, 6)), "as many pixels in another shape");
+    c.fill(Rect::new(0, 0, 9, 9), INK);
+    assert_eq!(c.rows(Rect::new(0, 0, 4, 6)).len(), 4 * 6 * 4);
+    assert!(c.reshape(Size::new(3, 3)));
+    assert_eq!(c.pixel(2, 2), Some(Color::rgb(0, 0, 0)), "nothing is left of the last one");
+    assert_eq!(c.pixel(3, 0), None);
+    c.fill(Rect::new(0, 0, 9, 9), INK);
+    assert_eq!(c.pixel(2, 2), Some(INK));
+    assert!(!c.reshape(Size::new(5, 5)));
+    assert_eq!(c.size(), Size::new(3, 3), "it stays as it was");
+    assert!(!c.reshape(Size::new(MAX_SIDE + 1, 0)));
+}
+
 /// The C library gives the first large block back when it is free, and keeps later ones of its size.
 #[test]
 fn a_large_canvas_gives_its_memory_back_each_time() {

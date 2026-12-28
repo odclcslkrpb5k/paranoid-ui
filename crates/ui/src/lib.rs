@@ -53,7 +53,7 @@ pub use drag::{Accept, Drag, DragPlan, Taking, Verdict, Wanted};
 pub use drawings::DrawingFonts;
 pub use editor::{Edit, Editor, Edits, Find, FindBar, Finding, LinePart, LinePoint, Version};
 pub use files::{FileAnswer, FileDialog, FileEvent, FileRequest};
-pub use fonts::{FontChoice, FontFiles, Fonts, FontsError, Typefaces, Typesetter};
+pub use fonts::{FontChoice, FontFiles, Fonts, FontsError, GivenFont, Typefaces, Typesetter};
 pub use icons::{ButtonIcon, Icon};
 pub use labels::SurfaceLabel;
 pub use launch::{Launch, LaunchToken, without_token};

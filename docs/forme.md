@@ -47,8 +47,8 @@ The host starts a program that it found in the fixed folder (chase.md, 4.4), wit
 
 The arguments are `--parent PID --arena-mib N --cpu-seconds N`. The thread that starts a forme lives as long as the host, since the kernel ends a forme with that thread.
 
-**The fonts** are a number of files, one after the other. At the start of the memory file are their count, and for each its length in bytes, its face within the file, its family
-(0 the desktop's, 1 sans-serif, 2 one width) and its style (0 regular, 1 bold, 2 italic, 3 both), each 4 bytes. The first four are always the desktop's four styles.
+**The fonts** are a number of files, one after the other. At the start of the memory file are their count (`u32`), and for each its length in bytes and its number within the file (`u32` each), its family
+(0 the desktop's, 1 sans-serif, 2 one width), whether it is bold, whether it is italic, and a 0 (one byte each). The first four are always the desktop's four styles.
 
 **The memory for pictures** is four places of the same length, one after the other. A place has room for a picture as large as all monitors together, which is the largest room there can be, and at least
 1920x1080. Memory that nobody writes to costs nothing. But a forme can fill it, which is 265 MB for two monitors of 3840x2160, and that is only free again once the host lets go of the file (*Mainsheet*). So the host empties
@@ -77,13 +77,14 @@ A forme may wait after step 3, or after `Room`, for as long as the host likes: i
 
 ## What the host asks
 
-Each request starts with the same 16 bytes after its head:
+Each request starts with the same 20 bytes after its head:
 
 | Field | |
 |---|---|
 | `now`: time | The forme has no other clock. It goes neither back nor on by itself |
 | `slot`: `u8`; `emptied`: bool; 2 zeros | The place that the next picture may be written to, 0 to 3. No other place may be written to: another is on the screen. If it was emptied, all of the picture is to be drawn, for nothing of an earlier one is in it (*Quoin*) |
 | `refresh`: `u32` | Microseconds from one refresh of the screen to the next; 0 if not known |
+| `took`: `u32` | Microseconds from the last request to the end of its answer, by the host's clock; 0 before there was one |
 
 | Kind | Fields | |
 |---|---|---|
@@ -148,8 +149,8 @@ Any number of these, in any order, and then exactly one `Done`. **The host keeps
 - **A long piece of work is done in slices.** A forme that needs 200 ms for a page answers after some 10 with what it has, and with a `wake` that has passed. What the user does meanwhile comes first. There are no threads
   under this lock, so this takes their place. What cannot be cut into slices is done as one step, and nothing the user does is answered meanwhile: parsing, an image, the colours of a code block (*Galley*).
 - **A forme has no clock, and asks for none** (*Mainsheet*). `now` stands still during a request, and the kernel's own call for the time is not allowed: it can also tell how much processor time another program has used, by which keystrokes could be timed. `Instant::now` often makes no
-  call, and on some machines it does, which ends the forme. So **a slice is cut by the amount of work.** The forme counts what it has done, sees at the next request how much time went by, and so knows how much to do in 10 ms; it begins with little. The time that the host took counts as
-  the forme's, which errs towards shorter slices. Our crate for the forme's side does this, and has one question for whoever writes a forme: is this slice over? It is told the kind of each unit, and learns for each kind by itself: a coloured line costs a hundred times what a row of an image does (*Galley*).
+  call, and on some machines it does, which ends the forme. So **a slice is cut by the amount of work.** The forme counts what it has done, is told at the next request how long that took, and so knows how much to do in 10 ms; it begins with little. The time from one request to the next would not do: wakes come once a refresh, so it
+  would be 16 ms whatever was done, and the slices would get ever smaller. All four readers had missed that. Our crate for the forme's side does this, and has one question for whoever writes a forme: is this slice over? It is told the kind of each unit, and learns for each kind by itself: a coloured line costs a hundred times what a row of an image does (*Galley*).
 - **One unit of work that takes for ever** is not caught by that, such as a line that a grammar for colours chokes on. The deadline ends the forme then, and the next one must not try the same again. So a forme says **before** a doubtful step what it is about
   to do, in a `State` of the answer before it, and takes that back in the answer after (*Galley*). Two promises make this work, and each gets a test: the host keeps the last `State` of an answer that ended with `Done`, and a `State` without `jumped` is no entry for Back.
 - **Wakes come at most once a refresh.** After 20 seconds in which the user did nothing here, a forme gets ten a second at most, and after a minute one, whether it sends pictures or not: nothing in this version moves by itself. `Working` keeps
@@ -223,7 +224,7 @@ A deadline is a point in time and not a time for each read.
 |---|---|---|
 | `paranoid-ui-forme` (built, `crates/forme`) | The bytes: messages to and from them, limits, the checks. For both sides, and for programs without this toolkit | nothing |
 | in `paranoid-ui` | `Chase`, a widget: starts a forme, asks, shows, menus and tips, deadlines, starting again | `paranoid-ui-forme` |
-| `paranoid-ui-forme-program` | For the forme's side: a `Ui` as a forme, the slices, and what shortens texts. The only one that needs `paranoid-sandbox` and draws into one canvas made once | both, and the lock |
+| `paranoid-ui-forme-program` (`crates/forme-program`) | For the forme's side: a `Ui` as a forme, the slices, and what shortens texts. The only one that needs `paranoid-sandbox` and draws into one canvas made once | both, and the lock |
 
 In the toolkit itself: `Buffers` in one memory file of a fixed length; `Fonts` from given files with families, and with a font added later; the host's part of finding fonts, reading them once for all formes.
 
@@ -253,11 +254,10 @@ times are those until the picture is in the shared memory. A room of 900x650, a 
 - **Reading the four fonts took the host 2 ms,** together with making the memory for pictures. A forme that finds its own fonts took 38 ms to show a file on the virtual screen and 167 on the laptop
   (chase.md, section 7). How much of that this saves has not been measured: those were other programs, and those times go to the screen.
 - **Images** are one step each, and that will do for a first version. A large progressive photo is felt, as nothing is answered for a seventh of a second.
-- **Memory** does not grow with use: 24,000 keys more and the text of 1 MB set again 400 times took the heap from 164 to 167 MB. But it is large at the start: 72 MB for the process with the text shown, and 192 at the end, after sizes and photos. Most of it is our `Canvas`, which asks for 36 MiB at once
-  because that costs nothing with the usual heap. In the sandbox's it takes a block of 64, and is cleared by writing, as our code asks for the block twice. In a trial without that, the heap was at 13 MB in the place of 73 with the text shown. So a forme gets **one canvas for the largest picture, made once,** or draws into the
-  place itself.
+- **Memory** (the example forme, `plain`, built later the same day, with one canvas made once): 6 MB when it is ready, 20 with the text of 1 MB shown in 900x650, and 60 after 300 sizes up to 1900x1400. Of that 11 and 18 MB are its own, and the rest is the memory
+  for pictures. The trial had 72 and 192, because our `Canvas` asks for 36 MiB at once, which this heap cleared by writing.
 - **Exact heights on one thread** (*Galley*, known, on a busy machine): 79 to 144 ms for documents of 200 KB to 2 MB, against 30 to 113 ms with four. One leaf is under 5 ms in 99 of 100 cases. So slices do, and no filter with threads is needed.
-- **Not tried:** a font that is added later, and Galley's page. Colouring code is what will be felt (*Galley*, from its notes): some 3 ms for each KiB, more when a language is first used, and hundreds of ms for a line that a grammar chokes on. Galley colours after a pause, and fewer languages.
+- **Not tried:** Galley's page. Colouring code is what will be felt (*Galley*, from its notes): some 3 ms for each KiB, more when a language is first used, and hundreds of ms for a line that a grammar chokes on. Galley colours after a pause, and fewer languages.
 
 ## Kept free for the second version
 

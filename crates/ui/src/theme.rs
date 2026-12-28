@@ -94,6 +94,53 @@ pub struct Theme {
 }
 
 impl Theme {
+    /// Calls `f` with each colour and its name, which is the field's; those of `series` have a number behind it.
+    fn each_color(&mut self, mut f: impl FnMut(&'static str, &mut Color)) {
+        f("face", &mut self.face);
+        f("light", &mut self.light);
+        f("shade", &mut self.shade);
+        f("field", &mut self.field);
+        f("field_disabled", &mut self.field_disabled);
+        f("active", &mut self.active);
+        f("text", &mut self.text);
+        f("text_on_field", &mut self.text_on_field);
+        f("text_on_active", &mut self.text_on_active);
+        f("text_disabled", &mut self.text_disabled);
+        f("selection", &mut self.selection);
+        f("text_on_selection", &mut self.text_on_selection);
+        f("view", &mut self.view);
+        f("text_on_view", &mut self.text_on_view);
+        f("selected", &mut self.selected);
+        f("selected_inactive", &mut self.selected_inactive);
+        f("text_on_selected", &mut self.text_on_selected);
+        f("drop_target", &mut self.drop_target);
+        f("text_on_drop_target", &mut self.text_on_drop_target);
+        f("tip", &mut self.tip);
+        f("text_on_tip", &mut self.text_on_tip);
+        f("trough", &mut self.trough);
+        let names = ["series_1", "series_2", "series_3", "series_4", "series_5", "series_6"];
+        for (name, color) in names.into_iter().zip(&mut self.series) {
+            f(name, color);
+        }
+    }
+
+    /// All colours with their names, to tell another process of them.
+    #[must_use]
+    pub fn colors(mut self) -> Vec<(&'static str, Color)> {
+        let mut all = Vec::new();
+        self.each_color(|name, color| all.push((name, *color)));
+        all
+    }
+
+    /// Sets the colour of this name, if there is one.
+    pub fn set_color(&mut self, name: &str, to: Color) {
+        self.each_color(|its, color| {
+            if its == name {
+                *color = to;
+            }
+        });
+    }
+
     /// Whether light text belongs on this theme's views, for an application with colours of its own
     /// to choose the set that fits.
     #[must_use]
@@ -166,3 +213,27 @@ pub const CLASSIC: Theme = Theme {
     title_gap: 4,
     title_indent: 8,
 };
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_color_can_be_told_and_set() {
+        // As many as there are fields that are one, by what the compiler prints of them.
+        let printed = format!("{CLASSIC:?}").matches("Color").count();
+        assert_eq!(CLASSIC.colors().len(), printed);
+        let mut other = CLASSIC;
+        for (number, (name, _)) in (0..).zip(CLASSIC.colors()) {
+            other.set_color(name, Color::rgb(number, 1, 2));
+        }
+        for (number, (_, color)) in (0..).zip(other.colors()) {
+            assert_eq!(color, Color::rgb(number, 1, 2), "each has a name of its own");
+        }
+        other.set_color("no such thing", Color::rgb(0, 0, 0));
+        for (name, color) in CLASSIC.colors() {
+            other.set_color(name, color);
+        }
+        assert_eq!(other, CLASSIC);
+    }
+}

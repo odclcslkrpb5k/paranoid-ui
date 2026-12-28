@@ -266,6 +266,13 @@ plant_clipboard_set_twice() { sed -i 's/std::mem::replace(&mut self.has_copied, 
 plant_every_request_as_long_as_a_file() { sed -i 's/if length > most(kind) {/if length > most(3) {/' crates/forme/src/message.rs; }
 plant_rest_of_a_message_is_passed_over() { sed -i 's/if self.0.is_empty() { Ok(()) } else/if self.0.len() < 2 { Ok(()) } else/' crates/forme/src/parts.rs; }
 plant_heading_beside_a_state() { sed -i 's/^            \&\& !state.as_slice().is_empty()/            \&\& state.as_slice().len() > 4096/' crates/forme/src/request.rs; }
+plant_emptied_place_stays_black() { sed -i 's/^            \*stale = all;/            *stale = changed;/' crates/forme-program/src/stage.rs; }
+plant_only_one_place_is_kept_up() { sed -i 's/\*stale = stale.union(changed);/*stale = stale.intersect(changed);/' crates/forme-program/src/stage.rs; }
+plant_map_keys_come_after_the_lock() { sed -i 's/let keys: HashMap<u8, u8> = HashMap::new();/let keys: Option<HashMap<u8, u8>> = None;/' crates/forme-program/src/serve.rs; }
+plant_slices_learn_nothing() { sed -i 's/self.costs.insert(kind, right.max(least)/self.costs.insert(kind, right.min(least)/' crates/forme-program/src/slice.rs; }
+plant_two_colors_of_one_name() { sed -i 's/f("light", &mut self.light);/f("face", \&mut self.light);/' crates/ui/src/theme.rs; }
+plant_missing_characters_are_not_told() { sed -i 's/if found.is_none() && !stock/if found.is_some() \&\& !stock/' crates/ui/src/fonts.rs; }
+plant_last_picture_shows_through() { sed -i 's/^        self.pixels.clear();/        self.pixels.truncate(count);/' crates/base/src/canvas.rs; }
 plant_popup_keys_go_astray() { sed -i 's/let is_held = self.grab(id, Shared { mouse: true, keys: false })?;/let is_held = self.grab(id, Shared { mouse: true, keys: true })?;/' "$window"; }
 plant_window_stays_too_small() { sed -i 's/fixed.unwrap_or_else(|| now.max(min))/fixed.unwrap_or_else(|| now.max(now))/' "$window"; }
 plant_number_past_its_range() { sed -i 's/number.value = to.clamp(number.least, number.most);/number.value = to.clamp(number.least, number.most.max(9999));/' crates/ui/src/number.rs; }

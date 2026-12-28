@@ -50,6 +50,9 @@ application gave it is joined, and `finish` says so.
 
 The crate for the bytes of Chase (the same day), which reads what a forme says that may have been taken over, brought no entry at all.
 
+The side of a forme that is shown (the same day) brought 111 entries and took 86, of the kinds above: the standard library's maps and lists checking themselves, and its
+cells that are filled once. No new kind. A panic there ends the forme, which the lock's own code catches, and the host goes on.
+
 ## What was found
 
 No line of ours was found that outside data can make panic. By kind:

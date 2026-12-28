@@ -157,6 +157,11 @@ dependencies = [
 ]
 
 [[package]]
+name = "paranoid-sandbox"
+version = "0.1.0"
+source = "git+https://github.com/odclcslkrpb5k/paranoid-sandbox?rev=2303eb57c611d042096607443e89d0047c8a711a#2303eb57c611d042096607443e89d0047c8a711a"
+
+[[package]]
 name = "paranoid-svg"
 version = "0.1.0"
 source = "git+https://github.com/odclcslkrpb5k/paranoid-codecs?rev=f9851683573d12d0cace0d0b3dc44e576bee6519#25079f94a9bb3c70c3bc21ff2695e0fcd61931b6"
@@ -208,6 +213,15 @@ name = "paranoid-ui-forme"
 version = "0.1.0"
 dependencies = [
  "proptest",
+]
+
+[[package]]
+name = "paranoid-ui-forme-program"
+version = "0.1.0"
+dependencies = [
+ "paranoid-sandbox",
+ "paranoid-ui",
+ "paranoid-ui-forme",
 ]
 
 [[package]]

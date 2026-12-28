@@ -6,6 +6,7 @@ paranoid-ui-image
 paranoid-ui-text
 paranoid-ui-x11
 paranoid-ui
+paranoid-ui-forme-program
 paranoid-ui-gallery bin=paranoid-ui-gallery
 
 # Out of memory ends the process, whatever is done here. docs/panics.md has the bounds on what
