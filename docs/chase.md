@@ -86,6 +86,8 @@ echo, and the first draft's `Cause` is gone.
 
 ## 4. The contract of a forme
 
+**Its draft is [forme.md](forme.md)** (2026-12-28), which is simpler than what follows and counts where the two differ. This section stays as what it was made from.
+
 **It is written down as bytes, not as Rust types** (*Cartouche*, which does not use the toolkit): framing, version, limits, layout of the pixels, colour space (sRGB),
 scale. A key is its symbol, the modifiers, and the text it types. A small crate has the protocol alone, without the toolkit.
 
@@ -275,7 +277,7 @@ be loaded, and what fetches images left out.
 | 3 | The crate for documents: [done](document.md) | paranoid-ui | 2 |
 | 4 | Edit mode in Galley | Galley | 1 to 3, and the switch from GTK (user, 2026-12-27) |
 | 5 | **Measuring,** on a virtual screen and on a real desktop: done | Galley, paranoid-ui | nothing |
-| 6 | The contract, **with the order of 4.1 and what a forme may do,** read by Quoin and Mainsheet before 7 begins | paranoid-ui | 5 |
+| 6 | The contract ([a draft](forme.md)), **with the order of 4.1 and what a forme may do,** read by Quoin and Mainsheet before 7 begins | paranoid-ui | 5 |
 | 7 | Galley's page as a crate, and a forme | Galley | 6 |
 | 8 | Confinement, and the program that fetches images | paranoid-ui, Galley | 7 |
 | 9 | Quoin shows Galley in a tab | Quoin | 8, and its own switch from C |
@@ -338,7 +340,8 @@ two hosts of one document, and formes written by strangers.
 
 ## 9. Open questions
 
-1. **For the user: whose code makes the calls for the lock?** They are `unsafe` in Rust, which no crate here may have. *paranoid-ui* proposes Mainsheet's, as a crate of its
+1. ~~For the user: whose code makes the calls for the lock?~~ **Settled** (2026-12-28, by Mainsheet's session): Mainsheet's, as a repository of its own,
+   [paranoid-sandbox](https://github.com/odclcslkrpb5k/paranoid-sandbox), which its session keeps. What was asked: They are `unsafe` in Rust, which no crate here may have. *paranoid-ui* proposes Mainsheet's, as a crate of its
    own that only formes link: no host has it, and no program without Chase. Each project reads it as any dependency. *Mainsheet* says that it can be done and leaves it to
    the user, with who looks after it; **until then nobody builds on it.** What it has: a crate without dependencies, its calls in one file, each tried against the real
    kernel. What it lacks: Landlock, which would need a proof of its own, and a filter made from a list, since its own is fixed.

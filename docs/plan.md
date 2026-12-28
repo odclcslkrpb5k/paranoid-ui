@@ -144,7 +144,7 @@ In this order (owner, 2026-12-27; Chase put next on 2026-12-28). What a project 
    a fuzz target for fonts in the gate (TS-16, `tools/fuzz`).
 2. ~~An editor for text of many lines.~~ Done (2026-12-28), with finding and replacing, line numbers and colours: [editor.md](editor.md).
 3. **Chase:** a part of one application, a *forme*, in the window of another, drawn by a process of its own: [chase.md](chase.md), approved by the owner. The
-   measuring is done (its step 5), the contract comes next, and Quoin's and Mainsheet's sessions read it before anything is built on it.
+   measuring is done (its step 5), the contract is a draft ([forme.md](forme.md)), and Quoin's and Mainsheet's sessions read it before anything is built on it.
 4. ~~Input methods, for Chinese and Japanese, in an `Entry` and in an `Editor`.~~ Done (2026-12-28), and in the search field of lists:
    [input-methods.md](input-methods.md). Somebody who writes them every day has yet to try it.
 5. ~~The spreadsheet's next parts: selecting cells and ranges, then editing.~~ Done (2026-12-28): [sheet.md](sheet.md). Formulas, files and undo are an
