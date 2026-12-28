@@ -5,6 +5,7 @@ paranoid-ui-base 8
 paranoid-ui-base::canvas 14
 paranoid-ui-gallery::bin/bench 0
 paranoid-ui-gallery::bin/film 0
+paranoid-ui-gallery::bin/forme 0
 paranoid-ui-gallery::bin/frames 0
 paranoid-ui-gallery::bin/latecomer 0
 paranoid-ui-gallery::bin/paranoid-ui-gallery 0
@@ -22,7 +23,7 @@ paranoid-ui-text::rich 14
 paranoid-ui-x11 48
 paranoid-ui-x11::clipboard 8
 paranoid-ui-x11::drag 11
-paranoid-ui-x11::film 10
+paranoid-ui-x11::film 11
 paranoid-ui-x11::fullscreen 2
 paranoid-ui-x11::hotkeys 1
 paranoid-ui-x11::popup 6
@@ -45,7 +46,7 @@ paranoid-ui::rich 2
 paranoid-ui::select 8
 paranoid-ui::shuttle 12
 paranoid-ui::split 7
-paranoid-ui::surface 15
+paranoid-ui::surface 17
 paranoid-ui::table 19
 paranoid-ui::tabs 12
 paranoid-ui::tips 6
