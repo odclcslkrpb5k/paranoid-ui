@@ -178,7 +178,7 @@ plant_sign_counts_unseen() { sed -i 's/filter(|_| self.table.is_as_seen(place))/
 plant_subtitles_lie_under_the_controls() { sed -i 's/unwrap_or(film.bottom()).max(film.y()).min(film.bottom())/unwrap_or(0).max(film.bottom())/' crates/ui/src/subtitles.rs; }
 plant_letters_have_no_outline() { sed -i 's/let behind = share(edge, 0xff_u8.saturating_sub(letter));/let behind = share(edge.min(9), 0xff_u8.saturating_sub(letter));/' crates/ui/src/subtitles.rs; }
 plant_letters_wait_for_another_picture() { sed -i 's/Some(part) if self.coming.is_none() => self.draw/Some(part) if self.coming.is_none() \&\& part.is_empty() => self.draw/' crates/x11/src/film.rs; }
-plant_old_letters_stay() { sed -i 's/let places = before.letters.iter().chain(&self.room.letters).map(Letters::place);/let places = self.room.letters.iter().map(Letters::place);/' crates/x11/src/film.rs; }
+plant_old_letters_stay() { sed -i 's/let gone = old.iter().filter(|letters| !new.contains(letters));/let gone = new.iter().filter(|letters| !old.contains(letters));/' crates/x11/src/film.rs; }
 plant_compact_is_as_high() { sed -i 's/^    if is_compact {$/    if is_compact \&\& icon.w() > 99 {/' crates/ui/src/layout.rs; }
 plant_path_icon_has_no_room() { sed -i 's/width(label).saturating_add(icon.map_or(0, /width(label).max(icon.map_or(0, /' crates/ui/src/path_bar.rs; }
 plant_touchpad_is_a_wheel() { sed -i 's/\[atoms.TAPPING, atoms.SYNAPTICS\]/[atoms.SYNAPTICS, atoms.SYNAPTICS]/' crates/x11/src/display.rs; }
