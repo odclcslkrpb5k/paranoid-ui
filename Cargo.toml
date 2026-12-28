@@ -23,14 +23,14 @@ unicode-segmentation = { version = "=1.14.0" }
 unicode-linebreak = { version = "=0.1.5" }
 # Image files, by the owner's own codecs: no unsafe, no panics, their work metered. All of one commit.
 # Only crates/image.
-paranoid-font = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "25079f94a9bb3c70c3bc21ff2695e0fcd61931b6" }
-paranoid-gif = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "25079f94a9bb3c70c3bc21ff2695e0fcd61931b6" }
-paranoid-jpeg = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "25079f94a9bb3c70c3bc21ff2695e0fcd61931b6" }
-paranoid-pixels = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "25079f94a9bb3c70c3bc21ff2695e0fcd61931b6" }
-paranoid-png = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "25079f94a9bb3c70c3bc21ff2695e0fcd61931b6" }
-paranoid-svg = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "25079f94a9bb3c70c3bc21ff2695e0fcd61931b6" }
-paranoid-unicode = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "25079f94a9bb3c70c3bc21ff2695e0fcd61931b6" }
-paranoid-xml = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "25079f94a9bb3c70c3bc21ff2695e0fcd61931b6" }
+paranoid-font = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "8258f4171a09babaa50c18f72eb9f79a8a22bcb1" }
+paranoid-gif = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "8258f4171a09babaa50c18f72eb9f79a8a22bcb1" }
+paranoid-jpeg = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "8258f4171a09babaa50c18f72eb9f79a8a22bcb1" }
+paranoid-pixels = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "8258f4171a09babaa50c18f72eb9f79a8a22bcb1" }
+paranoid-png = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "8258f4171a09babaa50c18f72eb9f79a8a22bcb1" }
+paranoid-svg = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "8258f4171a09babaa50c18f72eb9f79a8a22bcb1" }
+paranoid-unicode = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "8258f4171a09babaa50c18f72eb9f79a8a22bcb1" }
+paranoid-xml = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "8258f4171a09babaa50c18f72eb9f79a8a22bcb1" }
 # The desktop's services, by the owner's own client. Only crates/ui: drives in the file dialog.
 paranoid-dbus = { git = "https://github.com/odclcslkrpb5k/paranoid-dbus", rev = "db629363c6ca814fc0af338e32c3510ba8fc2ae4" }
 # The X protocol in Rust: no Xlib, no dlopen. Only crates/x11.
