@@ -43,6 +43,11 @@ Input methods (the same day) brought 613 entries, nearly all of `paranoid-dbus` 
 2026-12-26. `Sheet` and `Chart` came after them, with entries of the kinds above. One names another check of the
 standard library, a division by zero: that is in how it writes a decimal number, below `f64::to_string`. No new kind.
 
+The crate for documents (the same day) brought 52 entries and took one: the standard library's sorting, sets, channels and threads, and reading
+into a buffer. One was new and was read: opening a file ends in a check of the standard library's that the descriptor is not -1, and `rustix` has made an error of
+every negative one before. Where the crate cuts a recovery file in two, it is just behind an empty line that was found there. A thread that panicked in what the
+application gave it is joined, and `finish` says so.
+
 ## What was found
 
 No line of ours was found that outside data can make panic. By kind:

@@ -8,6 +8,7 @@ mod history;
 mod input;
 mod text;
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::fmt;
 use std::ops::Range;
@@ -27,6 +28,8 @@ use self::text::{Guess, Text};
 use crate::view::{Context, Measure, Painter, Response, Scroll, View, ViewEvent};
 use crate::writing::{Composed, Written};
 
+/// A sign that nobody sees, as long as a `\r`.
+const UNSEEN: &str = "\u{1}";
 /// The room beside the text, and above and below it.
 const GAP: i32 = 4;
 
@@ -418,11 +421,15 @@ impl<M> Editor<M> {
         self.moved_from_outside()
     }
 
-    /// Puts a text in the place of these bytes, which can be undone. The caret goes after it.
+    /// Puts a text in the place of these bytes, which can be undone. The caret goes after it. Its lines end as the others
+    /// do, whether that is with `\n` or `\r\n`.
     pub fn replace(&mut self, bytes: Range<usize>, new: &str) -> Response<M> {
         let start = self.text.stop_at(bytes.start);
         let end = self.text.stop_at(bytes.end.max(bytes.start));
-        self.change(start..end, new, Kind::Other);
+        // In a text whose lines all end so, each end has its `\r` when the text is read.
+        let new =
+            if self.is_dos { Cow::Owned(new.replace("\r\n", "\n")) } else { Cow::Borrowed(new) };
+        self.change(start..end, &new, Kind::Other);
         self.moved_from_outside()
     }
 
@@ -569,7 +576,8 @@ impl<M> Editor<M> {
     fn styled(&self, text: &str, cx: &Context<'_>, measure: &Measure<'_>) -> RichText {
         let size = measure.typefaces().size();
         let face = TextFace { family: self.family, bold: false, italic: false, size };
-        RichText::new(text, face, cx.theme.text_on_view)
+        // It would end a line there. Another sign that is not shown is as long.
+        RichText::new(text.replace('\r', UNSEEN), face, cx.theme.text_on_view)
     }
 
     /// The layout of a piece that starts at a byte, and notes how high it is.

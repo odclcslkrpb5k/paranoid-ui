@@ -191,7 +191,8 @@ pub enum FilmNews {
     /// changes it. Whoever draws at the size that is seen draws at this one.
     Room(Size),
     /// It came on the screen at that time, as the X server says. A compositor may take a refresh more. The next
-    /// refreshes follow at the interval, as soon as that is known.
+    /// refreshes follow at the interval, as soon as that is known. For a picture that waited for no refresh this is the
+    /// last one before it, on a real screen: it was there a little later, and nobody says when.
     Shown { buffer: Buffer, at: Time, interval: Option<Duration> },
     /// Another is there in its place, or was shown instead of it. It may be written to.
     Free(Buffer),

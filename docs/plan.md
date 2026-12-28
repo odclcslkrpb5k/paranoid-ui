@@ -144,15 +144,14 @@ In this order (owner, 2026-12-27; Chase put next on 2026-12-28). What a project 
    a fuzz target for fonts in the gate (TS-16, `tools/fuzz`).
 2. ~~An editor for text of many lines.~~ Done (2026-12-28), with finding and replacing, line numbers and colours: [editor.md](editor.md).
 3. **Chase:** a part of one application, a *forme*, in the window of another, drawn by a process of its own: [chase.md](chase.md), approved by the owner. The
-   contract waits for a run on a real screen (its step 5), and Quoin's and Mainsheet's sessions read it before anything is built on it.
+   measuring is done (its step 5), the contract comes next, and Quoin's and Mainsheet's sessions read it before anything is built on it.
 4. ~~Input methods, for Chinese and Japanese, in an `Entry` and in an `Editor`.~~ Done (2026-12-28), and in the search field of lists:
    [input-methods.md](input-methods.md). Somebody who writes them every day has yet to try it.
 5. ~~The spreadsheet's next parts: selecting cells and ranges, then editing.~~ Done (2026-12-28): [sheet.md](sheet.md). Formulas, files and undo are an
    application's.
 6. ~~Charts, and before them slanted lines with smooth edges.~~ Done (2026-12-28): [chart.md](chart.md).
-
-Without a place in it yet: **a crate for documents** beside the toolkit's (owner, 2026-12-28, by Galley's session): opening, encodings, saving in one step,
-watching and recovery. The editor does none of that. The owner says when.
+7. ~~A crate for documents beside the toolkit's: opening, encodings, saving in one step, watching and recovery.~~ Done (2026-12-28):
+   [document.md](document.md).
 
 Not in it, and missing: an accessibility interface, which nobody has asked for and which gets harder to add with each widget.
 

@@ -441,6 +441,15 @@ fn a_text_has_the_line_ends_it_came_with() {
     let mut desk = Desk::with("a\r\nb");
     desk.type_text("x\n");
     assert_eq!(desk.text(), "x\r\na\r\nb");
+    // What the application puts there gets the same ends, once.
+    desk.change(|editor| editor.replace(0..usize::MAX, "1\r\n2\n3"));
+    assert_eq!(desk.text(), "1\r\n2\r\n3");
+}
+
+#[test]
+fn a_line_end_that_only_some_lines_have_is_not_seen() {
+    assert_eq!(Desk::with("a\r\nb\nc").picture(), Desk::with("a\nb\nc").picture());
+    assert_eq!(Desk::with("a\rb").picture(), Desk::with("ab").picture());
 }
 
 #[test]

@@ -1,0 +1,360 @@
+//! A small editor: how `Editor` and `paranoid-ui-document` go together. `notes FILE` opens the file, or a new
+//! one of that name. Ctrl+S saves. Kill it with something unsaved, and it asks at the next start.
+
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+use std::sync::Arc;
+use std::thread;
+
+use paranoid_ui::{
+    App, Dialog, Editor, Family, Id, Key, Label, Options, Program, Proxy, Response, Size, UiError,
+    Version, Window, WindowId, run,
+};
+use paranoid_ui_document::{
+    Document, Encoding, FileText, Found, Kept, Left, News, Over, ReadError, Recovery, RecoveryNews,
+    SaveError, Saved, Watch, recovery_folder,
+};
+
+/// The most bytes of a file: what the editor takes.
+const MOST: usize = 64 << 20;
+
+type Failure = Box<dyn std::error::Error>;
+
+#[derive(Clone)]
+enum Message {
+    Edited,
+    Save,
+    /// Though another program changed the file. The user was asked.
+    SaveAnyway,
+    /// The version of the editor's text that was written, or not.
+    Saved(Version, Arc<Result<Saved, SaveError>>),
+    /// Another program wrote the file.
+    News(Arc<News>),
+    /// Read what that one wrote, or go on with what is here.
+    TakeTheirs(Arc<FileText>),
+    KeepMine(Arc<FileText>),
+    Recovery(Arc<RecoveryNews>),
+    Close,
+    SaveAndClose,
+    GiveUp,
+    /// The dialog is closed, and nothing more.
+    Nothing,
+}
+
+struct Notes {
+    window: WindowId,
+    editor: Id<Editor<Message>>,
+    status: Id<Label>,
+    document: Document,
+    encoding: Encoding,
+    /// What the next save replaces.
+    over: Over,
+    /// One save at a time, as each says what the next one replaces.
+    is_saving: bool,
+    closes_when_saved: bool,
+    recovery: Option<Recovery>,
+    _watch: Option<Watch>,
+}
+
+impl Notes {
+    fn say(&self, program: &mut Program<Message>, what: &str) -> Result<(), UiError> {
+        program.window(self.window).map_or(Ok(()), |ui| ui.set_text(self.status, what))
+    }
+
+    fn is_changed(&self, program: &mut Program<Message>) -> Result<bool, UiError> {
+        let Some(ui) = program.window(self.window) else { return Ok(false) };
+        Ok(ui.view(self.editor)?.is_changed())
+    }
+
+    fn save(&mut self, program: &mut Program<Message>) -> Result<(), UiError> {
+        let proxy = program.proxy();
+        // Stays until the save is through, whatever becomes of the window.
+        let keep = program.keep_alive();
+        let Some(ui) = program.window(self.window) else { return Ok(()) };
+        if self.is_saving {
+            return Ok(());
+        }
+        self.is_saving = true;
+        let editor = ui.view(self.editor)?;
+        let (version, text) = (editor.version(), editor.text());
+        let (document, encoding, over) = (self.document.clone(), self.encoding, self.over);
+        drop(thread::spawn(move || {
+            let saved = document.save(&text, encoding, over);
+            drop(proxy.send(Message::Saved(version, Arc::new(saved))));
+            drop(keep);
+        }));
+        Ok(())
+    }
+
+    fn saved(
+        &mut self,
+        program: &mut Program<Message>,
+        version: Version,
+        saved: &Result<Saved, SaveError>,
+    ) -> Result<(), UiError> {
+        self.is_saving = false;
+        let closes = std::mem::take(&mut self.closes_when_saved);
+        let saved = match saved {
+            Ok(saved) => saved,
+            Err(why @ (SaveError::Changed | SaveError::Exists)) => {
+                let text = format!("Nothing was saved: {why}.");
+                let dialog = Dialog::new(self.beside("Save"), "Save over it?", text)
+                    .button("Save anyway", Message::SaveAnyway)
+                    .default_button("Cancel", Message::Nothing);
+                return dialog.open(program).map(drop);
+            }
+            Err(why) => return self.say(program, &format!("Not saved: {why}.")),
+        };
+        self.over = Over::Version(saved.version);
+        if let Some(ui) = program.window(self.window) {
+            ui.update_view(self.editor, |editor| {
+                editor.saved(version);
+                Response::none()
+            })?;
+        }
+        // Typed while the thread was writing?
+        let is_changed = self.is_changed(program)?;
+        if let Some(recovery) = &self.recovery {
+            if is_changed { recovery.changed() } else { recovery.clear() }
+        }
+        self.say(program, if is_changed { "Changed" } else { "Saved" })?;
+        if closes && !is_changed {
+            self.close(program);
+        }
+        Ok(())
+    }
+
+    fn close(&mut self, program: &mut Program<Message>) {
+        // Nothing is left to protect.
+        if let Some(Err(why)) = self.recovery.take().map(Recovery::finish) {
+            complain(&why);
+        }
+        program.close(self.window);
+    }
+
+    fn beside(&self, title: &str) -> Window<Message> {
+        Window::new(title).follows(self.window).modal()
+    }
+
+    fn take(&mut self, program: &mut Program<Message>, text: &FileText) -> Result<(), UiError> {
+        self.encoding = text.encoding;
+        self.over = Over::Version(text.version);
+        if let Some(ui) = program.window(self.window) {
+            ui.update_view(self.editor, |editor| {
+                let set = editor.set_text(&text.text);
+                editor.saved(editor.version());
+                set
+            })?;
+        }
+        if let Some(recovery) = &self.recovery {
+            recovery.clear();
+        }
+        self.say(program, "Read again, as another program changed it")
+    }
+
+    fn news(&mut self, program: &mut Program<Message>, news: &News) -> Result<(), UiError> {
+        match news {
+            News::Changed(text) if self.is_changed(program)? => {
+                let text = Arc::new(text.clone());
+                let what = "Another program changed the file, and here is something unsaved.";
+                Dialog::new(self.beside("Changed"), "Which text?", what)
+                    .button("Read the file", Message::TakeTheirs(Arc::clone(&text)))
+                    .default_button("Keep mine", Message::KeepMine(text))
+                    .open(program)
+                    .map(drop)
+            }
+            News::Changed(text) => self.take(program, text),
+            News::Gone => {
+                self.over = Over::Nothing;
+                self.say(program, "The file is gone; saving makes it again")
+            }
+            News::Unreadable(why) => self.say(program, &format!("The file was changed: {why}")),
+        }
+    }
+
+    fn keep(&self, program: &mut Program<Message>) -> Result<(), UiError> {
+        let (Some(recovery), Some(ui)) = (&self.recovery, program.window(self.window)) else {
+            return Ok(());
+        };
+        let editor = ui.view(self.editor)?;
+        if editor.is_changed() {
+            recovery.keep(Kept {
+                path: Some(self.document.path().to_owned()),
+                encoding: self.encoding,
+                over: if let Over::Version(version) = self.over { Some(version) } else { None },
+                text: editor.text(),
+            });
+        }
+        Ok(())
+    }
+
+    fn ask_to_close(&mut self, program: &mut Program<Message>) -> Result<(), UiError> {
+        if !self.is_changed(program)? {
+            self.close(program);
+            return Ok(());
+        }
+        Dialog::new(self.beside("Close"), "Save the changes?", "They are not in the file yet.")
+            .button("Discard", Message::GiveUp)
+            .button("Cancel", Message::Nothing)
+            .default_button("Save", Message::SaveAndClose)
+            .open(program)
+            .map(drop)
+    }
+}
+
+impl App for Notes {
+    type Message = Message;
+
+    fn update(
+        &mut self,
+        program: &mut Program<Message>,
+        _from: Option<WindowId>,
+        message: Message,
+    ) -> Result<(), UiError> {
+        match message {
+            Message::Edited => {
+                let is_changed = self.is_changed(program)?;
+                if let Some(recovery) = &self.recovery {
+                    if is_changed { recovery.changed() } else { recovery.clear() }
+                }
+                self.say(program, if is_changed { "Changed" } else { "Saved" })
+            }
+            Message::Save => self.save(program),
+            Message::SaveAnyway => {
+                self.over = Over::Whatever;
+                self.save(program)
+            }
+            Message::Saved(version, saved) => self.saved(program, version, &saved),
+            Message::News(news) => self.news(program, &news),
+            Message::TakeTheirs(text) => self.take(program, &text),
+            Message::KeepMine(text) => {
+                self.over = Over::Version(text.version);
+                Ok(())
+            }
+            Message::Recovery(news) => match &*news {
+                RecoveryNews::Wanted => self.keep(program),
+                RecoveryNews::Failed(why) => self.say(program, &format!("No recovery copy: {why}")),
+            },
+            Message::Close => self.ask_to_close(program),
+            Message::SaveAndClose => {
+                self.closes_when_saved = true;
+                self.save(program)
+            }
+            Message::GiveUp => {
+                self.close(program);
+                Ok(())
+            }
+            Message::Nothing => Ok(()),
+        }
+    }
+}
+
+/// What there is to show at the start.
+struct Start {
+    document: Document,
+    text: Option<FileText>,
+    /// What an earlier run of this program did not save of the same file.
+    left: Option<Left>,
+    folder: Option<PathBuf>,
+}
+
+fn read(path: &Path) -> Result<Start, Failure> {
+    let path = std::path::absolute(path)?;
+    let (document, text) = match Document::open(&path, MOST) {
+        Ok((document, text)) => (document, Some(text)),
+        Err(ReadError::Missing) => (Document::at(&path, MOST), None),
+        Err(why) => return Err(why.into()),
+    };
+    let folder = recovery_folder("paranoid-ui-notes");
+    let found = folder.as_deref().map(|folder| Found::look(folder, MOST)).transpose()?;
+    let mut left = found.unwrap_or_default().left.into_iter();
+    // The rest is dropped, which leaves it for whoever opens those files.
+    let left = left.find(|left| left.kept.path.as_ref() == Some(&path));
+    Ok(Start { document, text, left, folder })
+}
+
+fn open(program: &mut Program<Message>, start: Start) -> Result<Notes, Failure> {
+    let Start { document, text, left, folder } = start;
+    let on_recovery =
+        |proxy: Proxy<Message>| move |news| drop(proxy.send(Message::Recovery(Arc::new(news))));
+    let (kept, recovery) = match (left, folder) {
+        (Some(left), _) => {
+            let (kept, recovery) = left.resume(on_recovery(program.proxy()))?;
+            (Some(kept), Some(recovery))
+        }
+        (None, Some(folder)) => (None, Some(Recovery::new(&folder, on_recovery(program.proxy()))?)),
+        (None, None) => (None, None),
+    };
+    let mut over = text.as_ref().map_or(Over::Nothing, |text| Over::Version(text.version));
+    let mut encoding = text.as_ref().map(|text| text.encoding).unwrap_or_default();
+    let shown = text.map(|text| text.text).unwrap_or_default();
+    let is_recovered = kept.is_some();
+    let title = document.path().display().to_string();
+    let window = Window::new(title).size(Size::new(700, 500)).on_close(Message::Close);
+    let opened = program.open(window, |ui| {
+        ui.on_key(|key, held| (held.ctrl && key == Key::Char('s')).then_some(Message::Save));
+        let editor =
+            Editor::new().family(Family::Mono).with_text(&shown).on_change(|| Message::Edited);
+        let editor = ui.add_view(ui.root(), editor, Size::new(200, 100))?;
+        let status = ui.add(ui.root(), Label::new("Saved"))?;
+        ui.focus(editor)?;
+        if let Some(kept) = &kept {
+            // Over what is in the file, so that undoing leads back to that.
+            ui.update_view(editor, |editor| editor.replace(0..usize::MAX, &kept.text))?;
+            ui.set_text(status, "This was not saved when the program stopped")?;
+        }
+        Ok((editor, status))
+    })?;
+    if let Some(kept) = kept {
+        encoding = kept.encoding;
+        // If the file has changed since, saving asks first.
+        over = kept.over.map_or(over, Over::Version);
+    }
+    let (window, (editor, status)) = opened.ok_or(UiError::Gone)?;
+    let proxy = program.proxy();
+    // Without a watch, saving still notices.
+    let watch = document.watch(move |news| drop(proxy.send(Message::News(Arc::new(news))))).ok();
+    let notes = Notes {
+        window,
+        editor,
+        status,
+        document,
+        encoding,
+        over,
+        is_saving: false,
+        closes_when_saved: false,
+        recovery,
+        _watch: watch,
+    };
+    debug_assert!(!is_recovered || notes.is_changed(program)?, "what was recovered is unsaved");
+    Ok(notes)
+}
+
+#[expect(clippy::print_stderr, reason = "a program says what went wrong")]
+fn complain(why: &dyn std::fmt::Display) {
+    eprintln!("notes: {why}");
+}
+
+fn main() -> ExitCode {
+    let Some(path) = std::env::args_os().nth(1) else {
+        complain(&"which file?");
+        return ExitCode::FAILURE;
+    };
+    let ran = read(Path::new(&path)).and_then(|start| {
+        let mut failed = None;
+        let ran = run(Options::new("paranoid-ui-notes"), |program| {
+            open(program, start).map_err(|why| {
+                failed = Some(why);
+                UiError::Gone
+            })
+        });
+        failed.map_or_else(|| ran.map_err(Failure::from), Err)
+    });
+    match ran {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(why) => {
+            complain(&why);
+            ExitCode::FAILURE
+        }
+    }
+}

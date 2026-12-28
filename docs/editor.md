@@ -70,6 +70,10 @@ of uneven lines. And a line of over 8 KiB is broken there even if lines are not 
 
 It takes 64 MiB, or what `max_bytes` says. What goes over that is left out, with a beep.
 
+## Files
+
+Reading, saving, what other programs write and a recovery file are in a crate of their own: [document.md](document.md).
+
 ## Not there yet
 
 Dragging what is selected elsewhere.

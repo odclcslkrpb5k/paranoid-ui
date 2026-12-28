@@ -6,7 +6,7 @@
 //! monitor half way: that is a change of size. With `wait` as well, pictures wait for a refresh of the screen, as a film's do.
 //!
 //! What it says of each letter is the time from the key to the picture being handed to the X server (`ready`), and to its
-//! coming on the screen by the server's word (`shown`): the median, the time that 95 of 100 stay under, and the longest.
+//! being on the screen by the server's word (`shown`; without `wait` that is when its word comes, and a compositor needs one refresh more): the median, the time that 95 of 100 stay under, and the longest.
 
 use std::fs::File;
 use std::io::{Read as _, Write as _};
@@ -284,6 +284,8 @@ impl Host {
                 }
             }
             FilmNews::Shown { buffer, at, .. } => {
+                // For what waits for no refresh it is the time of the last one.
+                let at = if has("wait") { at } else { Time::now() };
                 if let Some(begun) = self.begun.take() {
                     self.start = at.since(begun).as_millis();
                     self.under_way = None;

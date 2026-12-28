@@ -14,7 +14,7 @@ of the pinned version for the word; no dependency has been audited line by line.
 | `unicode-linebreak` | Where a line may break (UAX 14, Unicode 15) | None found |
 | `x11rb` | The X protocol without Xlib | Forbidden, as its `allow-unsafe-code` is off |
 | `x11rb-protocol` | Comes with `x11rb` | None found |
-| `rustix`, `linux-raw-sys` | `memfd`, seals, `poll`, sockets, the clock | Yes: system calls, no libc wrapper |
+| `rustix`, `linux-raw-sys` | `memfd`, seals, `poll`, sockets, the clock; for documents: swapping files, locks, attributes, `inotify` | Yes: system calls, no libc wrapper |
 
 Not used, and why:
 

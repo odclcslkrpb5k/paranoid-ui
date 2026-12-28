@@ -105,6 +105,8 @@ impl<M> Surface<M> {
 
     /// Shows each picture at once, and does not wait for a refresh of the screen. For what the user types or draws in: the
     /// answer to a key is seen a refresh sooner. Not for a film, whose pictures would come unevenly, and could be seen torn.
+    ///
+    /// `FilmNews::Shown` then has the time of the last refresh, which may be before the picture was even drawn.
     #[must_use]
     pub const fn at_once(mut self) -> Self {
         self.is_at_once = true;

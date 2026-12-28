@@ -196,11 +196,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "paranoid-ui-document"
+version = "0.1.0"
+dependencies = [
+ "proptest",
+ "rustix",
+]
+
+[[package]]
 name = "paranoid-ui-gallery"
 version = "0.1.0"
 dependencies = [
  "paranoid-dbus",
  "paranoid-ui",
+ "paranoid-ui-document",
  "x11rb",
 ]
 

@@ -3,11 +3,16 @@
 paranoid-ui 113
 paranoid-ui-base 13
 paranoid-ui-base::canvas 14
+paranoid-ui-document 11
+paranoid-ui-document::encoding 4
+paranoid-ui-document::save 10
+paranoid-ui-document::watch 5
 paranoid-ui-gallery::bin/bench 0
 paranoid-ui-gallery::bin/film 0
 paranoid-ui-gallery::bin/forme 0
 paranoid-ui-gallery::bin/frames 0
 paranoid-ui-gallery::bin/latecomer 0
+paranoid-ui-gallery::bin/notes 0
 paranoid-ui-gallery::bin/paranoid-ui-gallery 0
 paranoid-ui-gallery::window 30
 paranoid-ui-image 2
@@ -35,7 +40,7 @@ paranoid-ui::buttons 9
 paranoid-ui::chart 7
 paranoid-ui::choices 21
 paranoid-ui::drag 9
-paranoid-ui::editor 29
+paranoid-ui::editor 30
 paranoid-ui::forms 18
 paranoid-ui::hotkey 4
 paranoid-ui::launch 3

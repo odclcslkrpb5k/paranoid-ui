@@ -9,6 +9,7 @@ publish.workspace = true
 
 [dependencies]
 paranoid-ui.workspace = true
+paranoid-ui-document.workspace = true
 
 [dev-dependencies]
 paranoid-dbus.workspace = true

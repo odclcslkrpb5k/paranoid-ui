@@ -12,6 +12,7 @@ publish = false
 # Every version is an exact `=` pin (TC-3), and a member only inherits them: tools/structure.
 [workspace.dependencies]
 paranoid-ui-base = { path = "crates/base" }
+paranoid-ui-document = { path = "crates/document" }
 paranoid-ui-image = { path = "crates/image" }
 paranoid-ui-text = { path = "crates/text" }
 paranoid-ui-x11 = { path = "crates/x11" }

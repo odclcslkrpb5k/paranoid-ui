@@ -272,9 +272,9 @@ be loaded, and what fetches images left out.
 |---|---|---|---|
 | 1 | **Edit mode's groundwork:** source lines in the model, and the place kept by them at a reload | Galley | nothing |
 | 2 | The editor widget, with what section 3 asks: done | paranoid-ui | nothing |
-| 3 | The crate for documents | paranoid-ui's repository | 2 |
+| 3 | The crate for documents: [done](document.md) | paranoid-ui | 2 |
 | 4 | Edit mode in Galley | Galley | 1 to 3, and the switch from GTK (user, 2026-12-27) |
-| 5 | **Measuring,** on a virtual screen (done) and on a real desktop | Galley, paranoid-ui | the user's desktop |
+| 5 | **Measuring,** on a virtual screen and on a real desktop: done | Galley, paranoid-ui | nothing |
 | 6 | The contract, **with the order of 4.1 and what a forme may do,** read by Quoin and Mainsheet before 7 begins | paranoid-ui | 5 |
 | 7 | Galley's page as a crate, and a forme | Galley | 6 |
 | 8 | Confinement, and the program that fetches images | paranoid-ui, Galley | 7 |
@@ -303,6 +303,24 @@ text view, so Galley's page will take longer to start:
 - **For comparison:** Mainsheet shows a PDF's first page 20 to 25 ms after its start, with a helper started and locked in. Fonts and the toolkit cost time; the process and the
   lock hardly do (*Mainsheet*, known).
 - **Memory:** 6.4 MB for each forme, and its frames: 2.3 MB each at that size, 8.3 MB at 1920x1080.
+
+**Measured on the user's laptop, 2026-12-28** (*Galley's session*, both programs at 9396d65): a compositor, 60 Hz, 1920x1080, processor governor "powersave".
+Medians in ms, 90 of 100 under the number in brackets; 60 keys, 20 files, 16 sizes.
+
+| | Linked in | A thread, through `Surface` | In a process |
+|---|---|---|---|
+| A key, 900x650 | 17.8 (22.2) | 18.8 (25.9) | 19.3 (28.2) |
+| A key, 1800x940 | 16.0 (21.9) | 22.0 (26.9) | 18.1 (28.0) |
+| Another size, 900x650 | 60.0 (83.5) | 68.9 (80.1) | 61.1 (81.9) |
+| Another size, 1800x940 | 94.7 (107.2) | 96.3 (102.1) | 94.8 (106.1) |
+| The next file | 23.1 (43.4) | | 167.2 (187.0) new; 37.5 (53.9) kept ready without a file; 26.9 (36.4) used again; **24.1 (30.5) new, started ahead** |
+
+- **A process costs 1.5 to 2 ms on a key,** less than one key differs from the next. Nearly all of the time is the compositor's refresh, for every way alike. Processes hold.
+- **`at_once` is needed:** our own program (`forme`) hands a key's picture over in 1.0 ms with a process and in 0.6 without. With pictures that wait for a refresh, the median until
+  it is shown is 10.2 ms.
+- **A new process takes 167 ms there, and 38 on the virtual screen.** Why is not known. Our own program shows its first picture after about 100 ms, also without a process, so some
+  of it is the toolkit's or the fonts'. The first file that is opened has nothing before it that could start it ahead, so a host may keep one forme waiting at step 5 of 4.1.
+- **What `forme` said there of `shown` with `at_once` is void,** a median of 0 among it: the X server gives such a picture the time of the last refresh. It takes its own clock now.
 
 **Not in the first version:** formes that edit, formes within formes, dragging between forme and host, input methods, screen readers, selected text as primary
 selection, a second layer with transparency over a frame (*Capstan*: subtitles and controls), finding from the host's own box, printing,
