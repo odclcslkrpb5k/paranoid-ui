@@ -59,7 +59,7 @@ RUN cargo install --locked --root /usr/local cargo-fuzz@0.13.2 \
 
 # The standard's own tools. Read each before adopting it, and each change before moving the commit:
 # the gate wants the review in docs/tool-reviews.md (AD-7).
-ARG PARANOID_TOOLS_REV=87f6dffe3ce3f27367352ee895471eed66fe138a
+ARG PARANOID_TOOLS_REV=a728383f56cc88fcdf2ea8ecab0b9dab1fb5ba5f
 RUN cargo install --locked --root /usr/local \
       --git https://github.com/odclcslkrpb5k/paranoid-typescript --rev "$PARANOID_TOOLS_REV" \
       panic-sites prove-checks rust-checks \

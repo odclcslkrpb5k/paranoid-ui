@@ -5,6 +5,14 @@ the whole change before the pin moves. One section per commit, newest first, eac
 fields: `From:` (the commit before it, or none), `Ran:` and `Found:`. A flaw is reported to the
 standard and corrected there; the pin waits.
 
+## a728383f56cc88fcdf2ea8ecab0b9dab1fb5ba5f
+
+From: 87f6dffe3ce3f27367352ee895471eed66fe138a
+Ran: read the change under `tools/rust/*/src`, 20 lines in `panic-sites`; installed them with `cargo install --locked`; took the numbers off
+our record as the README says, and compared it with a list made anew.
+Found: a number that LLVM adds to a mangled name is left out of the list (asked for by this project: 76 of 183 lines to review were old ones
+with another number). A name that the source chose keeps its own.
+
 ## 87f6dffe3ce3f27367352ee895471eed66fe138a
 
 From: 465162c272e82bea3792550a0972091193eecafc
