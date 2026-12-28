@@ -279,6 +279,14 @@ fn only_what_the_clip_shows_is_drawn_and_it_is_the_same() {
     assert_eq!(whole.rows(Rect::of(size)), parts.rows(Rect::of(size)));
 }
 
+/// The accent is kept from the space by an invisible sign, which also makes the line go from right to left.
+#[test]
+fn a_space_hangs_out_of_its_line_whatever_has_no_width_after_it() {
+    let layout = lay_out(&rich("( \u{200f}\u{300}"), Some(3), &mut Shelf::default());
+    let bracket = layout.rects(&(0..1));
+    assert_eq!(bracket.iter().map(|rect| rect.x()).collect::<Vec<_>>(), [0]);
+}
+
 fn any_mark() -> impl Strategy<Value = Mark> {
     prop_oneof![
         Just(Mark::Bold),

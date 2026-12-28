@@ -110,7 +110,7 @@ plant_places_listed_twice() { sed -i 's/            if !places.iter().any(is_it)
 plant_path_forgets_the_way_back() { sed -i 's/        if !self.deep.starts_with(folder) {/        if self.deep != *folder {/' crates/ui/src/files.rs; }
 plant_telltale_stays() { sed -i 's/    if read.is_ok() \&\& start == HEAD_OF_TELLTALE {/    if read.is_err() \&\& start == HEAD_OF_TELLTALE {/' crates/ui/src/remembered.rs; }
 plant_path_drops_on_what_it_may_not() { sed -i 's/        self.drop_on = at.filter(|_| verdict != Verdict::No);/        self.drop_on = at.filter(|_| over.is_some());/' crates/ui/src/path_bar.rs; }
-plant_view_height_ignored() { sed -i 's/self.min.h().max(self.height)/self.min.h().min(self.height)/' crates/ui/src/host.rs; }
+plant_view_height_ignored() { sed -i 's/self.min.h().max(height)/self.min.h().min(height)/' crates/ui/src/host.rs; }
 plant_shuttle_jumps_when_taken() { sed -i 's/        let held = if before.contains(at) {/        let held = if before.contains(at) \&\& self.steps.is_some() {/' crates/ui/src/shuttle.rs; }
 plant_shuttle_torn_from_the_hand() { sed -i 's/        self.held.map_or(self.position, |held| held.position)/        self.held.map_or(self.position, |held| held.position.max(self.position))/' crates/ui/src/shuttle.rs; }
 plant_still_from_far_away() { sed -i 's/        let near = self.end.checked_div(count).unwrap_or(0);/        let near = self.end.checked_div(count.min(2)).unwrap_or(0);/' crates/ui/src/shuttle.rs; }

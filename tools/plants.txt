@@ -186,7 +186,7 @@ letters_on_whole_pixels|tests|FAIL .*letters_that_join_stand_between_pixels
 letters_turned_around|tests|FAIL .*a_name_cannot_turn_itself_around
 hebrew_begins_left|tests|FAIL .*a_paragraph_begins_where_its_language_does
 space_pushes_the_line|tests|FAIL .*the_space_that_a_line_ends_with_hangs_out_of_it
-cut_is_not_measured_again|tests|FAIL .*a_line_made_to_fit_fits
+cut_is_not_measured_again|tests|FAIL .*joined_letters_made_to_fit_fit
 fuzzer_finds_a_fault|fuzzing|panicked at fuzz_targets/text.rs
 menu_of_another_row|tests|FAIL .*a_row_asks_for_its_menu
 menu_out_of_sight|tests|FAIL .*a_row_asks_for_its_menu

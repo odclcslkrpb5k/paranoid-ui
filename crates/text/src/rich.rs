@@ -535,8 +535,12 @@ impl<F: FindFont> Setter<'_, F> {
         if run.width > 0 && self.x > 0 && self.x.saturating_add(run.width) > self.room {
             self.end_line();
         }
+        // An accent by itself takes no room, and a space before it still hangs out of the line.
+        let is_wide = run.width > 0;
         self.push(run);
-        self.solid = self.x;
+        if is_wide {
+            self.solid = self.x;
+        }
     }
 
     /// A word that no line has room for: as many characters on each as there is room for, and at least

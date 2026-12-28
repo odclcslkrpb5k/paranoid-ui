@@ -18,8 +18,8 @@ paranoid-ui-text::emoji 6
 paranoid-ui-text::fit 6
 paranoid-ui-text::font 9
 paranoid-ui-text::kerning 5
-paranoid-ui-text::line 11
-paranoid-ui-text::rich 14
+paranoid-ui-text::line 12
+paranoid-ui-text::rich 15
 paranoid-ui-x11 48
 paranoid-ui-x11::clipboard 8
 paranoid-ui-x11::drag 11

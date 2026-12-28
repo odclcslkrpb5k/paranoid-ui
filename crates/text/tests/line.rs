@@ -258,6 +258,26 @@ fn mixed() -> impl Strategy<Value = String> {
     "([a-c ().1-3-]|[\u{5d0}-\u{5d5}\u{5b7}\u{5bc}]|[\u{627}\u{628}\u{633}\u{644}\u{645}\u{64e}\u{660}-\u{663}]|[\u{915}\u{928}\u{926}\u{93f}\u{940}\u{94d}]|[\u{200b}-\u{200f}\u{202a}-\u{202e}\u{2066}-\u{2069}\u{301}]|\u{1f600}){0,40}"
 }
 
+/// The letter before a cut is the last of its word there, and may be wider than it was.
+#[test]
+fn joined_letters_made_to_fit_fit() {
+    let mut font = font(20);
+    let least = font.width("\u{2026}");
+    let long = [SALAM, SHALOM, HINDI_WORD, SALAM].join(" - ");
+    // Found by the test of any text below.
+    let mixed = "\u{1f600} \u{1f600}\u{5d0}\u{5d1}\u{1f600}\u{627}\u{301}\u{2066}";
+    let marks = "\u{938}\u{93e}\u{93f} -\u{93f}\u{64e}";
+    for text in [&*long, mixed, marks] {
+        for room in least..font.width(text) {
+            for fitted in [font.shorten(text, room).into_owned(), font.cut(text, room).into_owned()]
+            {
+                assert!(fitted.contains('\u{2026}'));
+                assert!(font.width(&fitted) <= room, "{fitted:?} in {room}");
+            }
+        }
+    }
+}
+
 proptest! {
     #[test]
     fn a_line_is_as_wide_as_its_letters(text in mixed(), at in 0..40_usize) {
