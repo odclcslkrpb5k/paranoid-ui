@@ -7,6 +7,8 @@ paranoid-ui-document 12
 paranoid-ui-document::encoding 4
 paranoid-ui-document::save 10
 paranoid-ui-document::watch 5
+paranoid-ui-forme 0
+paranoid-ui-forme::bytes 9
 paranoid-ui-gallery::bin/bench 0
 paranoid-ui-gallery::bin/film 0
 paranoid-ui-gallery::bin/forme 0

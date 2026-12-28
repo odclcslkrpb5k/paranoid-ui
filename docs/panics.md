@@ -48,6 +48,8 @@ into a buffer. One was new and was read: opening a file ends in a check of the s
 every negative one before. Where the crate cuts a recovery file in two, it is just behind an empty line that was found there. A thread that panicked in what the
 application gave it is joined, and `finish` says so.
 
+The crate for the bytes of Chase (the same day), which reads what a forme says that may have been taken over, brought no entry at all.
+
 ## What was found
 
 No line of ours was found that outside data can make panic. By kind:

@@ -1,0 +1,16 @@
+[package]
+name = "paranoid-ui-forme"
+description = "What a host and a forme say to each other, as bytes: docs/forme.md"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+[dev-dependencies]
+proptest.workspace = true
+
+[lints]
+workspace = true

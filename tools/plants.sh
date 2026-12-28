@@ -261,6 +261,11 @@ plant_other_end_of_utf16() { sed -i 's/units(MARK_BE, u16::to_be_bytes)/units(MA
 plant_line_ends_come_twice() { sed -i 's/if self.is_dos { Cow::Owned(new.replace("\\r\\n", "\\n"))/if self.is_dos { Cow::Owned(new.replace("\\r\\n", "\\r"))/' crates/ui/src/editor.rs; }
 plant_stray_line_end_is_seen() { sed -i 's/^const UNSEEN: &str = "\\u{1}";/const UNSEEN: \&str = "\\u{c}";/' crates/ui/src/editor.rs; }
 plant_emptied_file_is_told_at_once() { sed -i 's/News::Changed(text) => text.text.is_empty(),/News::Changed(text) => text.is_guess,/' crates/document/src/watch.rs; }
+plant_forme_talks_for_ever() { sed -i 's/if self.messages > MOST_MESSAGES ||/if self.messages > MOST_MESSAGES.saturating_mul(9) ||/' crates/forme/src/answer.rs; }
+plant_clipboard_set_twice() { sed -i 's/std::mem::replace(&mut self.has_copied, true)/std::mem::replace(\&mut self.has_copied, false)/' crates/forme/src/answer.rs; }
+plant_every_request_as_long_as_a_file() { sed -i 's/if length > most(kind) {/if length > most(3) {/' crates/forme/src/message.rs; }
+plant_rest_of_a_message_is_passed_over() { sed -i 's/if self.0.is_empty() { Ok(()) } else/if self.0.len() < 2 { Ok(()) } else/' crates/forme/src/parts.rs; }
+plant_heading_beside_a_state() { sed -i 's/^            \&\& !state.as_slice().is_empty()/            \&\& state.as_slice().len() > 4096/' crates/forme/src/request.rs; }
 plant_popup_keys_go_astray() { sed -i 's/let is_held = self.grab(id, Shared { mouse: true, keys: false })?;/let is_held = self.grab(id, Shared { mouse: true, keys: true })?;/' "$window"; }
 plant_window_stays_too_small() { sed -i 's/fixed.unwrap_or_else(|| now.max(min))/fixed.unwrap_or_else(|| now.max(now))/' "$window"; }
 plant_number_past_its_range() { sed -i 's/number.value = to.clamp(number.least, number.most);/number.value = to.clamp(number.least, number.most.max(9999));/' crates/ui/src/number.rs; }

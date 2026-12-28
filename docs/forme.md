@@ -1,6 +1,6 @@
 # The contract between a host and a forme
 
-**Draft 3, 2026-12-28. Mainsheet's, Quoin's and Galley's sessions have read the first, Mainsheet's and Quoin's also the second, and *their names* mark their points. Nothing is built on it before they have read this one.** What Chase is, and why, is in
+**Draft 3, 2026-12-28. Mainsheet's, Quoin's and Galley's sessions have read the first and the second, and *their names* mark their points. Nothing is built on it before they have read this one.** What Chase is, and why, is in
 [chase.md](chase.md); this is its step 6. Where the two differ, this one counts, and the last section says where that is.
 
 The first version is what Galley's page needs in one of Quoin's tabs. It is for formes that read the file themselves and are locked in, such as Galley. What programs with confined helpers
@@ -122,7 +122,7 @@ Any number of these, in any order, and then exactly one `Done`. **The host keeps
 | 2 `Status` | text | For the status line |
 | 3 `Notice` | text | Something the user should know, shown above the page until it is closed. Empty: no longer |
 | 4 `Problem` | which: `u8` | 1 not a file of mine, 2 damaged. The host shows it in its own words |
-| 5 `Actions` | list of (number: `u32`; label: text; shortcut: text; bits: `u8`) | All that it offers now. Bits: 1 can be used, 2 can be checked, 4 is checked, 8 is copying: the label is then empty, and the host writes its own (*Quoin*). Otherwise an empty label is a line between groups |
+| 5 `Actions` | list of (number: `u32`; label: text; shortcut: text; bits: `u8`) | All that it offers now. Bits: 1 can be used, 2 can be checked, 4 is checked, 8 is copying: the host then writes "Copy" itself, and behind it the label, which says what: nothing for what is selected, or "paragraph", "link address" (*Quoin, Galley*). Otherwise an empty label is a line between groups |
 | 6 `Menu` | place; list of action numbers | Opens at a right click or the menu key. Over a link the host adds "Open in a new tab" and "Copy the address" itself, as it knows the address (*Quoin*) |
 | 7 `Tip` | rectangle: 4 `i32`; text | Shown when the mouse rests there. Empty: none |
 | 8 `Pointer` | shape: `u8` | 0 arrow, 1 text, 2 link |
@@ -198,10 +198,10 @@ A deadline is a point in time and not a time for each read.
 - **`Copy` to the clipboard** is only taken in answer to Ctrl+C, Ctrl+X or an action with the bit for copying that the user chose, and once in an answer; to the primary selection only at the release after a drag, or at a double or triple click. Control characters but tab and line
   ends are left out, and line ends at the end are cut off, so that a paste into a terminal waits for Enter. Otherwise one letter typed would be enough to have a command ready for the next terminal (*Mainsheet*). **What is left:** after Ctrl+C the clipboard has what the forme says, and not what the user saw marked. The host
   cannot tell.
-- **`Want` a file beside this one:** the rules of chase.md, 4.3. Below the document's folder, or the repository's, no link is followed. And the host gives it only if it sees by its first bytes that it is a PNG, JPEG, GIF or SVG, and if no part of its name begins with a dot. An SVG is a text whose first element is `svg`; it can name
+- **`Want` a file beside this one:** the rules of chase.md, 4.3. Below the document's folder, or the repository's, no link is followed. And the host gives it only if it sees by its first bytes that it is a PNG, JPEG, GIF or SVG, and if no part of its name begins with a dot. `.` and `..` are resolved first, and `.github` is allowed, as many projects have their pictures there (*Galley*). An SVG is a text whose first element is `svg`; it can name
   other files, which our codec never reads.
 - **`Want` an image from the network** is a way out for what the forme has read, as the address can say anything. So: only addresses that were wanted **before the first answer about a file beside this one** count together, and the host asks the user once for these,
-  with the servers' names. Each that comes later is asked for by itself, with all of its address (*Mainsheet*). Before the answer and not before the file, for "there is none" tells something as well. The limits above are for the same reason. **All this counts for the file, over all formes that it has had** (*Quoin*): otherwise a forme could write what it read into its state, end itself, and the next would ask as if it had read nothing. Each address counts once, and a yes holds for the next forme too. **What is left:** a file that the user says yes for can tell those servers up to 8 KiB of what is in the file itself.
+  with the servers' names. Each that comes later is asked for by itself, with all of its address (*Mainsheet*). Before the answer and not before the file, for "there is none" tells something as well. The limits above are for the same reason. **All this counts for the file, over all formes that it has had** (*Quoin*): otherwise a forme could write what it read into its state, end itself, and the next would ask as if it had read nothing. Each address counts once. A yes holds until the file is closed: for the next forme too, and when another text of the file comes after a save. Only what is new is asked for then (*Galley*). **What is left:** a file that the user says yes for can tell those servers up to 8 KiB of what is in the file itself.
   Until the answer the forme draws a placeholder.
 - **`Want` a font:** the host asks fontconfig and answers with the file. The characters are the document's, but fontconfig is only given their numbers.
 - **`Menu`, `Tip`, `Actions`, `Notice`** are drawn by the host, outside or above the forme's room, and marked with the forme's name.
@@ -221,7 +221,7 @@ A deadline is a point in time and not a time for each read.
 
 | Crate | What | Needs |
 |---|---|---|
-| `paranoid-ui-forme` | The bytes: messages to and from them, limits, the checks. For both sides, and for programs without this toolkit | nothing |
+| `paranoid-ui-forme` (built, `crates/forme`) | The bytes: messages to and from them, limits, the checks. For both sides, and for programs without this toolkit | nothing |
 | in `paranoid-ui` | `Chase`, a widget: starts a forme, asks, shows, menus and tips, deadlines, starting again | `paranoid-ui-forme` |
 | `paranoid-ui-forme-program` | For the forme's side: a `Ui` as a forme, the slices, and what shortens texts. The only one that needs `paranoid-sandbox` and draws into one canvas made once | both, and the lock |
 
@@ -229,8 +229,9 @@ In the toolkit itself: `Buffers` in one memory file of a fixed length; `Fonts` f
 
 **No `unsafe` is needed:** `confined::start` is a safe function (*Mainsheet*, f6bd989).
 
-**For whoever writes a forme:** `panic = "unwind"` in the root manifest, and the list of what may not be used from the sandbox's `clippy.toml`: `HashMap` with its usual state, `Instant`, files, the environment. One trial does not reach every path. The toolkit's drawing side has
-none of it (looked through on 2026-12-28), but for the search for fonts, which a forme does not do.
+**For whoever writes a forme:** `panic = "unwind"` in the root manifest, and the list of what may not be used from the sandbox's `clippy.toml`: `Instant`, files, the environment. One trial does not reach every path. The toolkit's drawing side has
+none of it (looked through on 2026-12-28), but for the search for fonts, which a forme does not do. **`HashMap`** is in crates that Galley needs. It asks the system for random keys once for each thread, and then keeps them, so our crate for the forme's side makes one before the lock (*Galley* tried it with
+Mainsheet's proof). That leans on how the standard library is made: a test makes many maps after the lock, with each C library that is used. If it changes, the forme is ended, which is the safe side (*Mainsheet*).
 
 ## Measured (2026-12-28)
 

@@ -204,6 +204,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "paranoid-ui-forme"
+version = "0.1.0"
+dependencies = [
+ "proptest",
+]
+
+[[package]]
 name = "paranoid-ui-gallery"
 version = "0.1.0"
 dependencies = [

@@ -13,6 +13,7 @@ publish = false
 [workspace.dependencies]
 paranoid-ui-base = { path = "crates/base" }
 paranoid-ui-document = { path = "crates/document" }
+paranoid-ui-forme = { path = "crates/forme" }
 paranoid-ui-image = { path = "crates/image" }
 paranoid-ui-text = { path = "crates/text" }
 paranoid-ui-x11 = { path = "crates/x11" }
