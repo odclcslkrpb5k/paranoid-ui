@@ -5,6 +5,15 @@ the whole change before the pin moves. One section per commit, newest first, eac
 fields: `From:` (the commit before it, or none), `Ran:` and `Found:`. A flaw is reported to the
 standard and corrected there; the pin waits.
 
+## 87f6dffe3ce3f27367352ee895471eed66fe138a
+
+From: 465162c272e82bea3792550a0972091193eecafc
+Ran: read the whole change under `tools/rust/*/src` and the README files; installed them with `cargo install --locked`; ran
+each on this tree, and `prove-checks --applies-only` with the quick steps as before and as they are now.
+Found: no network use and no `unsafe`; what they write is where it was. `prove-checks` hands the names of changed files to the command of a
+quick step, as arguments and without a shell, each beginning with `./`. A gate that ran out of time is called that (asked for by this project). `panic-sites
+--record` marks each line it adds as unreviewed, and `--check` refuses while one is left: take the marks away after the review that docs/panics.md tells of.
+
 ## 465162c272e82bea3792550a0972091193eecafc
 
 From: 67314da9e0b0e8b22ce9fbacf269c9d4b45b3ca4

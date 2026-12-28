@@ -2,7 +2,8 @@
 # the gate gets a line here and a function in tools/plants.sh.
 ceiling-seconds: 1800
 uncounted: Cargo.lock
-quick-step: format > *.rs rustfmt.toml > cargo fmt --all --check
+quick-step: format > *.rs > rustfmt --check {changed}
+quick-step: format > rustfmt.toml > cargo fmt --all --check
 named-in: tests > *.rs
 places: frame_never_given_back > 2
 places: private_leaves_a_trace > 2
