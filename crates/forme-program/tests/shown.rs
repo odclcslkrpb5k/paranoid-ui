@@ -340,6 +340,8 @@ fn what_is_no_forme_is_shown_nothing() {
         ("ends", "echo no >&2; exit 3", "it stopped (exit status: 3)"),
         // It leaves another behind, which has its log open.
         ("child", "sleep 9 >&2 & echo no >&2; exit 3", "it stopped (exit status: 3)"),
+        // This one writes there for ever.
+        ("noise", "yes no >&2 & exit 3", "it stopped (exit status: 3)"),
     ] {
         let (folder, path) = script(name, text);
         let mut desk = Desk::new(&path);
@@ -348,7 +350,9 @@ fn what_is_no_forme_is_shown_nothing() {
         let told = desk.until(|told| matches!(told, Told::GivenUp { .. }));
         let Some(Told::GivenUp { why, log }) = told.last() else { panic!("{told:?}") };
         assert_eq!(why, says);
-        assert_eq!(log, if text.contains("echo") { "no\n" } else { "" });
+        let has_said = text.contains(">&2");
+        assert_eq!(log.starts_with("no\n"), has_said, "{log}");
+        assert!(log.len() <= 4096 && (has_said || log.is_empty()));
         assert!(begun.elapsed() < Duration::from_secs(5), "{name}: nobody waits for that");
         std::fs::remove_dir_all(&folder).unwrap();
     }

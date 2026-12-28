@@ -556,3 +556,114 @@ fn only_a_picture_of_the_file_is_a_sign_of_life() {
         desk.ui.update_view(desk.chase, look).unwrap();
     }
 }
+
+// The next three are of Mainsheet's session's second reading.
+
+/// Bytes that this program holds in memory now, and held at most.
+fn held() -> (u64, u64) {
+    let status = std::fs::read_to_string("/proc/self/status").unwrap();
+    let of = |name: &str| {
+        let line = status.lines().find(|line| line.starts_with(name)).unwrap();
+        line.split_whitespace().nth(1).unwrap().parse::<u64>().unwrap().saturating_mul(1024)
+    };
+    (of("VmRSS:"), of("VmHWM:"))
+}
+
+// Needs a process of its own: it looks at the most that was ever held.
+#[test]
+fn a_forme_cannot_fill_the_hosts_memory() {
+    let folder = std::env::temp_dir().join(format!("paranoid-memory-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let mut svg = b"<svg xmlns='http://www.w3.org/2000/svg' width='1' height='1'><!--".to_vec();
+    svg.resize(32 << 20, b' ');
+    svg.extend_from_slice(b"--></svg>");
+    std::fs::write(folder.join("a.svg"), &svg).unwrap();
+    std::fs::write(folder.join("README.md"), "text").unwrap();
+    drop(svg);
+    let beside = Beside::new(&folder.join("README.md"), None).unwrap();
+    let mut desk = Desk::new();
+    desk.ui.event(Event::PointerMoved(Point::new(20, 20)));
+    desk.until(|request| matches!(request, Request::Move { .. }));
+    let name = || What::File(Address::new("a.svg").unwrap());
+    let wants = (1..=40).map(|ask| Said::Want { ask, what: name() }).collect();
+    let told = desk.say(wants);
+    assert_eq!(told.len(), 40);
+    let (before, _) = held();
+    desk.ui
+        .update_view(desk.chase, |chase| {
+            for one in told {
+                if let Told::WantFile { ask, name } = one {
+                    chase.answer_from(ask, &beside, &name);
+                }
+            }
+            Response::none()
+        })
+        .unwrap();
+    std::thread::sleep(Duration::from_secs(3));
+    let (_, most) = held();
+    std::fs::remove_dir_all(&folder).unwrap();
+    let more = most.saturating_sub(before) >> 20;
+    assert!(more <= 512, "the host held {more} MiB more, where a file may have 256");
+}
+
+#[test]
+fn it_is_seen_which_server_a_link_leads_to() {
+    let long = "https://www.bank.example.account.login.secure.customers.portal.evil.example/";
+    assert_eq!(server(long).chars().count(), 60);
+    for (address, shown) in [
+        ("https://good.example/a/b?c#d", "good.example"),
+        ("http://good.example:8080", "good.example:8080"),
+        ("https://bank.example@evil.example/", "evil.example"),
+        ("https://a@bank.example:b@evil.example?bank.example", "evil.example"),
+        ("https://evil.example\\@bank.example/", "evil.example"),
+        ("https://evil.example#@bank.example/", "evil.example"),
+        ("mailto:a@b.example", "mailto:a@b.example"),
+        ("other.md#part", "other.md#part"),
+        ("https://x\u{202e}y/", "x\u{fffd}y"),
+    ] {
+        assert_eq!(server(address), shown, "{address}");
+    }
+    assert!(server(long).starts_with('…') && server(long).ends_with(".portal.evil.example"));
+}
+
+#[test]
+fn a_state_that_the_application_goes_to_may_be_of_another_day() {
+    let mut desk = Desk::new();
+    desk.ui
+        .update_view(desk.chase, |chase| {
+            chase.go(b"what it read yesterday");
+            Response::none()
+        })
+        .unwrap();
+    desk.until(|request| matches!(request, Request::Return { .. }));
+    let what = What::Image(Address::new("https://a.example/secret").unwrap());
+    let told = desk.say(vec![Said::Want { ask: 1, what }]);
+    let is_early = matches!(told.as_slice(), [Told::WantImage { was_early: true, .. }]);
+    assert!(!is_early, "{told:?}");
+}
+
+/// A state that its own forme said is of today.
+#[test]
+fn going_back_is_no_other_day() {
+    let mut desk = Desk::new();
+    desk.key(Key::Down, PLAIN);
+    desk.say(vec![Said::State { state: Bytes::new(*b"line 3").unwrap(), jumped: true }]);
+    let back = |chase: &mut Chase<Message>| {
+        chase.go(b"line 3");
+        assert!(!chase.wants.is_late);
+        Response::none()
+    };
+    desk.ui.update_view(desk.chase, back).unwrap();
+}
+
+#[test]
+fn marking_text_from_a_link_on_does_not_open_it() {
+    let mut desk = Desk::new();
+    desk.ui.event(Event::PointerMoved(Point::new(50, 50)));
+    desk.until(|request| matches!(request, Request::Move { .. }));
+    desk.say(vec![link(Whose::Mouse, GOOD)]);
+    pause();
+    desk.press(50);
+    desk.release(90);
+    assert_eq!(desk.say(vec![follow(GOOD)]), []);
+}

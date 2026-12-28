@@ -706,9 +706,9 @@ impl Typefaces {
     }
 
     /// A font file that has some of these characters, as fontconfig chooses. It asks another program and reads the file, so do
-    /// it on a thread.
+    /// it on a thread. `None` as well if the file has more than `most` bytes.
     #[must_use]
-    pub fn with_characters(characters: &str) -> Option<Vec<u8>> {
+    pub fn with_characters(characters: &str, most: usize) -> Option<Vec<u8>> {
         let codes: Vec<_> = characters.chars().map(|c| format!("{:x}", u32::from(c))).collect();
         let choices = choices(&{
             let child = fc_match(&format!(":charset={}", codes.join(" ")));
@@ -717,7 +717,7 @@ impl Typefaces {
         });
         let is_right = |choice: &&Choice| characters.chars().any(|c| choice.has(c));
         let choice = choices.iter().find(is_right).filter(|choice| is_file(&choice.path))?;
-        read(&choice.path).ok()
+        read_most(&choice.path, most.min(MAX_FONT_BYTES)).ok().filter(|data| data.len() <= most)
     }
 
     /// The files again, for the text of SVG drawings.
@@ -954,7 +954,12 @@ fn choices(answer: &str) -> Vec<Choice> {
 
 /// Reads a whole font file, or as much of it as shows that it is too large.
 pub(crate) fn read(path: &Path) -> std::io::Result<Vec<u8>> {
-    let limit = u64::try_from(MAX_FONT_BYTES).unwrap_or(u64::MAX).saturating_add(1);
+    read_most(path, MAX_FONT_BYTES)
+}
+
+/// At most one byte more than this.
+fn read_most(path: &Path, most: usize) -> std::io::Result<Vec<u8>> {
+    let limit = u64::try_from(most).unwrap_or(u64::MAX).saturating_add(1);
     let mut data = Vec::new();
     File::open(path)?.take(limit).read_to_end(&mut data)?;
     Ok(data)

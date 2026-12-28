@@ -7,7 +7,6 @@ use std::os::fd::OwnedFd;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
-use paranoid_ui::ImageFile;
 use rustix::fs::{CWD, Mode, OFlags, ResolveFlags};
 
 /// The most bytes of a picture.
@@ -49,7 +48,13 @@ impl Beside {
     /// thread; `Chase::answer_from` does.
     #[must_use]
     pub fn read(&self, name: &str) -> Option<Vec<u8>> {
-        let path = self.path(name)?;
+        self.read_most(name, MOST)
+    }
+
+    /// The same for a picture of at most so many bytes. With none left nothing is opened.
+    pub(crate) fn read_most(&self, name: &str, most: usize) -> Option<Vec<u8>> {
+        let most = most.min(MOST);
+        let path = self.path(name).filter(|_| most > 0)?;
         // Without waiting for the other end of a pipe, and without any way but this one if the kernel is too old for it.
         let flags = OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOCTTY | OFlags::NONBLOCK;
         let how = ResolveFlags::BENEATH | ResolveFlags::NO_SYMLINKS | ResolveFlags::NO_MAGICLINKS;
@@ -58,11 +63,11 @@ impl Beside {
         if !file.metadata().ok()?.is_file() {
             return None;
         }
-        let limit = u64::try_from(MOST).ok()?.saturating_add(1);
+        let limit = u64::try_from(most).ok()?.saturating_add(1);
         let mut bytes = Vec::new();
         file.take(limit).read_to_end(&mut bytes).ok()?;
         // By what was read, and not by another look at the file.
-        (bytes.len() <= MOST && ImageFile::new(&bytes).is_ok()).then_some(bytes)
+        (bytes.len() <= most && is_picture(&bytes)).then_some(bytes)
     }
 
     /// The path below the folder, worked out in the text alone.
@@ -93,6 +98,48 @@ impl Beside {
     }
 }
 
+/// Whether this begins as a PNG, JPEG, GIF or SVG does. No more is looked at: this program is not locked in, and the forme, which
+/// is, reads the picture itself.
+fn is_picture(bytes: &[u8]) -> bool {
+    const BEGINNINGS: [&[u8]; 4] = [b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff", b"GIF87a", b"GIF89a"];
+    BEGINNINGS.iter().any(|beginning| bytes.starts_with(beginning)) || is_svg(bytes)
+}
+
+/// Whether the first element is `svg`, after what may come before it.
+fn is_svg(bytes: &[u8]) -> bool {
+    let mut rest = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes);
+    loop {
+        rest = rest.trim_ascii_start();
+        let after = if let Some(comment) = rest.strip_prefix(b"<!--") {
+            after(comment, b"-->")
+        } else if let Some(instruction) = rest.strip_prefix(b"<?") {
+            after(instruction, b"?>")
+        } else if let Some(kind) = rest.strip_prefix(b"<!DOCTYPE") {
+            // It may have declarations of its own in brackets, which have `>` in them.
+            let end = kind.iter().position(|byte| matches!(byte, b'>' | b'['));
+            match end.and_then(|end| kind.split_at_checked(end)) {
+                Some((_, own @ [b'[', ..])) => after(own, b"]").and_then(|own| after(own, b">")),
+                Some((_, own)) => after(own, b">"),
+                None => None,
+            }
+        } else {
+            let name = rest.strip_prefix(b"<svg").and_then(<[u8]>::first);
+            return name
+                .is_some_and(|next| next.is_ascii_whitespace() || matches!(next, b'>' | b'/'));
+        };
+        match after {
+            Some(after) => rest = after,
+            None => return false,
+        }
+    }
+}
+
+/// What comes after the first of these.
+fn after<'a>(bytes: &'a [u8], end: &[u8]) -> Option<&'a [u8]> {
+    let place = bytes.windows(end.len()).position(|part| part == end)?;
+    bytes.get(place.saturating_add(end.len())..)
+}
+
 /// Without the `%20` of an address. `None` if that is no text.
 fn without_escapes(name: &str) -> Option<String> {
     let mut parts = name.split('%');
@@ -117,6 +164,39 @@ mod tests {
     use super::*;
 
     const SVG: &[u8] = b"<svg xmlns='http://www.w3.org/2000/svg' width='1' height='1'/>";
+
+    #[test]
+    fn a_picture_is_known_by_its_beginning() {
+        let good: [&[u8]; 9] = [
+            b"\x89PNG\r\n\x1a\nrest",
+            b"\xff\xd8\xff\xe0",
+            b"GIF89a",
+            b"<svg/>",
+            b"\xef\xbb\xbf \n<svg viewBox=''>",
+            b"<?xml version='1.0'?><!-- a > b --><svg>",
+            b"<!DOCTYPE svg PUBLIC \"-//W3C//DTD SVG 1.1//EN\"><svg>",
+            b"<!DOCTYPE svg [<!ENTITY a \"b\">]>\n<svg\t>",
+            b"<!-- one --><!-- two --><svg>",
+        ];
+        for bytes in good {
+            assert!(is_picture(bytes), "{}", String::from_utf8_lossy(bytes));
+        }
+        let bad: [&[u8]; 10] = [
+            b"",
+            b"\x89PN",
+            b"password <svg>",
+            b"<html><svg>",
+            b"<svgs>",
+            b"<svg",
+            b"<!-- <svg>",
+            b"<?xml <svg>",
+            b"<!DOCTYPE [<svg>",
+            b"<!DOCTYPE",
+        ];
+        for bytes in bad {
+            assert!(!is_picture(bytes), "{}", String::from_utf8_lossy(bytes));
+        }
+    }
 
     #[test]
     fn only_pictures_below_the_folder_are_given() {
@@ -188,6 +268,10 @@ mod tests {
         for name in bad {
             assert_eq!(beside.read(name), None, "{name}");
         }
+        // No more than there is room for, and with none not a look.
+        assert!(beside.read_most("a.svg", SVG.len()).is_some());
+        assert_eq!(beside.read_most("a.svg", SVG.len() - 1), None);
+        assert_eq!(beside.read_most("a.svg", 0), None);
         // Without a repository the file's own folder is all there is.
         let beside = Beside::new(&file, None).unwrap();
         assert!(beside.read("a.svg").is_some() && beside.read("a b/c.svg").is_some());

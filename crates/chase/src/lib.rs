@@ -19,10 +19,11 @@
 mod beside;
 mod chase;
 mod ends;
+mod finder;
 mod line;
 mod queue;
 
 pub use beside::Beside;
-pub use chase::{Chase, ChaseNews, Formes, Program, Shown, Told};
+pub use chase::{Chase, ChaseNews, Formes, Program, Shown, Told, server};
 pub use line::End;
 pub use paranoid_ui_forme::{Action, Problem, Where};

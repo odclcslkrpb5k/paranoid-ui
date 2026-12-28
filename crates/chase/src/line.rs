@@ -439,6 +439,10 @@ impl Running {
         let until = Instant::now().checked_add(Duration::from_millis(500));
         while let Some(log) = &self.log {
             let left = until.map(|until| until.saturating_duration_since(Instant::now()));
+            // Also while there is more: somebody may write for ever.
+            if left.is_none_or(|left| left.is_zero()) {
+                break;
+            }
             let left = left.and_then(|left| Timespec::try_from(left).ok());
             match poll(&mut [PollFd::new(log, PollFlags::IN)], left.as_ref()) {
                 Ok(0) | Err(_) => break,

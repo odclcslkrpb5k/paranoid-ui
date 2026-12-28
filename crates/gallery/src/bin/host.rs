@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use paranoid_ui::{App, Id, Label, Options, Program, Size, UiError, Window, WindowId, run};
-use paranoid_ui_chase::{Beside, Chase, ChaseNews, Formes, Program as Forme, Shown, Told};
+use paranoid_ui_chase::{Beside, Chase, ChaseNews, Formes, Program as Forme, Shown, Told, server};
 use paranoid_ui_document::{Document, News, Watch};
 
 /// The most bytes of a file.
@@ -69,7 +69,10 @@ impl Host {
                 return Ok(());
             }
             Told::Status(text) | Told::Notice(text) => text,
-            Told::Link(link) => link.unwrap_or_default(),
+            // Whose it is comes first, whole.
+            Told::Link(link) => {
+                link.map_or_else(String::new, |link| format!("{} - {link}", server(&link)))
+            }
             Told::Follow { address, .. } => format!("You clicked {address}"),
             Told::Restarted { why, .. } => format!("Started again: {why}"),
             Told::Problem(_)

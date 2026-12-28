@@ -291,6 +291,10 @@ plant_empty_page_is_a_sign_of_life() { sed -i 's/patch.is_some() \&\& (has_file 
 plant_closed_view_waits_for_its_process() { sed -i 's/if let Some(line) = held.1.take() {/if let (false, Some(line)) = (held.0, held.1.take()) {/' crates/chase/src/line.rs; }
 plant_link_beside_is_followed() { sed -i 's/ResolveFlags::BENEATH | ResolveFlags::NO_SYMLINKS | ResolveFlags::NO_MAGICLINKS/ResolveFlags::BENEATH | ResolveFlags::NO_XDEV | ResolveFlags::NO_MAGICLINKS/' crates/chase/src/beside.rs; }
 plant_hidden_names_beside_are_given() { sed -i 's/is_fine = !path.is_empty() \&\& !path.iter().skip(is_way).any(is_hidden);/is_fine = !path.is_empty() \&\& !path.iter().skip(is_way).all(is_hidden);/' crates/chase/src/beside.rs; }
+plant_host_reads_without_end() { sed -i 's/find(allowance.left())/find(allowance.left().max(1 << 30))/' crates/chase/src/finder.rs; }
+plant_login_name_looks_like_a_server() { sed -i 's/server.rsplit(.@.).next()/server.split(\x27@\x27).next()/' crates/chase/src/chase.rs; }
+plant_state_gone_to_is_of_today() { sed -i 's/self.wants.is_late |= !self.states.iter().any(|said| said == state);/self.wants.is_late |= self.states.iter().any(|said| said == state);/' crates/chase/src/chase.rs; }
+plant_marking_text_opens_a_link() { sed -i 's/filter(|_| !is_right \&\& far <= STILL)/filter(|_| !is_right || far <= STILL)/' crates/chase/src/chase.rs; }
 plant_popup_keys_go_astray() { sed -i 's/let is_held = self.grab(id, Shared { mouse: true, keys: false })?;/let is_held = self.grab(id, Shared { mouse: true, keys: true })?;/' "$window"; }
 plant_window_stays_too_small() { sed -i 's/fixed.unwrap_or_else(|| now.max(min))/fixed.unwrap_or_else(|| now.max(now))/' "$window"; }
 plant_number_past_its_range() { sed -i 's/number.value = to.clamp(number.least, number.most);/number.value = to.clamp(number.least, number.most.max(9999));/' crates/ui/src/number.rs; }

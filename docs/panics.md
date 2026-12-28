@@ -58,6 +58,9 @@ The host's side (the same day) is generic over its program's messages, as the fo
 the kernel's clock, maps checking themselves, and a list from which is removed what was found in it just before. No new kind. No text or number of a forme's reaches one: all of them were checked or bounded
 when they were read.
 
+The thread that reads for formes (the same day) brought 183 marked lines. 76 are old ones whose names end in a number of the compiler's, which had changed. The others are the start of a thread,
+its channel, and reading into a buffer. `server` and `after` look at a stranger's text: what is listed for them is the standard library's searching for fixed patterns, none of them empty, in valid text. No new kind.
+
 ## What was found
 
 No line of ours was found that outside data can make panic. By kind:

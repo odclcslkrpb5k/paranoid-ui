@@ -1,5 +1,6 @@
 //! The widget, and what a forme may have done for it. Each thing that it asks for has a rule here (docs/forme.md, "Who decides").
 
+use std::collections::VecDeque;
 use std::fmt;
 use std::io;
 use std::os::fd::OwnedFd;
@@ -23,6 +24,7 @@ use paranoid_ui_forme::{
 
 use crate::beside::Beside;
 use crate::ends::{Ends, Life};
+use crate::finder::{Allowance, Finder};
 use crate::line::{End, Heard, Patch, Start, Stop, serve};
 use crate::queue::{Allowed, Press, Queue};
 
@@ -141,7 +143,7 @@ pub enum Told {
         state: Vec<u8>,
         jumped: bool,
     },
-    /// The link to be shown now, in a place that nothing of the forme's looks like. The server's name must be in sight.
+    /// The link to be shown now, in a place that nothing of the forme's looks like. The server's name must be in sight: `server` has it.
     Link(Option<String>),
     /// The user clicked the link that was shown. Judge the address before anything is opened.
     Follow {
@@ -242,16 +244,28 @@ impl Drop for Forme {
 }
 
 /// What is counted for one file, over all the formes that it has.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 struct Wants {
     /// For this text of it.
     files: usize,
-    granted: usize,
+    allowance: Allowance,
     /// For the file.
     images: Vec<String>,
     is_late: bool,
     /// Those that the application or a thread still answers, and whether they are for files.
     open: Vec<(u32, bool)>,
+}
+
+impl Default for Wants {
+    fn default() -> Self {
+        Self {
+            files: 0,
+            allowance: Allowance::new(MOST_GRANTED),
+            images: Vec::new(),
+            is_late: false,
+            open: Vec::new(),
+        }
+    }
 }
 
 impl Wants {
@@ -277,6 +291,9 @@ pub struct Chase<M> {
     file: Option<Shown>,
     /// Another text of the file was not told yet.
     wants: Wants,
+    finder: Finder,
+    /// What this file's formes have said of where the user is, the last of it.
+    states: VecDeque<Vec<u8>>,
     look: Option<Look>,
     room: Size,
     picture: Option<Canvas>,
@@ -331,6 +348,25 @@ fn plain(text: &str) -> String {
 /// The same for what is shown in one line.
 fn line(text: &str) -> String {
     plain(text).replace('\n', "\u{fffd}")
+}
+
+/// Which server an address leads to, in at most 60 characters, for a place where the user looks before they open it. The end of a server's name is what
+/// tells whose it is, so a long one loses its beginning. An address without a server is shown from its start.
+#[must_use]
+pub fn server(address: &str) -> String {
+    const SHOWN: usize = 60;
+    let Some((_, rest)) = address.split_once("://") else {
+        return Text::<SHOWN>::cut(&line(address)).as_str().to_owned();
+    };
+    // A browser takes a backslash for a slash.
+    let server = rest.split(['/', '?', '#', '\\']).next().unwrap_or_default();
+    // What stands before the `@` is a name to log in with, and can look like a server.
+    let server = line(server.rsplit('@').next().unwrap_or_default());
+    let over = server.chars().count().saturating_sub(SHOWN);
+    if over == 0 {
+        return server;
+    }
+    std::iter::once('…').chain(server.chars().skip(over.saturating_add(1))).collect()
 }
 
 /// What may go on a clipboard: no signs that do something in a terminal, and no line end at the end.
@@ -445,6 +481,8 @@ impl<M: Send + 'static> Chase<M> {
             started: Instant::now(),
             file: None,
             wants: Wants::default(),
+            finder: Finder::default(),
+            states: VecDeque::new(),
             look: None,
             room: Size::default(),
             picture: None,
@@ -487,6 +525,7 @@ impl<M: Send + 'static> Chase<M> {
             self.prepare(formes, program);
         }
         (self.wants, self.ends) = (Wants::of(&file), Ends::default());
+        self.states.clear();
         self.file = Some(file);
         self.tell_file();
         self.pump();
@@ -498,7 +537,7 @@ impl<M: Send + 'static> Chase<M> {
         if let Some(file) = &mut self.file {
             file.contents = contents;
             file.place.clear();
-            (self.wants.files, self.wants.granted) = (0, 0);
+            (self.wants.files, self.wants.allowance) = (0, Allowance::new(MOST_GRANTED));
             if self.forme.is_none() {
                 return self.retry();
             }
@@ -541,11 +580,13 @@ impl<M: Send + 'static> Chase<M> {
     /// Reads a file beside the shown one, on a thread, and answers `Told::WantFile` with it. See `Beside` for which it gives.
     pub fn answer_from(&mut self, ask: u32, beside: &Beside, name: &str) {
         let (beside, name) = (beside.clone(), name.to_owned());
-        self.find(ask, move || beside.read(&name));
+        self.find(ask, move |most| beside.read_most(&name, most));
     }
 
     /// Goes to a state of this file, as `Told::State` had it.
     pub fn go(&mut self, state: &[u8]) {
+        // One that its formes have not said since it was opened is of another day, and may hold what was read then.
+        self.wants.is_late |= !self.states.iter().any(|said| said == state);
         if let Some(state) = Bytes::new(state) {
             self.ask(Request::Return { state }, Allowed::default());
         }
@@ -553,18 +594,16 @@ impl<M: Send + 'static> Chase<M> {
 
     /// Answers what the forme wanted. `None`: there is none, or it is not allowed; which of these is not told.
     pub fn answer(&mut self, ask: u32, bytes: Option<Vec<u8>>) {
+        let bytes = bytes.filter(|bytes| self.wants.allowance.take(bytes.len()));
+        self.grant(ask, bytes);
+    }
+
+    /// Passes on what was counted already.
+    fn grant(&mut self, ask: u32, bytes: Option<Vec<u8>>) {
         let Some(place) = self.wants.open.iter().position(|open| open.0 == ask) else { return };
         let (_, is_file) = self.wants.open.swap_remove(place);
         // From now on it knows something of what lies there, and could tell that in an address.
         self.wants.is_late |= is_file;
-        let bytes = bytes.filter(|bytes| {
-            let all = self.wants.granted.saturating_add(bytes.len());
-            let has_room = all <= MOST_GRANTED;
-            if has_room {
-                self.wants.granted = all;
-            }
-            has_room
-        });
         let granted = bytes.and_then(Bytes::new).map_or(Granted::None, Granted::Here);
         self.queue.push(Request::Answer { ask, bytes: granted }, Allowed::default());
         self.pump();
@@ -597,6 +636,7 @@ impl<M: Send + 'static> Chase<M> {
     fn start(&mut self) {
         let (Some(formes), Some(program)) = (&self.formes, &self.program) else { return };
         self.number = self.number.saturating_add(1);
+        self.finder.set_current(self.number);
         let start = Start {
             program: program.path.clone(),
             fonts: Arc::clone(&formes.fonts),
@@ -707,7 +747,7 @@ impl<M: Send + 'static> Chase<M> {
                 }
             }
             News::Found(ask, bytes) => {
-                self.answer(ask, Arc::unwrap_or_clone(bytes));
+                self.grant(ask, Arc::unwrap_or_clone(bytes));
                 Response::none()
             }
             News::Act(number, may_copy) => {
@@ -830,7 +870,13 @@ impl<M: Send + 'static> Chase<M> {
                 response
             }
             Said::State { state, jumped } => {
+                /// How many of them are known again when the user goes back.
+                const STATES: usize = 256;
                 let state = state.into_vec();
+                if self.states.len() >= STATES {
+                    self.states.pop_front();
+                }
+                self.states.push_back(state.clone());
                 if let Some(file) = &mut self.file {
                     file.state.clone_from(&state);
                 }
@@ -906,7 +952,7 @@ impl<M: Send + 'static> Chase<M> {
                 });
                 if has_room && count <= limits::FONTS {
                     let characters = characters.as_str().to_owned();
-                    self.find(ask, move || Typefaces::with_characters(&characters));
+                    self.find(ask, move |most| Typefaces::with_characters(&characters, most));
                     return response;
                 }
                 None
@@ -921,21 +967,17 @@ impl<M: Send + 'static> Chase<M> {
         }
     }
 
-    /// Has a thread find what was asked for.
-    fn find(&self, ask: u32, find: impl FnOnce() -> Option<Vec<u8>> + Send + 'static) {
+    /// Has the thread find what was asked for, within what may still be granted.
+    fn find(&self, ask: u32, find: impl FnOnce(usize) -> Option<Vec<u8>> + Send + 'static) {
         let (wrap, send, forme) = (Arc::clone(&self.wrap), Arc::clone(&self.send), self.number);
-        let work = move || {
-            let found = Arc::new(find());
-            send(wrap(ChaseNews { forme, what: News::Found(ask, found) }))
+        let tell = move |found| {
+            send(wrap(ChaseNews { forme, what: News::Found(ask, Arc::new(found)) }));
         };
-        // Without a thread there is no answer. A forme can live with that.
-        drop(thread::Builder::new().name("found".to_owned()).spawn(work));
+        self.finder.find(forme, self.wants.allowance.clone(), find, tell);
     }
 
     /// With the link that the user saw when they opened it.
     fn menu(&self, numbers: &[u32], link: Option<String>) -> Menu<M> {
-        /// How much of an address is shown. The server comes first in it.
-        const SHOWN: usize = 60;
         let news = |what| (self.wrap)(ChaseNews { forme: self.number, what });
         let mut menu = Menu::new();
         // Whose words these are.
@@ -945,8 +987,7 @@ impl<M: Send + 'static> Chase<M> {
             menu = menu.separator();
         }
         if let Some(address) = link {
-            let shown = Text::<SHOWN>::cut(&line(&address));
-            let shown = MenuItem::new(shown.as_str(), news(News::Act(0, false)));
+            let shown = MenuItem::new(server(&address), news(News::Act(0, false)));
             menu = menu
                 .item(shown.enabled(false))
                 .item(MenuItem::new("Open in a new tab", news(News::Open(address.clone()))))
@@ -1180,7 +1221,8 @@ impl<M: Send + 'static> Chase<M> {
         let is_right = button == Button::Right;
         Allowed {
             may_select: button == Button::Left && (count > 1 || far > STILL),
-            link: link.clone().filter(|_| !is_right),
+            // Whoever marks text from a link on does not mean to open it.
+            link: link.clone().filter(|_| !is_right && far <= STILL),
             may_open_menu: is_right,
             menu_link: link.filter(|_| is_right),
             ..Allowed::default()
