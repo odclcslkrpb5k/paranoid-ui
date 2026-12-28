@@ -21,9 +21,10 @@ use paranoid_ui_forme::{
     fonts_to_bytes, limits,
 };
 
+use crate::beside::Beside;
 use crate::ends::{Ends, Life};
-use crate::line::{End, Heard, Patch, Start, serve};
-use crate::queue::Queue;
+use crate::line::{End, Heard, Patch, Start, Stop, serve};
+use crate::queue::{Allowed, Press, Queue};
 
 /// How long a link must have been shown before a click opens it.
 const SHOWN_FOR: Duration = Duration::from_millis(300);
@@ -184,9 +185,10 @@ pub struct ChaseNews {
 #[derive(Clone)]
 enum News {
     Heard(Arc<Mutex<Option<Heard>>>),
-    Font(u32, Arc<Option<Vec<u8>>>),
-    /// Chosen from a menu.
-    Act(u32),
+    /// What a thread has found for it.
+    Found(u32, Arc<Option<Vec<u8>>>),
+    /// Chosen from a menu, and whether that said that it copies.
+    Act(u32, bool),
     Open(String),
     CopyAddress(String),
 }
@@ -199,17 +201,6 @@ impl fmt::Debug for ChaseNews {
 
 type Wrap<M> = Arc<dyn Fn(ChaseNews) -> M + Send + Sync>;
 type Hand<M> = Arc<dyn Fn(M) -> bool + Send + Sync>;
-
-/// What the answer to the request that is under way may do.
-#[derive(Debug, Default)]
-struct Asked {
-    key: Option<(Key, Modifiers)>,
-    /// The link that it may follow.
-    link: Option<String>,
-    may_copy: bool,
-    may_select: bool,
-    is_file: bool,
-}
 
 /// A link of the mouse or of the keyboard.
 #[derive(Debug, Default)]
@@ -231,13 +222,23 @@ impl Link {
 struct Forme {
     requests: Sender<Request>,
     began: Instant,
-    under_way: Option<Asked>,
+    under_way: Option<Allowed>,
     /// It has been told of a file, and has answered that.
     has_file: bool,
     is_open: bool,
     had_picture: bool,
     /// It was given a state with the file.
     had_state: bool,
+    /// How many fonts it wanted.
+    fonts: usize,
+    stop: Arc<Stop>,
+}
+
+/// Its thread may be waiting for it.
+impl Drop for Forme {
+    fn drop(&mut self) {
+        self.stop.stop();
+    }
 }
 
 /// What is counted for one file, over all the formes that it has.
@@ -249,9 +250,15 @@ struct Wants {
     /// For the file.
     images: Vec<String>,
     is_late: bool,
-    fonts: usize,
     /// Those that the application or a thread still answers, and whether they are for files.
     open: Vec<(u32, bool)>,
+}
+
+impl Wants {
+    fn of(file: &Shown) -> Self {
+        // A state may hold what was read beside the file at another time.
+        Self { is_late: !file.state.is_empty(), ..Self::default() }
+    }
 }
 
 /// Shows a file by a forme.
@@ -279,8 +286,8 @@ pub struct Chase<M> {
     shape: Pointer,
     mouse_link: Link,
     key_link: Link,
-    /// The link that was under the mouse when the button went down, and where that was.
-    pressed: Option<(Point, u8, Option<String>)>,
+    /// The button that is down.
+    pressed: Option<Press>,
     has_keyboard: bool,
     /// When the user last did something here.
     used: Instant,
@@ -298,10 +305,32 @@ impl<M> fmt::Debug for Chase<M> {
 fn plain(text: &str) -> String {
     let is_hidden = |c: char| {
         c.is_control() && c != '\n'
-            || matches!(c, '\u{ad}' | '\u{61c}' | '\u{200b}' | '\u{200e}' | '\u{200f}' | '\u{feff}')
-            || matches!(c, '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}')
+            || matches!(
+                c,
+                '\u{ad}'
+                    | '\u{61c}'
+                    | '\u{115f}'
+                    | '\u{1160}'
+                    | '\u{180e}'
+                    | '\u{200b}'
+                    | '\u{200e}'
+                    | '\u{200f}'
+                    | '\u{3164}'
+                    | '\u{feff}'
+                    | '\u{ffa0}'
+            )
+            || matches!(
+                c,
+                '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{fff9}'..='\u{fffb}'
+                    | '\u{e0000}'..='\u{e007f}'
+            )
     };
     text.chars().map(|c| if is_hidden(c) { '\u{fffd}' } else { c }).collect()
+}
+
+/// The same for what is shown in one line.
+fn line(text: &str) -> String {
+    plain(text).replace('\n', "\u{fffd}")
 }
 
 /// What may go on a clipboard: no signs that do something in a terminal, and no line end at the end.
@@ -457,7 +486,7 @@ impl<M: Send + 'static> Chase<M> {
         if !is_ready {
             self.prepare(formes, program);
         }
-        (self.wants, self.ends) = (Wants::default(), Ends::default());
+        (self.wants, self.ends) = (Wants::of(&file), Ends::default());
         self.file = Some(file);
         self.tell_file();
         self.pump();
@@ -497,15 +526,28 @@ impl<M: Send + 'static> Chase<M> {
 
     /// Does what the forme offered under this number.
     pub fn act(&mut self, number: u32) {
-        if self.actions.iter().any(|action| action.number == number && action.is_usable) {
-            self.ask(Request::Action { number });
+        let is_it = |action: &&Action| action.number == number && action.is_usable;
+        if let Some(action) = self.actions.iter().find(is_it) {
+            self.choose(number, action.copies);
         }
+    }
+
+    /// The user chose this, and was told whether it copies.
+    fn choose(&mut self, number: u32, may_copy: bool) {
+        let allowed = Allowed { may_copy, may_open_menu: true, ..Allowed::default() };
+        self.ask(Request::Action { number }, allowed);
+    }
+
+    /// Reads a file beside the shown one, on a thread, and answers `Told::WantFile` with it. See `Beside` for which it gives.
+    pub fn answer_from(&mut self, ask: u32, beside: &Beside, name: &str) {
+        let (beside, name) = (beside.clone(), name.to_owned());
+        self.find(ask, move || beside.read(&name));
     }
 
     /// Goes to a state of this file, as `Told::State` had it.
     pub fn go(&mut self, state: &[u8]) {
         if let Some(state) = Bytes::new(state) {
-            self.ask(Request::Return { state });
+            self.ask(Request::Return { state }, Allowed::default());
         }
     }
 
@@ -524,7 +566,7 @@ impl<M: Send + 'static> Chase<M> {
             has_room
         });
         let granted = bytes.and_then(Bytes::new).map_or(Granted::None, Granted::Here);
-        self.queue.push(Request::Answer { ask, bytes: granted });
+        self.queue.push(Request::Answer { ask, bytes: granted }, Allowed::default());
         self.pump();
     }
 
@@ -540,14 +582,14 @@ impl<M: Send + 'static> Chase<M> {
     }
 
     /// Something that the user did.
-    fn ask(&mut self, request: Request) -> bool {
+    fn ask(&mut self, request: Request, allowed: Allowed) -> bool {
         self.used = Instant::now();
         self.ends.used();
         // What is done before the file is there was meant for something else.
         if !self.forme.as_ref().is_some_and(|forme| forme.is_open) {
             return false;
         }
-        let has_room = self.queue.push(request);
+        let has_room = self.queue.push(request, allowed);
         self.pump();
         has_room
     }
@@ -562,7 +604,9 @@ impl<M: Send + 'static> Chase<M> {
             heap: HEAP,
             seconds: SECONDS,
             refresh: formes.refresh,
+            stop: Arc::default(),
         };
+        let stop = Arc::clone(&start.stop);
         let (requests, taken) = channel();
         let (wrap, send, forme) = (Arc::clone(&self.wrap), Arc::clone(&self.send), self.number);
         let tell = move |heard| {
@@ -582,9 +626,11 @@ impl<M: Send + 'static> Chase<M> {
             is_open: false,
             had_picture: false,
             had_state: false,
+            fonts: 0,
+            stop,
         });
         if let Some(look) = self.look.clone() {
-            self.queue.push(Request::Look { look });
+            self.queue.push(Request::Look { look }, Allowed::default());
             self.tell_room();
         }
     }
@@ -592,7 +638,7 @@ impl<M: Send + 'static> Chase<M> {
     fn tell_room(&mut self) {
         let side = |side: i32| Side::new(u32::try_from(side).ok()?);
         if let (Some(width), Some(height)) = (side(self.room.w()), side(self.room.h())) {
-            self.queue.push(Request::Room { width, height });
+            self.queue.push(Request::Room { width, height }, Allowed::default());
         }
     }
 
@@ -607,15 +653,17 @@ impl<M: Send + 'static> Chase<M> {
         };
         (forme.has_file, forme.had_state) = (true, is_anew);
         let place = if is_anew { "" } else { &file.place };
-        self.queue.push(Request::File {
+        let request = Request::File {
             name: Text::cut(&file.name),
             media: Text::cut(&file.media),
             place: Address::new(place).unwrap_or_default(),
             state: Bytes::new(file.state.as_slice()).unwrap_or_default(),
             contents,
-        });
+        };
+        self.queue.push(request, Allowed { is_file: true, ..Allowed::default() });
         let has_keyboard = self.has_keyboard;
-        self.queue.push(Request::Focus { has_keyboard, is_window_active: has_keyboard });
+        let focus = Request::Focus { has_keyboard, is_window_active: has_keyboard };
+        self.queue.push(focus, Allowed::default());
     }
 
     /// Asks what waits, if the forme has answered all before it.
@@ -624,51 +672,12 @@ impl<M: Send + 'static> Chase<M> {
         if forme.under_way.is_some() || self.is_hidden {
             return;
         }
-        let Some(request) = self.queue.pop() else { return };
-        let mut asked = Asked::default();
-        match &request {
-            Request::File { .. } => asked.is_file = true,
-            Request::Key { key: which, held, .. } => {
-                let Held { shift, ctrl, alt, logo } = *held;
-                let is_copying = ctrl
-                    && !alt
-                    && matches!(which, paranoid_ui_forme::Key::Char('c' | 'C' | 'x' | 'X'));
-                asked.may_copy = is_copying;
-                if *which == paranoid_ui_forme::Key::Enter {
-                    asked.link = self.key_link.seen();
-                }
-                asked.key = Some((back(*which), Modifiers { shift, ctrl, alt, logo }));
-            }
-            Request::Release { place, button: Button::Left | Button::Middle } => {
-                if let Some((from, count, link)) = self.pressed.take() {
-                    let far = from.x.abs_diff(place.x).max(from.y.abs_diff(place.y));
-                    asked.may_select = count > 1 || far > 2;
-                    asked.link = link;
-                }
-            }
-            Request::Action { number } => {
-                let is_it = |action: &&Action| action.number == *number;
-                asked.may_copy =
-                    self.actions.iter().find(is_it).is_some_and(|action| action.copies);
-            }
-            Request::Return { state } => {
-                // From here on it is there, also if it ends now. Not sooner: what was asked before says its own.
-                if let Some(file) = &mut self.file {
-                    state.as_slice().clone_into(&mut file.state);
-                }
-            }
-            Request::Release { button: Button::Right, .. }
-            | Request::Look { .. }
-            | Request::Room { .. }
-            | Request::Press { .. }
-            | Request::Move { .. }
-            | Request::Leave {}
-            | Request::Wheel { .. }
-            | Request::Focus { .. }
-            | Request::Wake {}
-            | Request::Answer { .. } => {}
+        let Some((request, allowed)) = self.queue.pop() else { return };
+        if let (Request::Return { state }, Some(file)) = (&request, &mut self.file) {
+            // From here on it is there, also if it ends now. Not sooner: what was asked before says its own.
+            state.as_slice().clone_into(&mut file.state);
         }
-        forme.under_way = Some(asked);
+        forme.under_way = Some(allowed);
         // If the thread has gone, its last word is on its way.
         drop(forme.requests.send(request));
     }
@@ -693,16 +702,16 @@ impl<M: Send + 'static> Chase<M> {
                     Some(Heard::Answer { said, done, patch, wake, is_working }) => {
                         self.answered(said, &done, patch, wake, is_working)
                     }
-                    Some(Heard::Ended(end, log)) => self.ended(&end, log),
+                    Some(Heard::Ended(end, log)) => self.ended(&end, &log),
                     None => Response::none(),
                 }
             }
-            News::Font(ask, bytes) => {
+            News::Found(ask, bytes) => {
                 self.answer(ask, Arc::unwrap_or_clone(bytes));
                 Response::none()
             }
-            News::Act(number) => {
-                self.act(number);
+            News::Act(number, may_copy) => {
+                self.choose(number, may_copy);
                 Response::none()
             }
             News::Open(address) => {
@@ -721,12 +730,15 @@ impl<M: Send + 'static> Chase<M> {
         is_working: bool,
     ) -> Response<M> {
         let mut response = Response::none();
-        let asked = self.forme.as_mut().and_then(|forme| {
-            forme.had_picture |= patch.is_some();
-            forme.under_way.take()
+        let allowed = self.forme.as_mut().and_then(|forme| {
+            let allowed = forme.under_way.take();
+            // The empty page before there is a file is no sign of life.
+            let has_file = allowed.as_ref().is_some_and(|allowed| allowed.is_file);
+            forme.had_picture |= patch.is_some() && (has_file || forme.is_open);
+            allowed
         });
-        let asked = asked.unwrap_or_default();
-        if asked.is_file
+        let mut allowed = allowed.unwrap_or_default();
+        if allowed.is_file
             && let Some(forme) = &mut self.forme
         {
             forme.is_open = true;
@@ -736,9 +748,9 @@ impl<M: Send + 'static> Chase<M> {
             response = self.put(&patch, response);
         }
         for one in said {
-            response = self.said(one, &asked, response);
+            response = self.said(one, &mut allowed, response);
         }
-        if let Some((key, held)) = asked.key
+        if let Some((key, held)) = allowed.key
             && !done.used
             // The user may be elsewhere by now.
             && self.has_keyboard
@@ -781,23 +793,27 @@ impl<M: Send + 'static> Chase<M> {
     }
 
     /// One thing that a forme says, with what the request allows it.
-    fn said(&mut self, said: Said, asked: &Asked, response: Response<M>) -> Response<M> {
+    fn said(&mut self, said: Said, allowed: &mut Allowed, response: Response<M>) -> Response<M> {
         match said {
-            Said::Title { text } => self.told(response, Told::Title(plain(text.as_str()))),
-            Said::Status { text } => self.told(response, Told::Status(plain(text.as_str()))),
+            Said::Title { text } => self.told(response, Told::Title(line(text.as_str()))),
+            Said::Status { text } => self.told(response, Told::Status(line(text.as_str()))),
             Said::Notice { text } => self.told(response, Told::Notice(plain(text.as_str()))),
             Said::Problem { which } => self.told(response, Told::Problem(which)),
             Said::Actions { actions } => {
                 let actions = actions.as_slice().iter().map(|action| Action {
-                    label: Text::cut(&plain(action.label.as_str())),
-                    shortcut: Text::cut(&plain(action.shortcut.as_str())),
+                    label: Text::cut(&line(action.label.as_str())),
+                    shortcut: Text::cut(&line(action.shortcut.as_str())),
                     ..action.clone()
                 });
                 self.actions = actions.collect();
                 self.told(response, Told::Actions(self.actions.clone()))
             }
             Said::Menu { place, actions } => {
-                let menu = self.menu(actions.as_slice());
+                // It takes the keyboard, so only the user opens one.
+                if !std::mem::take(&mut allowed.may_open_menu) {
+                    return response;
+                }
+                let menu = self.menu(actions.as_slice(), allowed.menu_link.take());
                 response.menu(Rect::new(place.x, place.y, 1, 1), menu)
             }
             Said::Tip { area, text } => {
@@ -823,15 +839,15 @@ impl<M: Send + 'static> Chase<M> {
             Said::Copy { to, text } => {
                 let text = for_clipboard(text.as_str());
                 match to {
-                    Board::Clipboard if asked.may_copy => response.copy(Offer::new().text(text)),
-                    Board::Primary if asked.may_select => response.offer_selected_text(text),
+                    Board::Clipboard if allowed.may_copy => response.copy(Offer::new().text(text)),
+                    Board::Primary if allowed.may_select => response.offer_selected_text(text),
                     Board::Clipboard | Board::Primary => response,
                 }
             }
-            Said::Follow { address, place } => match &asked.link {
-                // What the user saw, and nothing else.
+            // What the user saw, and nothing else, and once.
+            Said::Follow { address, place } => match allowed.link.take() {
                 Some(link) if link == address.as_str() => {
-                    self.told(response, Told::Follow { address: link.clone(), place })
+                    self.told(response, Told::Follow { address: link, place })
                 }
                 Some(_) | None => response,
             },
@@ -844,7 +860,7 @@ impl<M: Send + 'static> Chase<M> {
             Said::Working { .. } => response,
             Said::Link { whose, address } => {
                 let address = Some(address.as_str().to_owned()).filter(|link| !link.is_empty());
-                let shown = address.as_deref().map(plain);
+                let shown = address.as_deref().map(line);
                 let link = Link { address, since: Some(Instant::now()) };
                 match whose {
                     Whose::Mouse => self.mouse_link = link,
@@ -884,9 +900,13 @@ impl<M: Send + 'static> Chase<M> {
                 })
             }
             What::Font(characters) => {
-                self.wants.fonts = self.wants.fonts.saturating_add(1);
-                if has_room && self.wants.fonts <= limits::FONTS {
-                    self.find_font(ask, characters.as_str().to_owned());
+                let count = self.forme.as_mut().map_or(usize::MAX, |forme| {
+                    forme.fonts = forme.fonts.saturating_add(1);
+                    forme.fonts
+                });
+                if has_room && count <= limits::FONTS {
+                    let characters = characters.as_str().to_owned();
+                    self.find(ask, move || Typefaces::with_characters(&characters));
                     return response;
                 }
                 None
@@ -901,27 +921,34 @@ impl<M: Send + 'static> Chase<M> {
         }
     }
 
-    fn find_font(&self, ask: u32, characters: String) {
+    /// Has a thread find what was asked for.
+    fn find(&self, ask: u32, find: impl FnOnce() -> Option<Vec<u8>> + Send + 'static) {
         let (wrap, send, forme) = (Arc::clone(&self.wrap), Arc::clone(&self.send), self.number);
-        let find = move || {
-            let font = Arc::new(Typefaces::with_characters(&characters));
-            send(wrap(ChaseNews { forme, what: News::Font(ask, font) }))
+        let work = move || {
+            let found = Arc::new(find());
+            send(wrap(ChaseNews { forme, what: News::Found(ask, found) }))
         };
-        // If there is no thread, those characters stay boxes.
-        drop(thread::Builder::new().name("font".to_owned()).spawn(find));
+        // Without a thread there is no answer. A forme can live with that.
+        drop(thread::Builder::new().name("found".to_owned()).spawn(work));
     }
 
-    fn menu(&self, numbers: &[u32]) -> Menu<M> {
+    /// With the link that the user saw when they opened it.
+    fn menu(&self, numbers: &[u32], link: Option<String>) -> Menu<M> {
+        /// How much of an address is shown. The server comes first in it.
+        const SHOWN: usize = 60;
         let news = |what| (self.wrap)(ChaseNews { forme: self.number, what });
         let mut menu = Menu::new();
         // Whose words these are.
         if let Some(program) = &self.program {
-            menu =
-                menu.item(MenuItem::new(program.name.clone(), news(News::Act(0))).enabled(false));
+            let name = MenuItem::new(program.name.clone(), news(News::Act(0, false)));
+            menu = menu.item(name.enabled(false));
             menu = menu.separator();
         }
-        if let Some(address) = self.mouse_link.address.clone() {
+        if let Some(address) = link {
+            let shown = Text::<SHOWN>::cut(&line(&address));
+            let shown = MenuItem::new(shown.as_str(), news(News::Act(0, false)));
             menu = menu
+                .item(shown.enabled(false))
                 .item(MenuItem::new("Open in a new tab", news(News::Open(address.clone()))))
                 .item(MenuItem::new("Copy the address", news(News::CopyAddress(address))))
                 .separator();
@@ -940,7 +967,7 @@ impl<M: Send + 'static> Chase<M> {
                 (true, what) => format!("Copy: {what}"),
                 (false, label) => label.to_owned(),
             };
-            let mut item = MenuItem::new(label, news(News::Act(*number)))
+            let mut item = MenuItem::new(label, news(News::Act(*number, action.copies)))
                 .shortcut(action.shortcut.as_str())
                 .enabled(action.is_usable);
             if let Some(is_on) = action.check {
@@ -951,7 +978,7 @@ impl<M: Send + 'static> Chase<M> {
         menu
     }
 
-    fn ended(&mut self, end: &End, log: String) -> Response<M> {
+    fn ended(&mut self, end: &End, log: &str) -> Response<M> {
         let Some(forme) = self.forme.take() else { return Response::none() };
         let is_going_on = self.ends.ended(Life {
             at: self.started.elapsed(),
@@ -967,7 +994,7 @@ impl<M: Send + 'static> Chase<M> {
             file.state.clear();
         }
         (self.mouse_link, self.key_link, self.pressed) = (Link::default(), Link::default(), None);
-        let why = end.to_string();
+        let (why, log) = (end.to_string(), plain(log));
         let is_for_nothing = matches!(end, End::NotStarted(_) | End::NotLocked);
         if is_going_on && !is_for_nothing {
             self.start();
@@ -980,29 +1007,6 @@ impl<M: Send + 'static> Chase<M> {
     }
 }
 
-/// The key again as the toolkit has it.
-const fn back(key: paranoid_ui_forme::Key) -> Key {
-    use paranoid_ui_forme::Key as Said;
-    match key {
-        Said::Char(c) => Key::Char(c),
-        Said::Tab => Key::Tab,
-        Said::Enter => Key::Enter,
-        Said::Escape => Key::Escape,
-        Said::Backspace => Key::Backspace,
-        Said::Delete => Key::Delete,
-        Said::Left => Key::Left,
-        Said::Right => Key::Right,
-        Said::Up => Key::Up,
-        Said::Down => Key::Down,
-        Said::Home => Key::Home,
-        Said::End => Key::End,
-        Said::PageUp => Key::PageUp,
-        Said::PageDown => Key::PageDown,
-        Said::Menu => Key::Menu,
-        Said::F(number) => Key::F(number),
-    }
-}
-
 impl<M: Send + 'static> View<M> for Chase<M> {
     fn layout(&mut self, cx: &Context<'_>, text: &mut Measure<'_>) -> Response<M> {
         let look = look(cx.theme, &text.typefaces());
@@ -1012,7 +1016,7 @@ impl<M: Send + 'static> View<M> for Chase<M> {
         self.room = cx.size;
         if is_other_look {
             self.look = Some(look.clone());
-            self.queue.push(Request::Look { look });
+            self.queue.push(Request::Look { look }, Allowed::default());
         }
         if is_other_look || is_other_room {
             self.tell_room();
@@ -1037,34 +1041,58 @@ impl<M: Send + 'static> View<M> for Chase<M> {
                     return Response::unused();
                 };
                 let request = Request::Key { key: said, held: held(how), repeats: cx.is_repeat };
-                if self.ask(request) { Response::none() } else { Response::unused() }
+                let opens_menu = which == Key::Menu || which == Key::F(10) && how.shift;
+                let link = self.key_link.seen();
+                let is_enter = which == Key::Enter && !cx.is_repeat;
+                let allowed = Allowed {
+                    key: Some((which, how)),
+                    // One that is held would open it again and again.
+                    link: link.clone().filter(|_| is_enter),
+                    may_copy: how.ctrl
+                        && !how.alt
+                        && matches!(which, Key::Char('c' | 'C' | 'x' | 'X')),
+                    may_open_menu: opens_menu,
+                    menu_link: link.filter(|_| opens_menu),
+                    ..Allowed::default()
+                };
+                if self.ask(request, allowed) { Response::none() } else { Response::unused() }
             }
             ViewEvent::Pressed { .. } if self.failed.is_some() => self.retry(),
             ViewEvent::Pressed { at, button: which, held: how, count } => {
                 let Some(button) = button(which) else { return Response::unused() };
-                self.pressed = Some((at, count, self.mouse_link.seen()));
-                self.ask(Request::Press { place: place(at), button, held: held(how), count });
+                let link = self.mouse_link.seen();
+                let is_right = button == Button::Right;
+                let allowed = Allowed {
+                    may_open_menu: is_right,
+                    menu_link: link.clone().filter(|_| is_right),
+                    ..Allowed::default()
+                };
+                self.pressed = Some(Press { at, count, link });
+                let request = Request::Press { place: place(at), button, held: held(how), count };
+                self.ask(request, allowed);
                 Response::none()
             }
             ViewEvent::Released { at, button: which } => {
                 if let Some(button) = button(which) {
-                    self.ask(Request::Release { place: place(at), button });
+                    let allowed = self.released(at, button);
+                    self.ask(Request::Release { place: place(at), button }, allowed);
                 }
                 Response::none()
             }
             ViewEvent::Moved { at, .. } => {
-                self.ask(Request::Move { place: place(at) });
+                self.ask(Request::Move { place: place(at) }, Allowed::default());
                 Response::none()
             }
             ViewEvent::Hover(at) => {
                 let hover = |at| Request::Move { place: place(at) };
-                self.ask(at.map_or(Request::Leave {}, hover));
+                self.ask(at.map_or(Request::Leave {}, hover), Allowed::default());
                 Response::none()
             }
             // No release follows, and a forme must not wait for one.
             ViewEvent::Cancelled => {
                 if self.pressed.take().is_some() {
-                    self.ask(Request::Release { place: at_pointer, button: Button::Left });
+                    let release = Request::Release { place: at_pointer, button: Button::Left };
+                    self.ask(release, Allowed::default());
                 }
                 Response::none()
             }
@@ -1078,12 +1106,13 @@ impl<M: Send + 'static> View<M> for Chase<M> {
             }
             ViewEvent::Focus(has_keyboard) => {
                 self.has_keyboard = has_keyboard;
-                self.ask(Request::Focus { has_keyboard, is_window_active: has_keyboard });
+                let focus = Request::Focus { has_keyboard, is_window_active: has_keyboard };
+                self.ask(focus, Allowed::default());
                 Response::none()
             }
             ViewEvent::Timer(_) => {
                 if self.queue.is_empty() && self.forme.is_some() {
-                    self.queue.push(Request::Wake {});
+                    self.queue.push(Request::Wake {}, Allowed::default());
                     self.pump();
                 }
                 Response::none()
@@ -1136,7 +1165,26 @@ impl<M: Send + 'static> View<M> for Chase<M> {
 
 impl<M: Send + 'static> Chase<M> {
     fn wheel(&mut self, place: Place, (across, down): (i32, i32), how: Modifiers) {
-        self.ask(Request::Wheel { place, across, down, held: held(how), fingers: false });
+        let request = Request::Wheel { place, across, down, held: held(how), fingers: false };
+        self.ask(request, Allowed::default());
+    }
+
+    /// What the end of a press allows.
+    fn released(&mut self, at: Point, button: Button) -> Allowed {
+        /// How far the mouse may have moved, in pixels, to be still a click.
+        const STILL: u32 = 2;
+        let Some(Press { at: from, count, link }) = self.pressed.take() else {
+            return Allowed::default();
+        };
+        let far = from.x.abs_diff(at.x).max(from.y.abs_diff(at.y));
+        let is_right = button == Button::Right;
+        Allowed {
+            may_select: button == Button::Left && (count > 1 || far > STILL),
+            link: link.clone().filter(|_| !is_right),
+            may_open_menu: is_right,
+            menu_link: link.filter(|_| is_right),
+            ..Allowed::default()
+        }
     }
 }
 

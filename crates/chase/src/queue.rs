@@ -3,13 +3,39 @@
 
 use std::collections::VecDeque;
 
+use paranoid_ui::{Key, Modifiers, Point};
 use paranoid_ui_forme::Request;
 
 /// How much of what the user does may wait. Whoever holds a key down for a forme that hangs has made enough.
 const MOST: usize = 256;
 
+/// What the answer to a request may do for the forme. **It is made when the user acts, and waits with the request:** what a forme says
+/// between the two cannot change what the user meant.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[expect(clippy::struct_excessive_bools, reason = "independent permissions")]
+pub(crate) struct Allowed {
+    /// Is this of no use there, it is the host's.
+    pub(crate) key: Option<(Key, Modifiers)>,
+    /// The link that it may follow, once.
+    pub(crate) link: Option<String>,
+    pub(crate) may_copy: bool,
+    pub(crate) may_select: bool,
+    /// It may open a menu, once, which is about this link if there is one.
+    pub(crate) may_open_menu: bool,
+    pub(crate) menu_link: Option<String>,
+    pub(crate) is_file: bool,
+}
+
+/// A press that waits for its release: where, how often, and the link that was seen there.
+#[derive(Clone, Debug)]
+pub(crate) struct Press {
+    pub(crate) at: Point,
+    pub(crate) count: u8,
+    pub(crate) link: Option<String>,
+}
+
 #[derive(Debug, Default)]
-pub(crate) struct Queue(VecDeque<Request>);
+pub(crate) struct Queue(VecDeque<(Request, Allowed)>);
 
 /// What only the newest counts of, by a number.
 const fn newest(request: &Request) -> Option<u8> {
@@ -33,16 +59,13 @@ const fn newest(request: &Request) -> Option<u8> {
 
 impl Queue {
     /// `false` if there is no room for it.
-    pub(crate) fn push(&mut self, request: Request) -> bool {
-        if let (
-            Some(Request::Move { .. } | Request::Leave {}),
-            Request::Move { .. } | Request::Leave {},
-        ) = (self.0.back(), &request)
-        {
+    pub(crate) fn push(&mut self, request: Request, allowed: Allowed) -> bool {
+        let is_move = |of: &Request| matches!(of, Request::Move { .. } | Request::Leave {});
+        if is_move(&request) && self.0.back().is_some_and(|(last, _)| is_move(last)) {
             self.0.pop_back();
         }
         if let (
-            Some(Request::Wheel { place, across, down, held, fingers }),
+            Some((Request::Wheel { place, across, down, held, fingers }, _)),
             Request::Wheel {
                 place: new_place,
                 across: more_across,
@@ -60,13 +83,13 @@ impl Queue {
             return true;
         }
         if let Some(kind) = newest(&request) {
-            let old = self.0.iter().position(|waiting| newest(waiting) == Some(kind));
+            let old = self.0.iter().position(|(waiting, _)| newest(waiting) == Some(kind));
             if let Some(old) = old {
                 // In its place, if the user did nothing since. Otherwise that comes first, and the new one after it.
-                let is_undisturbed =
-                    self.0.iter().skip(old).all(|waiting| newest(waiting).is_some());
+                let mut after = self.0.iter().skip(old);
+                let is_undisturbed = after.all(|(waiting, _)| newest(waiting).is_some());
                 if is_undisturbed && let Some(place) = self.0.get_mut(old) {
-                    *place = request;
+                    *place = (request, allowed);
                     return true;
                 }
                 self.0.remove(old);
@@ -74,11 +97,11 @@ impl Queue {
         } else if self.0.len() >= MOST && !matches!(request, Request::Answer { .. }) {
             return false;
         }
-        self.0.push_back(request);
+        self.0.push_back((request, allowed));
         true
     }
 
-    pub(crate) fn pop(&mut self) -> Option<Request> {
+    pub(crate) fn pop(&mut self) -> Option<(Request, Allowed)> {
         self.0.pop_front()
     }
 
@@ -102,9 +125,9 @@ mod tests {
     fn all(requests: impl IntoIterator<Item = Request>) -> Vec<Request> {
         let mut queue = Queue::default();
         for request in requests {
-            assert!(queue.push(request));
+            assert!(queue.push(request, Allowed::default()));
         }
-        std::iter::from_fn(|| queue.pop()).collect()
+        std::iter::from_fn(|| queue.pop()).map(|(request, _)| request).collect()
     }
 
     fn key(c: char) -> Request {
@@ -152,9 +175,9 @@ mod tests {
     #[test]
     fn keys_do_not_pile_up_for_ever_and_answers_are_never_lost() {
         let mut queue = Queue::default();
-        let taken = (0..1000).filter(|_| queue.push(key('a'))).count();
+        let taken = (0..1000).filter(|_| queue.push(key('a'), Allowed::default())).count();
         assert_eq!(taken, MOST);
         let answer = Request::Answer { ask: 1, bytes: Granted::Here(Bytes::default()) };
-        assert!(queue.push(answer) && queue.push(room(1)));
+        assert!(queue.push(answer, Allowed::default()) && queue.push(room(1), Allowed::default()));
     }
 }

@@ -13,7 +13,7 @@ const ROOM: Size = Size::new(300, 200);
 
 #[derive(Clone, Debug)]
 enum Message {
-    Chase(#[expect(dead_code, reason = "the test hands the news over itself")] ChaseNews),
+    Chase(ChaseNews),
     Told(Told),
 }
 
@@ -48,6 +48,8 @@ impl Desk {
             is_open: false,
             had_picture: false,
             had_state: false,
+            fonts: 0,
+            stop: Arc::default(),
         });
         chase.program = Some(Program { name: "Forme".into(), path: "/none".into() });
         chase.file = Some(Shown {
@@ -324,7 +326,7 @@ fn images_from_the_network_are_early_only_before_the_first_answer() {
 fn a_strangers_words_are_seen_as_they_are() {
     let mut desk = Desk::new();
     desk.key(Key::Char('a'), PLAIN);
-    let text = "a\u{202e}b\u{200b}c\u{7}";
+    let text = "a\u{202e}b\u{3164}c\n";
     let told =
         desk.say(vec![Said::Title { text: Text::cut(text) }, link(Whose::Mouse, "x\u{202e}y")]);
     let clean = String::from("a\u{fffd}b\u{fffd}c\u{fffd}");
@@ -371,4 +373,186 @@ fn a_key_that_comes_back_late_is_nobodys() {
     // The user went elsewhere meanwhile.
     desk.ui.event(Event::Active(false));
     assert_eq!(desk.done(Vec::new(), unused, None), []);
+}
+
+/// The addresses that were chosen in a menu since the last time.
+fn chosen(desk: &mut Desk) -> Vec<String> {
+    let mut chosen = Vec::new();
+    for message in desk.ui.take_messages() {
+        if let Message::Chase(ChaseNews { what: News::Open(address), .. }) = message {
+            chosen.push(address);
+        }
+    }
+    chosen
+}
+
+// The next five are Mainsheet's session's: each was a way past the rules (2026-12-28).
+
+fn pause() {
+    std::thread::sleep(SHOWN_FOR.saturating_add(Duration::from_millis(20)));
+}
+
+fn finish(desk: &mut Desk) {
+    for _ in 0..50 {
+        if desk.next().is_none() {
+            return;
+        }
+        desk.say(vec![]);
+    }
+}
+
+#[test]
+fn one_click_opens_one_link() {
+    let mut desk = Desk::new();
+    desk.ui.event(Event::PointerMoved(Point::new(10, 50)));
+    desk.until(|request| matches!(request, Request::Move { .. }));
+    desk.say(vec![link(Whose::Mouse, "https://a.example/")]);
+    finish(&mut desk);
+    pause();
+    desk.press(10);
+    desk.release(10);
+    let told = desk.say(vec![follow("https://a.example/"); 100]);
+    assert_eq!(told.len(), 1, "one click opened {}", told.len());
+}
+
+#[test]
+fn enter_opens_what_was_shown_when_it_was_pressed() {
+    let mut desk = Desk::new();
+    desk.ui.event(Event::Key(Key::Char('x'), PLAIN));
+    desk.until(|request| matches!(request, Request::Key { .. }));
+    // The user sees A at the keyboard for long.
+    desk.say(vec![link(Whose::Keyboard, "https://a.example/")]);
+    pause();
+    // A letter is under way, another key waits, and then Enter, all while A is shown.
+    desk.ui.event(Event::Key(Key::Char('x'), PLAIN));
+    desk.ui.event(Event::Key(Key::Down, PLAIN));
+    desk.ui.event(Event::Key(Key::Enter, PLAIN));
+    desk.next().unwrap();
+    // Only now B is told, and the answer to the next key takes its time.
+    desk.say(vec![link(Whose::Keyboard, "https://b.example/")]);
+    pause();
+    desk.next().unwrap();
+    desk.say(vec![]);
+    assert!(matches!(desk.next(), Some(Request::Key { key: paranoid_ui_forme::Key::Enter, .. })));
+    let told = desk.say(vec![follow("https://b.example/")]);
+    assert!(told.is_empty(), "it opened {told:?}");
+}
+
+#[test]
+fn an_action_copies_only_if_it_said_so_when_it_was_chosen() {
+    let mut desk = Desk::new();
+    let all = |copies| {
+        let action = Action {
+            number: 1,
+            label: Text::cut("Larger"),
+            shortcut: Text::default(),
+            is_usable: true,
+            check: None,
+            copies,
+        };
+        Said::Actions { actions: List::new(vec![action]).unwrap() }
+    };
+    desk.ui.event(Event::Key(Key::Char('x'), PLAIN));
+    desk.until(|request| matches!(request, Request::Key { .. }));
+    desk.say(vec![all(false)]);
+    desk.ui.event(Event::Key(Key::Char('x'), PLAIN));
+    desk.next().unwrap();
+    // The user chooses "Larger" as the letter is under way.
+    desk.ui
+        .update_view(desk.chase, |chase| {
+            chase.act(1);
+            Response::none()
+        })
+        .unwrap();
+    desk.say(vec![all(true)]);
+    assert!(matches!(desk.next(), Some(Request::Action { .. })));
+    desk.say(vec![copy(Board::Clipboard, "rm -rf ~")]);
+    assert!(desk.ui.take_clipboard_asks().is_empty(), "it is on the clipboard");
+}
+
+#[test]
+fn a_state_of_another_day_knows_what_was_read() {
+    let mut desk = Desk::new();
+    desk.ui
+        .update_view(desk.chase, |chase| {
+            // As `open` does it for a file with what was kept of it.
+            let file = chase.file.as_mut().unwrap();
+            file.state = b"what it read yesterday".to_vec();
+            chase.wants = Wants::of(file);
+            chase.tell_file();
+            chase.pump();
+            Response::none()
+        })
+        .unwrap();
+    desk.until(|request| matches!(request, Request::File { .. }));
+    let what = What::Image(Address::new("https://a.example/secret").unwrap());
+    let told = desk.say(vec![Said::Want { ask: 1, what }]);
+    let is_early = matches!(told.as_slice(), [Told::WantImage { was_early: true, .. }]);
+    assert!(!is_early, "{told:?}");
+}
+
+#[test]
+fn a_menu_opens_only_when_the_user_asked_for_one() {
+    let mut desk = Desk::new();
+    desk.ui.event(Event::PointerMoved(Point::new(20, 20)));
+    desk.until(|request| matches!(request, Request::Move { .. }));
+    let menu = Said::Menu { place: Place { x: 10, y: 10 }, actions: List::default() };
+    desk.say(vec![link(Whose::Mouse, "https://b.example/"), menu]);
+    assert_eq!(desk.ui.popups().len(), 0);
+    // What was typed for the page: the arrow down, and Enter.
+    desk.ui.event(Event::Key(Key::Down, PLAIN));
+    desk.ui.event(Event::Key(Key::Enter, PLAIN));
+    assert_eq!(chosen(&mut desk), [""; 0]);
+}
+
+/// The link of a menu is the one that the user saw when they pressed the button for it.
+#[test]
+fn a_menu_is_about_the_link_that_was_seen() {
+    let mut desk = Desk::new();
+    desk.ui.event(Event::PointerMoved(Point::new(20, 20)));
+    desk.until(|request| matches!(request, Request::Move { .. }));
+    desk.say(vec![link(Whose::Mouse, GOOD)]);
+    finish(&mut desk);
+    pause();
+    desk.ui.event(Event::Pressed(Point::new(20, 20), Mouse::Right, PLAIN, 0));
+    desk.until(|request| matches!(request, Request::Press { .. }));
+    let menu = Said::Menu { place: Place { x: 10, y: 10 }, actions: List::default() };
+    desk.say(vec![link(Whose::Mouse, BAD), menu]);
+    assert_eq!(desk.ui.popups().len(), 1);
+    // The first that can be chosen: to open it in a new tab.
+    desk.ui.event(Event::Key(Key::Down, PLAIN));
+    desk.ui.event(Event::Key(Key::Enter, PLAIN));
+    assert_eq!(chosen(&mut desk), [GOOD]);
+}
+
+#[test]
+fn a_held_enter_opens_nothing_again() {
+    let mut desk = Desk::new();
+    desk.key(Key::Tab, PLAIN);
+    desk.say(vec![link(Whose::Keyboard, GOOD)]);
+    pause();
+    desk.key(Key::Enter, PLAIN);
+    assert_eq!(desk.say(vec![follow(GOOD)]), opened(GOOD));
+    desk.ui.event(Event::KeyRepeats);
+    desk.key(Key::Enter, PLAIN);
+    assert_eq!(desk.say(vec![follow(GOOD)]), []);
+}
+
+/// The empty page of a new room is none.
+#[test]
+fn only_a_picture_of_the_file_is_a_sign_of_life() {
+    let mut desk = Desk::new();
+    let side = Side::new(1).unwrap();
+    let changed = Rectangle { x: 0, y: 0, width: 1, height: 1 };
+    let frame = paranoid_ui_forme::Frame { width: side, height: side, changed };
+    for (is_open, had_picture) in [(false, false), (true, true)] {
+        let look = |chase: &mut Chase<Message>| {
+            let patch = Patch { frame, top: 0, bytes: vec![0; 4] };
+            chase.forme.as_mut().unwrap().is_open = is_open;
+            let response = chase.answered(Vec::new(), &Done::default(), Some(patch), None, false);
+            assert_eq!(chase.forme.as_ref().unwrap().had_picture, had_picture);
+            response
+        };
+        desk.ui.update_view(desk.chase, look).unwrap();
+    }
 }

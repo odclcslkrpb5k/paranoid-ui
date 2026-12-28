@@ -10,6 +10,8 @@ const WHILE: Duration = Duration::from_secs(60);
 /// One that lived so long and then used up what it had was no trouble, if that does not happen again and again.
 const LONG: Duration = Duration::from_secs(60);
 const SPARED: usize = 3;
+/// How many while the user does nothing: a file must not start one every now and then all night.
+const UNSEEN: usize = 12;
 
 /// What is known of one that ended.
 #[derive(Clone, Copy, Debug)]
@@ -28,12 +30,18 @@ pub(crate) struct Ends {
     recent: Vec<Duration>,
     /// Those that were not counted since the user did something.
     spared: usize,
+    /// All of them since then.
+    unseen: usize,
 }
 
 impl Ends {
     /// Whether to start another.
     pub(crate) fn ended(&mut self, life: Life) -> bool {
         let Life { at, lived, had_picture, is_used_up } = life;
+        self.unseen = self.unseen.saturating_add(1);
+        if self.unseen > UNSEEN {
+            return false;
+        }
         if is_used_up && had_picture && lived >= LONG && self.spared < SPARED {
             self.spared = self.spared.saturating_add(1);
             return true;
@@ -46,7 +54,7 @@ impl Ends {
 
     /// The user did something with it.
     pub(crate) const fn used(&mut self) {
-        self.spared = 0;
+        (self.spared, self.unseen) = (0, 0);
     }
 }
 
@@ -79,9 +87,15 @@ mod tests {
     }
 
     #[test]
-    fn one_that_ends_now_and_then_is_started_again() {
-        assert_eq!(starts(30_000, true, false), 100);
-        assert_eq!(starts(61_000, true, true), 100);
+    fn one_that_ends_now_and_then_is_started_again_while_somebody_is_there() {
+        assert_eq!(starts(30_000, true, false), UNSEEN);
+        assert_eq!(starts(61_000, true, true), UNSEEN);
+        let mut ends = Ends::default();
+        for at in 0..100 {
+            ends.used();
+            let (at, lived) = (Duration::from_secs(30 * at), Duration::from_secs(30));
+            assert!(ends.ended(Life { at, lived, had_picture: true, is_used_up: false }));
+        }
     }
 
     #[test]

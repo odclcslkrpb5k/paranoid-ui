@@ -3,7 +3,7 @@
 paranoid-ui 114
 paranoid-ui-base 13
 paranoid-ui-base::canvas 16
-paranoid-ui-chase 14
+paranoid-ui-chase 23
 paranoid-ui-document 12
 paranoid-ui-document::encoding 4
 paranoid-ui-document::save 10
@@ -12,7 +12,7 @@ paranoid-ui-forme 0
 paranoid-ui-forme-program 5
 paranoid-ui-forme-program::bin/plain 0
 paranoid-ui-forme-program::locked 8
-paranoid-ui-forme-program::shown 5
+paranoid-ui-forme-program::shown 6
 paranoid-ui-forme::bytes 10
 paranoid-ui-gallery::bin/bench 0
 paranoid-ui-gallery::bin/film 0

@@ -277,13 +277,20 @@ plant_page_says_too_much() { sed -i 's/limits::MESSAGES.saturating_sub(LAST_MESS
 plant_one_font_comes_many_times() { sed -i 's/if self.to_ask.is_empty() || !self.asked.is_empty() {/if self.to_ask.is_empty() || self.asked.len() > 99 {/' crates/forme-program/src/stage.rs; }
 plant_image_addresses_have_no_end() { sed -i 's/if bytes > limits::IMAGE_BYTES {/if bytes > limits::MESSAGE_BYTES {/' crates/forme-program/src/desk.rs; }
 plant_click_opens_what_nobody_saw() { sed -i 's/self.address.clone().filter(|_| is_seen)/self.address.clone().filter(|_| is_seen || self.since.is_some())/' crates/chase/src/chase.rs; }
-plant_click_opens_another_address() { sed -i 's/Some(link) if link == address.as_str() => {/Some(link) if link.len() >= address.as_str().len().min(1) => {/' crates/chase/src/chase.rs; }
-plant_any_key_fills_the_clipboard() { sed -i 's/Board::Clipboard if asked.may_copy =>/Board::Clipboard if !asked.is_file =>/' crates/chase/src/chase.rs; }
+plant_click_opens_another_address() { sed -i 's/Some(link) if link == address.as_str() => {/Some(link) if address.as_str().len() > 1 => {/' crates/chase/src/chase.rs; }
+plant_any_key_fills_the_clipboard() { sed -i 's/Board::Clipboard if allowed.may_copy =>/Board::Clipboard if !allowed.is_file =>/' crates/chase/src/chase.rs; }
 plant_image_after_a_look_beside() { sed -i 's/self.wants.is_late |= is_file;/self.wants.is_late |= is_file \&\& bytes.is_some();/' crates/chase/src/chase.rs; }
 plant_file_starts_formes_for_ever() { sed -i 's/self.in_a_row < IN_A_ROW \&\& self.recent.len() < RECENT/self.in_a_row < IN_A_ROW || self.recent.len() < RECENT/' crates/chase/src/ends.rs; }
-plant_new_room_overtakes_a_click() { sed -i 's/skip(old).all(|waiting| newest(waiting).is_some())/skip(old).any(|waiting| newest(waiting).is_some())/' crates/chase/src/queue.rs; }
+plant_new_room_overtakes_a_click() { sed -i 's/after.all(|(waiting, _)| newest(waiting).is_some())/after.any(|(waiting, _)| newest(waiting).is_some())/' crates/chase/src/queue.rs; }
 plant_unlocked_forme_is_told_of_the_file() { sed -i 's/Ok(lockdown::is_confined(self.child.id()))/Ok(!lockdown::is_confined(self.child.id()))/' crates/chase/src/line.rs; }
 plant_back_is_lost_when_it_ends() { sed -i 's/state.as_slice().clone_into(\&mut file.state);/file.state.extend(state.as_slice().first());/' crates/chase/src/chase.rs; }
+plant_click_opens_a_hundred_links() { sed -i 's/match allowed.link.take() {/match allowed.link.clone() {/' crates/chase/src/chase.rs; }
+plant_menu_comes_unasked() { sed -i 's/if !std::mem::take(\&mut allowed.may_open_menu) {/if std::mem::replace(\&mut allowed.is_file, false) {/' crates/chase/src/chase.rs; }
+plant_state_of_another_day_is_early() { sed -i 's/is_late: !file.state.is_empty(),/is_late: file.name.is_empty(),/' crates/chase/src/chase.rs; }
+plant_empty_page_is_a_sign_of_life() { sed -i 's/patch.is_some() \&\& (has_file || forme.is_open);/patch.is_some() \&\& (has_file || forme.fonts == 0);/' crates/chase/src/chase.rs; }
+plant_closed_view_waits_for_its_process() { sed -i 's/if let Some(line) = held.1.take() {/if let (false, Some(line)) = (held.0, held.1.take()) {/' crates/chase/src/line.rs; }
+plant_link_beside_is_followed() { sed -i 's/ResolveFlags::BENEATH | ResolveFlags::NO_SYMLINKS | ResolveFlags::NO_MAGICLINKS/ResolveFlags::BENEATH | ResolveFlags::NO_XDEV | ResolveFlags::NO_MAGICLINKS/' crates/chase/src/beside.rs; }
+plant_hidden_names_beside_are_given() { sed -i 's/is_fine = !path.is_empty() \&\& !path.iter().skip(is_way).any(is_hidden);/is_fine = !path.is_empty() \&\& !path.iter().skip(is_way).all(is_hidden);/' crates/chase/src/beside.rs; }
 plant_popup_keys_go_astray() { sed -i 's/let is_held = self.grab(id, Shared { mouse: true, keys: false })?;/let is_held = self.grab(id, Shared { mouse: true, keys: true })?;/' "$window"; }
 plant_window_stays_too_small() { sed -i 's/fixed.unwrap_or_else(|| now.max(min))/fixed.unwrap_or_else(|| now.max(now))/' "$window"; }
 plant_number_past_its_range() { sed -i 's/number.value = to.clamp(number.least, number.most);/number.value = to.clamp(number.least, number.most.max(9999));/' crates/ui/src/number.rs; }

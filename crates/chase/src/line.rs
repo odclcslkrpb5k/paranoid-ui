@@ -6,13 +6,14 @@
 
 use std::fmt;
 use std::io::{self, Read as _, Write as _};
+use std::net::Shutdown;
 use std::os::fd::{AsFd as _, OwnedFd};
 use std::os::unix::net::UnixStream;
 use std::os::unix::process::ExitStatusExt as _;
 use std::path::PathBuf;
 use std::process::{Child, ChildStderr, Command, ExitStatus, Stdio};
-use std::sync::Arc;
 use std::sync::mpsc::Receiver;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use paranoid_sandbox::memfd::create_framebuffer;
@@ -32,6 +33,34 @@ const LOG: usize = 4 << 10;
 /// Nanoseconds in a second.
 const NS_PER_S: u64 = 1_000_000_000;
 
+/// Ends the talk with a forme from another thread, which may be waiting for it.
+#[derive(Debug, Default)]
+pub(crate) struct Stop(Mutex<(bool, Option<UnixStream>)>);
+
+impl Stop {
+    pub(crate) fn stop(&self) {
+        let mut held = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        held.0 = true;
+        if let Some(line) = held.1.take() {
+            drop(line.shutdown(Shutdown::Both));
+        }
+    }
+
+    fn is_stopped(&self) -> bool {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).0
+    }
+
+    /// Keeps the line for that. An error if it is over already.
+    fn watch(&self, line: &UnixStream) -> io::Result<()> {
+        let mut held = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if held.0 {
+            return Err(io::ErrorKind::Interrupted.into());
+        }
+        held.1 = Some(line.try_clone()?);
+        Ok(())
+    }
+}
+
 /// What a forme needs to start.
 #[derive(Clone, Debug)]
 pub(crate) struct Start {
@@ -45,6 +74,7 @@ pub(crate) struct Start {
     pub(crate) seconds: u32,
     /// Microseconds from one refresh of the screen to the next, or 0.
     pub(crate) refresh: u32,
+    pub(crate) stop: Arc<Stop>,
 }
 
 /// How a forme ended.
@@ -167,6 +197,8 @@ pub(crate) fn serve(start: &Start, requests: &Receiver<Request>, tell: impl Fn(H
         }
     };
     let end = match running.be_ready() {
+        // Nobody waits for its last word.
+        Err(_) if start.stop.is_stopped() => return,
         Err(broken) => running.end(&broken),
         Ok(false) => End::NotLocked,
         Ok(true) => loop {
@@ -177,10 +209,14 @@ pub(crate) fn serve(start: &Start, requests: &Receiver<Request>, tell: impl Fn(H
                         return;
                     }
                 }
+                Err(_) if start.stop.is_stopped() => return,
                 Err(broken) => break running.end(&broken),
             }
         },
     };
+    if start.stop.is_stopped() {
+        return;
+    }
     let log = running.log();
     drop(running);
     tell(Heard::Ended(end, log));
@@ -194,6 +230,7 @@ impl Running {
         let picture = create_framebuffer(b"forme\0", start.picture).map_err(|why| failed(&why))?;
         let (line, theirs) = UnixStream::pair()?;
         line.set_nonblocking(true)?;
+        start.stop.watch(&line)?;
         let mut command = Command::new(&start.program);
         command
             .args(["--parent", &std::process::id().to_string()])
@@ -395,15 +432,20 @@ impl Running {
         }
     }
 
-    /// What it has written to its log, with a sign for each that is no plain text.
+    /// What it has written to its log. A program that is no forme may have left another behind that keeps the pipe open, so
+    /// this waits a moment and no longer.
     fn log(&mut self) -> String {
         drop(self.child.kill());
-        // Now it ends.
-        while self.log.is_some() {
-            self.read_log();
+        let until = Instant::now().checked_add(Duration::from_millis(500));
+        while let Some(log) = &self.log {
+            let left = until.map(|until| until.saturating_duration_since(Instant::now()));
+            let left = left.and_then(|left| Timespec::try_from(left).ok());
+            match poll(&mut [PollFd::new(log, PollFlags::IN)], left.as_ref()) {
+                Ok(0) | Err(_) => break,
+                Ok(_) => self.read_log(),
+            }
         }
-        let text = String::from_utf8_lossy(&self.logged).into_owned();
-        text.chars().map(|c| if c.is_control() && c != '\n' { '\u{fffd}' } else { c }).collect()
+        String::from_utf8_lossy(&self.logged).into_owned()
     }
 }
 

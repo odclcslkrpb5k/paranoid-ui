@@ -16,11 +16,13 @@
 //! Message::Chase(news) => ui.update_view(chase, |chase| chase.hear(news))?,
 //! ```
 
+mod beside;
 mod chase;
 mod ends;
 mod line;
 mod queue;
 
+pub use beside::Beside;
 pub use chase::{Chase, ChaseNews, Formes, Program, Shown, Told};
 pub use line::End;
 pub use paranoid_ui_forme::{Action, Problem, Where};

@@ -338,18 +338,46 @@ fn what_is_no_forme_is_shown_nothing() {
         ("open", "printf 'forme 1\\n'; read x", "it was not locked in"),
         ("other", "printf 'forme 2\\n'; read x", "it said what makes no sense"),
         ("ends", "echo no >&2; exit 3", "it stopped (exit status: 3)"),
+        // It leaves another behind, which has its log open.
+        ("child", "sleep 9 >&2 & echo no >&2; exit 3", "it stopped (exit status: 3)"),
     ] {
         let (folder, path) = script(name, text);
         let mut desk = Desk::new(&path);
+        let begun = Instant::now();
         desk.open(file("a secret"));
         let told = desk.until(|told| matches!(told, Told::GivenUp { .. }));
         let Some(Told::GivenUp { why, log }) = told.last() else { panic!("{told:?}") };
         assert_eq!(why, says);
-        assert_eq!(log, if name == "ends" { "no\n" } else { "" });
+        assert_eq!(log, if text.contains("echo") { "no\n" } else { "" });
+        assert!(begun.elapsed() < Duration::from_secs(5), "{name}: nobody waits for that");
         std::fs::remove_dir_all(&folder).unwrap();
     }
     let mut desk = Desk::new("/no/such/program");
     desk.open(file("text"));
     let told = desk.until(|told| matches!(told, Told::GivenUp { .. }));
     assert_eq!(told.len(), 1, "it is not tried again: {told:?}");
+}
+
+/// Its process has nothing to say yet, and could take seconds.
+#[test]
+fn a_view_that_is_closed_ends_its_process_at_once() {
+    // A number that no other process has.
+    let time = format!("30.{}", std::process::id());
+    let (folder, path) = script("slow", &format!("exec sleep {time}"));
+    let mut desk = Desk::new(&path);
+    desk.open(file("text"));
+    desk.rest(Duration::from_millis(300));
+    let is_there = || {
+        let all = std::fs::read_dir("/proc").into_iter().flatten().flatten();
+        all.filter_map(|entry| std::fs::read(entry.path().join("cmdline")).ok())
+            .any(|line| line == format!("sleep\0{time}\0").into_bytes())
+    };
+    assert!(is_there());
+    let begun = Instant::now();
+    drop(desk);
+    while is_there() {
+        assert!(begun.elapsed() < Duration::from_secs(3));
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    std::fs::remove_dir_all(&folder).unwrap();
 }

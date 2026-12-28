@@ -4,15 +4,13 @@
 //!
 //! It opens nothing that a page asks for but pictures beside the file, and reads the file again when it was saved.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
 
-use paranoid_ui::{
-    App, Id, ImageFile, Label, Options, Program, Size, UiError, Window, WindowId, run,
-};
-use paranoid_ui_chase::{Chase, ChaseNews, Formes, Program as Forme, Shown, Told};
+use paranoid_ui::{App, Id, Label, Options, Program, Size, UiError, Window, WindowId, run};
+use paranoid_ui_chase::{Beside, Chase, ChaseNews, Formes, Program as Forme, Shown, Told};
 use paranoid_ui_document::{Document, News, Watch};
 
 /// The most bytes of a file.
@@ -33,25 +31,15 @@ struct Host {
     forme: Forme,
     path: PathBuf,
     contents: Arc<Vec<u8>>,
+    beside: Option<Beside>,
     _watch: Option<Watch>,
 }
 
 impl Host {
-    /// A picture beside the file, and nothing else: no name with a dot at its start, and none from elsewhere.
-    fn picture(&self, name: &str) -> Option<Vec<u8>> {
-        let folder = self.path.parent()?;
-        let is_plain = |part| matches!(part, std::path::Component::Normal(_));
-        let is_beside = Path::new(name).components().all(is_plain) && !name.starts_with('.');
-        let path = Some(folder.join(name)).filter(|path| is_beside && !path.is_symlink())?;
-        if !path.metadata().ok()?.is_file() {
-            return None;
-        }
-        std::fs::read(path).ok().filter(|bytes| ImageFile::new(bytes).is_ok())
-    }
-
     fn told(&mut self, program: &mut Program<Message>, told: Told) -> Result<(), UiError> {
         let answer = match &told {
-            Told::WantFile { ask, name } => Some((*ask, self.picture(name))),
+            Told::WantFile { ask, name } => Some((*ask, Some(name.clone()))),
+            // This program has nothing that fetches them.
             Told::WantImage { ask, .. } => Some((*ask, None)),
             Told::Title(_)
             | Told::Status(_)
@@ -66,9 +54,12 @@ impl Host {
             | Told::GivenUp { .. } => None,
         };
         let Some(ui) = program.window(self.window) else { return Ok(()) };
-        if let Some((ask, bytes)) = answer {
+        if let Some((ask, name)) = answer {
             return ui.update_view(self.chase, |chase| {
-                chase.answer(ask, bytes);
+                match name.zip(self.beside.as_ref()) {
+                    Some((name, beside)) => chase.answer_from(ask, beside, &name),
+                    None => chase.answer(ask, None),
+                }
                 paranoid_ui::Response::none()
             });
         }
@@ -157,7 +148,8 @@ fn start(program: &mut Program<Message>, forme: PathBuf, path: PathBuf) -> Resul
     let watch = document.and_then(|document| document.watch(tell).ok());
     let name = forme.file_name().unwrap_or_default().to_string_lossy().into_owned();
     let forme = Forme { name, path: forme };
-    Ok(Host { window, chase, status, forme, path, contents, _watch: watch })
+    let beside = Beside::new(&path, None).ok();
+    Ok(Host { window, chase, status, forme, path, contents, beside, _watch: watch })
 }
 
 fn main() -> ExitCode {
