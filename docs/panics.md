@@ -40,7 +40,8 @@ With the editor (2026-12-28) 344 entries came and 154 went, of the kinds above: 
 searching and replacing in a text, its maps, and the fonts that all windows share, borrowed for one call at a time.
 
 Input methods (the same day) brought 613 entries, nearly all of `paranoid-dbus` and the standard library's channels, which the file dialog's drives have had since
-2026-12-26. `Sheet` and `Chart` came after them, with entries of the kinds above. No new kind.
+2026-12-26. `Sheet` and `Chart` came after them, with entries of the kinds above. One names another check of the
+standard library, a division by zero: that is in how it writes a decimal number, below `f64::to_string`. No new kind.
 
 ## What was found
 

@@ -348,6 +348,10 @@ impl<D: SheetData, M: 'static> Sheet<D, M> {
                 None => Response::unused(),
             };
         }
+        if key == Key::Char(' ') && held.shift {
+            // As in every spreadsheet: with Shift the row, and with Ctrl the column.
+            return self.go(self.selected.cursor(), By::Rows);
+        }
         if self.on_edit.is_none() {
             return Response::unused();
         }
@@ -368,8 +372,7 @@ impl<D: SheetData, M: 'static> Sheet<D, M> {
 
     fn shortcut(&mut self, key: Key, held: Modifiers) -> Response<M> {
         let (row, column) = self.selected.cursor();
-        if key == Key::Char(' ') {
-            // As in every spreadsheet: with Shift the row, and with Ctrl the column.
+        if key == Key::Char(' ') && !held.shift {
             return self.go((row, column), By::Columns);
         }
         let letter = if let Key::Char(letter) = key { letter.to_ascii_lowercase() } else { ' ' };

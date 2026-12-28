@@ -283,6 +283,10 @@ fn the_keyboard_goes_from_cell_to_cell_and_they_come_in_sight() {
     assert_eq!(desk.cursor(), (page, 0));
     desk.key(Key::Char('c'), CTRL);
     assert_eq!(desk.copied().unwrap().0.lines().count(), 100);
+    desk.key(Key::Char(' '), SHIFT);
+    assert_eq!(desk.view().selected(), [CellRange::new(page..page + 1, 0..9)]);
+    desk.key(Key::Char(' '), CTRL);
+    assert_eq!(desk.view().selected(), [CellRange::new(0..100, 0..1)]);
     // Tab is not for a sheet that is only read.
     desk.key(Key::Tab, PLAIN);
     desk.type_text("x");

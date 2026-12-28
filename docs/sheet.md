@@ -12,6 +12,7 @@ has an example.
   `selected` say which, and `on_select` when they are others.
 - **The headings select all of a column or a row,** also when more come later, and the corner selects everything. `without_row_titles` leaves out those of the rows.
 - **`keep_rows(1)` and `keep_columns(1)`** keep the first in sight while the rest scrolls. Where the window is too small for that, they scroll too, or nothing could be reached.
+- Shift and Space select the row, Ctrl and Space the column, and Ctrl and A everything.
 - Ctrl and an arrow go to where the cells with something in them end, and look no further than 100,000 cells for it.
 - **Copying** gives text with tabs, as Excel and LibreOffice write it, and a table in HTML. Up to a million cells or 64 MiB; above that, and for several ranges, there is a beep.
 
