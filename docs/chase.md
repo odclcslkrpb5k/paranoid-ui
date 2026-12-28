@@ -1,6 +1,6 @@
 # Chase: one application's view inside another
 
-Status: **approved by the user on 2026-12-27.** This is a plan, and nothing in it is built but the measurements of section 7. What the user has decided by
+Status: **approved by the user on 2026-12-27.** This was the plan. Built since (2026-12-28): the contract ([forme.md](forme.md)), both sides of it, and the lock. What the user has decided by
 itself is marked so.
 
 **Whose it is.** Written by Galley's session, as the first user of it, and handed to paranoid-ui on 2026-12-28 (galley eb01db9). Sections 1 and 5, and what
@@ -186,7 +186,7 @@ This order is the main request of *Quoin* and *Mainsheet*: without it confinemen
 - They are passed as sealed copies, since a plain file can be cut short while it is read from memory (*Mainsheet*).
 - What is refused shows as a missing image that says why.
 
-**Remote images.** In Quoin the host asks (user, 2026-12-27), as a bar above the page, which is shown at once with placeholders. Choosing a file should not tell strangers
+**Remote images** are not in the first version (user, 2026-12-28); a page shows placeholders. How they are to work: In Quoin the host asks (user, 2026-12-27), as a bar above the page, which is shown at once with placeholders. Choosing a file should not tell strangers
 about it.
 
 - **Who fetches them: a small program of its own,** which the host starts after the yes (user, 2026-12-27; *Quoin*). Not the host, which has no network code today. Not the forme, which has

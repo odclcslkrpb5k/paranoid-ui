@@ -290,7 +290,7 @@ screen readers, printing, finding from the host's box. Each is a new kind of mes
 
 ## Questions
 
-*The owner:* should images from the network come with the first version, or second, with placeholders until then? The program that fetches them does not exist yet. *Quoin* proposes second.
+None is open. **Images from the network come later** (owner, 2026-12-28): this version has all rules for them, a host answers `None`, and a page shows a placeholder. The program that fetches them is not built.
 
 Answered: 64 MiB, read whole, is right for a tab (*Quoin*). In the lock nothing is overlooked, by reading (*Mainsheet*). Slices will do, and 4 KiB of state (*Galley*). `Want` a font stays, or scripts
 outside the fonts of the start would be boxes.
