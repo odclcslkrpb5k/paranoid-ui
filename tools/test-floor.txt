@@ -32,7 +32,7 @@ paranoid-ui-x11::tray 4
 paranoid-ui-x11::wheel 1
 paranoid-ui::aside 3
 paranoid-ui::buttons 9
-paranoid-ui::choices 19
+paranoid-ui::choices 21
 paranoid-ui::drag 9
 paranoid-ui::editor 29
 paranoid-ui::forms 18

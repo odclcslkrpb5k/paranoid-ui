@@ -226,7 +226,7 @@ plant_long_text_laid_out_twice() { sed -i 's/if bars_now == (false, false) || se
 plant_saved_though_never_written() { sed -i 's/        self.saved = version;/        self.saved = version.max(self.now);/' crates/ui/src/editor/history.rs; }
 plant_saved_for_another_text() { sed -i 's/        if version < self.first {/        if version < Version(0) {/' crates/ui/src/editor/history.rs; }
 plant_style_of_another_line() { sed -i 's/let line = if self.marks.is_some() {/let line = if self.marks.is_none() {/' crates/ui/src/editor.rs; }
-plant_typing_waits_for_the_screen() { sed -i 's/{ How::COPY | How::ASYNC } else/{ How::COPY } else/' crates/x11/src/film.rs; }
+plant_typing_waits_for_the_screen() { sed -i 's#{ How::COPY | How::ASYNC } else { How::COPY }#{ How::COPY } else { How::COPY | How::ASYNC }#' crates/x11/src/film.rs; }
 plant_outline_cut_off_below() { sed -i 's/let rim = thick.saturating_add(SOFT);/let rim = thick.saturating_add(SOFT).min(0);/' crates/ui/src/subtitles.rs; }
 plant_strangers_name_widens_the_window() { sed -i 's/saturating_add(edges).min(most)$/saturating_add(edges)/' crates/ui/src/choices/dropdown.rs; }
 plant_other_choices_are_cut() { sed -i '/self.source.replace(choices);/{n;s/self.widest = None;/self.lit = None;/}' crates/ui/src/choices/dropdown.rs; }
