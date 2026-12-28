@@ -62,6 +62,8 @@ fn only_who_has_set_one_up_has_one() {
     // Whoever has said that they want none, or another.
     assert!(!wants(Some("gtk-im-context-simple"), Some("@im=ibus"), Some("ibus")));
     assert!(!wants(None, Some("@im=none"), Some("ibus")));
+    // Mainsheet starts its password window so.
+    assert!(!wants(Some("none"), Some("@im=ibus"), Some("ibus")));
     assert!(!wants(None, None, Some("wayland:gtk-im-context-simple")));
 }
 

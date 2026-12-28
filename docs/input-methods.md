@@ -21,8 +21,9 @@ and Pinyin and Mozc say different things. A text that is selected is replaced as
 
 ## When
 
-**Only if the user has set one up.** Each key goes to another program, so nothing does unasked: there is not even a connection to the bus. What counts is
-`GTK_IM_MODULE`, then `XMODIFIERS`, then the desktop's setting `Gtk/IMModule`. `ibus`, `fcitx` and `fcitx5` are known; whoever names another has none here.
+**Only if the user has set one up,** and only once something is written in that takes one. Each key goes to another program, so nothing does unasked: before that there is not even a
+connection to the bus. A program that asks for a password and for nothing else never has one. What counts is
+`GTK_IM_MODULE`, then `XMODIFIERS`, then the desktop's setting `Gtk/IMModule`. `ibus`, `fcitx` and `fcitx5` are known; whoever names another, or `none`, has none here.
 It is read once, when the program starts. The input method itself may come later, end and come back.
 
 - **A secret never goes there:** an entry made with `secret` types without it. Nor does what belongs to a number, a menu or a shortcut outside of a text.

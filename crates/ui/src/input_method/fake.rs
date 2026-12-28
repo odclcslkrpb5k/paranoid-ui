@@ -10,7 +10,7 @@
 use std::io::{BufRead as _, BufReader};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use paranoid_dbus::{
     Address, Asked, Bus, Exported, Interface, Method, News, Own, Owned, SignalKind, Type, Value,
@@ -177,6 +177,20 @@ impl Fake {
             asked.answer(vec![]).unwrap();
             if is_it {
                 return body;
+            }
+        }
+    }
+
+    /// Whether anybody asks for anything within so long.
+    pub(crate) fn is_asked(&self, within: Duration) -> bool {
+        let end = Instant::now().checked_add(within).unwrap();
+        loop {
+            let left = end.saturating_duration_since(Instant::now());
+            match self.calls.recv_timeout(left) {
+                Ok(News::Asked(_)) => return true,
+                // Of its own names, and of its own connections before this one.
+                Ok(News::NameLost(_) | News::Signal(_) | News::Ended) => {}
+                Err(_) => return false,
             }
         }
     }

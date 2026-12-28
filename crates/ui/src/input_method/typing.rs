@@ -59,9 +59,15 @@ struct Waiting {
     until: Instant,
 }
 
-#[derive(Debug, Default)]
+/// Looks for the input method. None if it cannot be done.
+type Look = Box<dyn FnOnce() -> Option<InputMethod>>;
+
+#[derive(Default)]
 pub(crate) struct Typing {
-    /// None if the user has set up none.
+    /// The user has set one up, and it is not looked for yet: nobody has written anywhere. A program that only asks for a password has no
+    /// connection to others at all (Mainsheet, 2026-12-28).
+    look: Option<Look>,
+    /// None before that, and if the user has set up none.
     method: Option<InputMethod>,
     is_ready: bool,
     spot: Option<Spot>,
@@ -79,22 +85,30 @@ pub(crate) struct Typing {
     is_lost: bool,
 }
 
+impl std::fmt::Debug for Typing {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Typing").field("is_ready", &self.is_ready).finish_non_exhaustive()
+    }
+}
+
 impl Typing {
-    /// Looks for an input method if the user has set one up.
-    pub(crate) fn start(desktop: &Desktop, wake: impl Fn() + Send + Sync + 'static) -> Self {
+    /// Looks for an input method once something is written in, if the user has set one up.
+    pub(crate) fn new(desktop: &Desktop, wake: impl Fn() + Send + Sync + 'static) -> Self {
         let is_set_up = is_wanted(|name| std::env::var(name).ok(), desktop.input_method.as_deref());
         let address = is_set_up.then(Address::session).flatten();
         // Without a thread for it the keys do what they always do.
-        let method = address.and_then(|address| InputMethod::start(address, wake).ok());
-        Self::with(method)
+        address.map_or_else(Self::default, |address| {
+            Self::with(move || InputMethod::start(address, wake).ok())
+        })
     }
 
-    fn with(method: Option<InputMethod>) -> Self {
-        Self { method, ..Self::default() }
+    fn with(look: impl FnOnce() -> Option<InputMethod> + 'static) -> Self {
+        Self { look: Some(Box::new(look)), ..Self::default() }
     }
 
-    pub(crate) const fn is_ready(&self) -> bool {
-        self.is_ready
+    /// Whether it matters where the user writes.
+    pub(crate) const fn is_wanted(&self) -> bool {
+        self.is_ready || self.look.is_some()
     }
 
     fn order(&self, order: Order) {
@@ -111,6 +125,11 @@ impl Typing {
         is_ended: bool,
         on_screen: impl FnOnce(&Spot) -> Result<Option<Rect>, Error>,
     ) -> Result<(), Error> {
+        if spot.is_some()
+            && let Some(look) = self.look.take()
+        {
+            self.method = look();
+        }
         if !self.is_ready {
             return Ok(());
         }
@@ -323,7 +342,7 @@ mod tests {
         fn new() -> Self {
             let (orders, inbox) = channel();
             let (tell, said) = channel();
-            let typing = Typing::with(Some(InputMethod { orders, said }));
+            let typing = Typing::with(move || Some(InputMethod { orders, said }));
             let mut ui: Ui<()> =
                 Ui::new(Fonts::from_files(FILES, TextSize::pixels(13)).unwrap()).unwrap();
             ui.event(Event::Active(true));
@@ -336,6 +355,11 @@ mod tests {
             let window = WindowId::for_tests(1);
             let board = Board::default();
             let mut desk = Self { typing, board, said: tell, orders: inbox, window, spots };
+            // Nobody writes anywhere: nothing is looked for.
+            desk.aim(None, false);
+            assert!(desk.typing.is_wanted() && desk.typing.method.is_none());
+            desk.aim(Some(0), false);
+            assert!(desk.typing.method.is_some() && !desk.typing.is_wanted());
             desk.said.send(Said::Ready).unwrap();
             assert_eq!(desk.all(), "");
             desk.aim(Some(0), false);

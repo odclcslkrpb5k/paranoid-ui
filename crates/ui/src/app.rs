@@ -208,7 +208,8 @@ impl Screen {
     ) -> Result<Option<Next>, RunError> {
         let Self { display, typing, frames, .. } = self;
         // Nearly nobody has one, and then nobody asks.
-        let (spot, is_ended) = if typing.is_ready() { program.write_spot() } else { (None, false) };
+        let (spot, is_ended) =
+            if typing.is_wanted() { program.write_spot() } else { (None, false) };
         typing.aim(spot, is_ended, |(id, spot)| {
             let frame = frames.get(id);
             let shown = frame.and_then(|frame| match spot.popup() {
@@ -552,7 +553,7 @@ pub fn run<A: App>(
         dragged: None,
         fonts_changed: Arc::default(),
         tokens: Vec::new(),
-        typing: Typing::start(&desktop, program.waker()),
+        typing: Typing::new(&desktop, program.waker()),
     };
     let mut app = start(&mut program)?;
     program.settle(&mut app, None)?;

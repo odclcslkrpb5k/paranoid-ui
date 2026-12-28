@@ -225,8 +225,10 @@ fn an_input_method_has_the_first_claim_on_a_key() {
         ("GTK_IM_MODULE", OsStr::new("ibus")),
     ];
     let screen = Screen::start_with(&[], &variables);
-    method.asked("SetCapabilities");
+    // Not before something is written in: a program that only asks for a password never does.
+    assert!(!method.is_asked(Duration::from_millis(500)));
     screen.key(0xff09);
+    method.asked("SetCapabilities");
     method.asked("FocusIn");
     // Two at once: the second waits for the first.
     screen.key(0x78);
