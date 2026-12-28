@@ -62,6 +62,7 @@ pub struct Surface<M> {
     on_news: Option<OnNews<M>>,
     on_press: Option<OnPress<M>>,
     on_wheel: Option<OnWheel<M>>,
+    is_at_once: bool,
     asked: Vec<Showing>,
     pub(crate) subtitles: Subtitles,
     /// The room that the application knows of.
@@ -85,6 +86,7 @@ impl<M> Surface<M> {
             on_news: None,
             on_press: None,
             on_wheel: None,
+            is_at_once: false,
             asked: Vec::new(),
             subtitles: Subtitles::default(),
             told: Size::default(),
@@ -95,6 +97,14 @@ impl<M> Surface<M> {
     #[must_use]
     pub const fn least(mut self, size: Size) -> Self {
         self.least = size;
+        self
+    }
+
+    /// Shows each picture at once, and does not wait for a refresh of the screen. For what the user types or draws in: the
+    /// answer to a key is seen a refresh sooner. Not for a film, whose pictures would come unevenly, and could be seen torn.
+    #[must_use]
+    pub const fn at_once(mut self) -> Self {
+        self.is_at_once = true;
         self
     }
 
@@ -168,7 +178,12 @@ impl<M: Clone + 'static> Ui<M> {
         let rect = rect.intersect(Rect::of(self.size));
         Some(FilmPlan {
             buffers,
-            room: Room { rect, covers, letters: surface.subtitles.letters() },
+            room: Room {
+                rect,
+                covers,
+                letters: surface.subtitles.letters(),
+                is_at_once: surface.is_at_once,
+            },
         })
     }
 

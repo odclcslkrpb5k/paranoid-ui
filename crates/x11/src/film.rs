@@ -265,6 +265,8 @@ pub struct Room {
     pub covers: Vec<Rect>,
     /// Those at the top, say, and those at the bottom. Two small ones cost less than one that has both.
     pub letters: Vec<Letters>,
+    /// Pictures are shown at once and wait for no refresh: for what is typed in, and no film.
+    pub is_at_once: bool,
 }
 
 impl Room {
@@ -785,6 +787,8 @@ impl Film {
         connection.xfixes_set_region(self.region, &rectangles(&seen, origin))?;
         self.serial = self.serial.wrapping_add(1);
         let target = not_before.and_then(|time| self.refresh_for(time)).unwrap_or(0);
+        // Never by turning the whole screen over to it: what covers the picture would not be seen.
+        let how = if self.room.is_at_once { How::COPY | How::ASYNC } else { How::COPY };
         connection.present_pixmap(
             self.window,
             from,
@@ -796,8 +800,7 @@ impl Film {
             x11rb::NONE,
             x11rb::NONE,
             x11rb::NONE,
-            // Never by turning the whole screen over to it: what covers the picture would not be seen.
-            How::COPY.into(),
+            how.into(),
             target,
             0,
             0,
@@ -962,7 +965,7 @@ mod tests {
     proptest! {
         #[test]
         fn every_pixel_is_drawn_by_one(rect in any_rect(), covers in prop::collection::vec(any_rect(), 0..4), w in 0..30_i32, h in 0..30_i32) {
-            let room = Room { rect, covers, letters: Vec::new() };
+            let room = Room { rect, covers, ..Room::default() };
             let size = Size::new(w, h);
             let (picture, black) = room.parts(size);
             let outside = room.outside();

@@ -241,6 +241,34 @@ fn controls_that_come_while_a_picture_is_on_its_way_are_drawn_again() {
     }
 }
 
+/// Typing is seen a refresh sooner so.
+#[test]
+fn what_is_no_film_waits_for_no_refresh() {
+    let mut desk = Desk::new();
+    let id = desk.open();
+    let mut time = |is_at_once: bool| {
+        let room = Room { rect: ROOM, is_at_once, ..Room::default() };
+        desk.display.set_film(id, Some((&desk.buffers, room))).unwrap();
+        let mut times: Vec<Duration> = (0..15)
+            .map(|n| {
+                let buffer = desk.draw(n % 2, SMALL, if n % 2 == 0 { RED } else { GREEN });
+                let asked = Time::now();
+                desk.show(id, buffer, SMALL);
+                let at = desk.await_shown(buffer);
+                // Not in step with the refreshes.
+                sleep(Duration::from_millis(5));
+                at.since(asked)
+            })
+            .collect();
+        times.sort_unstable();
+        times[times.len() / 2]
+    };
+    let (waited, at_once) = (time(false), time(true));
+    assert!(at_once < Duration::from_millis(4), "{at_once:?}");
+    assert!(waited > Duration::from_millis(6), "a film's pictures do wait: {waited:?}");
+    assert_eq!(desk.pixel(200, 150), RED, "it is there");
+}
+
 #[test]
 fn a_buffer_is_free_once_another_took_its_place_and_the_newest_waits() {
     let mut desk = Desk::new();
@@ -343,7 +371,7 @@ fn letters(place: Rect, color: Color) -> Letters {
 }
 
 fn with(letters: &[Letters]) -> Room {
-    Room { rect: ROOM, covers: vec![CONTROLS], letters: letters.to_vec() }
+    Room { rect: ROOM, covers: vec![CONTROLS], letters: letters.to_vec(), ..Room::default() }
 }
 
 #[test]

@@ -413,3 +413,14 @@ fn a_turn_stays_with_what_it_began_on() {
     desk.ui.layout(SCREEN);
     assert_eq!(step(&mut desk, at), film);
 }
+
+#[test]
+fn a_surface_may_show_its_pictures_at_once() {
+    let mut ui: Ui<Message> = Desk::new().ui;
+    let film = ui.film().unwrap().room;
+    assert!(!film.is_at_once, "a film's wait");
+    let surface = Surface::new(&Buffers::new().unwrap()).at_once();
+    ui.add_expanding(ui.root(), surface).unwrap();
+    ui.layout(SCREEN);
+    assert!(ui.film().unwrap().room.is_at_once);
+}

@@ -25,6 +25,7 @@ ui.show_film(surface, Showing { buffer, size, not_before: None })?;
   other harm.
 - **`not_before`** is a `Time`, on the clock that sound servers use as well. The picture comes at the first refresh of the screen from
   then on. Only one waits: a newer one takes its place.
+- **`Surface::at_once`** is for pictures that are no film: what somebody types in, drawn by another process. They wait for no refresh.
 - **`FilmNews::Shown`** says when the picture came, by the X server's word, and how long it is from one refresh to the next. A
   compositor may take one more.
 - **What lies in the surface lies over the picture,** at its lower edge. It is not transparent. A menu or a tip is a window of its own.

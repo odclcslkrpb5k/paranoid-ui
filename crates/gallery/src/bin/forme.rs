@@ -3,7 +3,7 @@
 //! drawn there by a process of its own (`apart`). The last two differ in nothing but the process.
 //!
 //! `forme` does all three with 200 letters each. `forme WAY LETTERS` does one of them, and `full` as a third word goes to the whole
-//! monitor half way: that is a change of size.
+//! monitor half way: that is a change of size. With `wait` as well, pictures wait for a refresh of the screen, as a film's do.
 //!
 //! What it says of each letter is the time from the key to the picture being handed to the X server (`ready`), and to its
 //! coming on the screen by the server's word (`shown`): the median, the time that 95 of 100 stay under, and the longest.
@@ -328,6 +328,11 @@ fn memory(process: u32) -> String {
     line.map_or_else(|| String::from("not known"), |line| line.trim().to_owned())
 }
 
+/// Whether the program was started with this word.
+fn has(word: &str) -> bool {
+    std::env::args().skip(1).any(|given| given == word)
+}
+
 /// Whoever closed the pipe does not want to know.
 fn say(line: &str) {
     drop(writeln!(std::io::stdout(), "{line}"));
@@ -420,6 +425,7 @@ fn start(program: &mut Program<Message>, way: &str, letters: usize) -> Result<Ho
             return Ok(None);
         }
         let surface = Surface::new(&buffers).least(Size::new(100, 100)).on_news(Message::Film);
+        let surface = if has("wait") { surface } else { surface.at_once() };
         Ok(Some(ui.add_expanding(ui.root(), surface)?))
     })?;
     let (window, shown) = opened.ok_or(UiError::Gone)?;
@@ -442,7 +448,7 @@ fn start(program: &mut Program<Message>, way: &str, letters: usize) -> Result<Ho
             thread::sleep(EVERY);
         }
     })?;
-    let is_full = std::env::args().any(|word| word == "full");
+    let is_full = has("full");
     Ok(Host {
         window,
         way,
@@ -499,8 +505,8 @@ fn one(way: &str, letters: usize) -> Result<(), Failure> {
 /// Each way in a process of its own, so that none has what another left behind.
 fn all() -> Result<(), Failure> {
     let program = std::env::current_exe()?;
-    for way in ["usual", "within", "apart"] {
-        let status = Command::new(&program).args([way, "200", "full"]).status()?;
+    for (way, more) in [("usual", ""), ("within", ""), ("apart", ""), ("apart", "wait")] {
+        let status = Command::new(&program).args([way, "200", "full", more]).status()?;
         if !status.success() {
             return Err(format!("`{way}` failed").into());
         }
