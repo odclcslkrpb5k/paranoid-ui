@@ -1,16 +1,14 @@
 //! What is written is read as it was, and what is not written so is refused.
 
 use paranoid_ui_forme::{
-    Action, Address, Answers, Board, Button, Bytes, Color, Done, Face, FontFamily, Frame, Free,
-    Granted, HEAD, Held, Key, List, Look, Moment, Nonsense, Place, Problem, Rectangle, Request,
-    Said, Shape, Side, Slot, Text, Times120, Turn, What, Where, Whose, fonts_from_bytes,
-    fonts_to_bytes,
+    Action, Address, Answers, Board, Button, Bytes, Color, Done, Face, FontFamily, Frame, Granted,
+    HEAD, Held, Key, List, Look, Moment, Nonsense, Place, Problem, Rectangle, Request, Said, Shape,
+    Side, Text, Times120, Turn, What, Where, Whose, fonts_from_bytes, fonts_to_bytes,
 };
 use proptest::prelude::*;
 use proptest::sample::select;
 
-const MOMENT: Moment =
-    Moment { now: 1, slot: Slot::Second, emptied: true, free: Free, refresh: 16_667, took: 9 };
+const MOMENT: Moment = Moment { now: 1, refresh: 16_667, took: 9 };
 
 fn read_request(bytes: &[u8]) -> Result<(Moment, Request), Nonsense> {
     let (head, rest) = bytes.split_first_chunk::<HEAD>().ok_or(Nonsense)?;
@@ -227,11 +225,10 @@ proptest! {
     #[test]
     fn a_request_is_read_as_it_was(
         request in request(),
-        (now, emptied, refresh, took) in any::<(u64, bool, u32, u32)>(),
-        slot in select(Slot::ALL.to_vec()),
+        (now, refresh, took) in any::<(u64, u32, u32)>(),
         more in any::<u8>(),
     ) {
-        let moment = Moment { now, slot, emptied, free: Free, refresh, took };
+        let moment = Moment { now, refresh, took };
         let mut bytes = request.to_bytes(moment);
         prop_assert_eq!(read_request(&bytes), Ok((moment, request)));
         // One byte more or less is nonsense, and nothing is read past the end.

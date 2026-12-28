@@ -12,7 +12,8 @@ use crate::stage::{Page, Stage};
 /// has said anything, and never comes back.
 pub fn start<P: Page>(arena: &'static Arena) -> ! {
     // A map asks the system for random keys, once for each thread. After the lock that would end the program, and crates that
-    // a page needs have maps.
+    // a page needs have maps. That it is once is how the standard library is made, and no promise: the test of `plain` that
+    // counts 60,000 words is what holds this.
     let keys: HashMap<u8, u8> = HashMap::new();
     drop(std::hint::black_box(keys));
     confined::start(arena, serve::<P>)

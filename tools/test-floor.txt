@@ -8,9 +8,9 @@ paranoid-ui-document::encoding 4
 paranoid-ui-document::save 10
 paranoid-ui-document::watch 5
 paranoid-ui-forme 0
-paranoid-ui-forme-program 3
+paranoid-ui-forme-program 5
 paranoid-ui-forme-program::bin/plain 0
-paranoid-ui-forme-program::locked 7
+paranoid-ui-forme-program::locked 8
 paranoid-ui-forme::bytes 10
 paranoid-ui-gallery::bin/bench 0
 paranoid-ui-gallery::bin/film 0

@@ -13,7 +13,7 @@ use paranoid_ui::{
 };
 use paranoid_ui_forme::{
     Address, Board, Button, Bytes, Done, Face, FontFamily, Frame, Granted, Held, Look, Moment,
-    Nonsense, Place, Rectangle, Request, Said, Shape, Side, Slot, Text, What,
+    Nonsense, Place, Rectangle, Request, Said, Shape, Side, Text, What,
 };
 
 use crate::desk::{Ask, Desk, Notes};
@@ -48,7 +48,8 @@ pub trait Page: Sized {
     /// Those of the `Ui`. The forme then ends.
     fn new(ui: &mut Ui<Self::Message>) -> Result<Self, UiError>;
 
-    /// Shows a file. It comes again with another text when the file was changed.
+    /// Shows a file. It comes again with another text when the file was changed. Forget then what was asked for: answers to
+    /// that may still come to `answer`.
     ///
     /// # Errors
     /// Those of the `Ui`.
@@ -131,10 +132,6 @@ pub struct Stage<P: Page> {
     size: TextSize,
     canvas: Canvas,
     room: Size,
-    /// What has changed since each place was written.
-    stale: [Rect; Slot::ALL.len()],
-    /// The bytes of a place.
-    length: usize,
     now: Option<u64>,
     slice: Slice,
     /// The last answer was a slice of work.
@@ -233,13 +230,12 @@ fn given(face: &Face<'_>) -> GivenFont {
 }
 
 impl<P: Page> Stage<P> {
-    /// With these fonts, of which the first is the plain one, and so many bytes for pictures in all four places.
+    /// With these fonts, of which the first is the plain one, and so many bytes for a picture.
     ///
     /// # Errors
     /// When there is no memory for a picture.
     pub fn new(fonts: &[Face<'_>], pictures: usize) -> Result<Self, Stuck> {
-        let length = pictures.checked_div(Slot::ALL.len()).unwrap_or(0);
-        let canvas = Canvas::with_room(length.checked_div(4).unwrap_or(0));
+        let canvas = Canvas::with_room(pictures.checked_div(4).unwrap_or(0));
         Ok(Self {
             scene: None,
             fonts: fonts.iter().map(given).collect(),
@@ -247,8 +243,6 @@ impl<P: Page> Stage<P> {
             size: TextSize::pixels(13),
             canvas: canvas.map_err(|_no_memory| Stuck::Host)?,
             room: Size::default(),
-            stale: [Rect::default(); Slot::ALL.len()],
-            length,
             now: None,
             slice: Slice::default(),
             was_slice: false,
@@ -262,7 +256,7 @@ impl<P: Page> Stage<P> {
         })
     }
 
-    /// Does what the host asks, and returns the messages to send. `pictures` is the memory of all four places.
+    /// Does what the host asks, and returns the messages to send. `picture` is the memory for one.
     ///
     /// # Errors
     /// When there is no going on. End the program.
@@ -270,7 +264,7 @@ impl<P: Page> Stage<P> {
         &mut self,
         moment: Moment,
         request: Request,
-        pictures: &mut [u8],
+        picture: &mut [u8],
     ) -> Result<Vec<Vec<u8>>, Stuck> {
         self.notes.has_copied = false;
         let took = u64::from(moment.took).saturating_mul(1000);
@@ -293,23 +287,28 @@ impl<P: Page> Stage<P> {
                 Ok(())
             })?;
             self.listen()?;
+            if self.notes.has_work {
+                // Work that changes no pixel would be slowed down otherwise.
+                self.notes.say(&Said::Working { done: 0, of: 0 });
+            }
         }
         self.look_under_mouse()?;
-        let frame = self.paint(moment, pictures);
+        let frame = self.paint(picture);
         self.want_fonts();
         self.tell_clipboards();
         self.tell_shape();
         let due = self.scene.as_ref().and_then(|scene| scene.ui.next_due());
         let due = due.and_then(|due| u64::try_from(due.as_nanos()).ok());
-        let wake = if self.notes.has_work {
+        // Widgets that answer each other for ever may not keep others from being heard.
+        let is_unheard = self.scene.as_ref().is_some_and(|scene| scene.ui.has_messages());
+        let wake = if self.notes.has_work || is_unheard {
             // It has passed already, so that is soon.
             moment.now.max(1)
         } else {
             due.map_or(0, |due| moment.now.saturating_add(due).max(1))
         };
         let done = Done { frame, used, wake };
-        let said = std::mem::take(&mut self.notes.said);
-        Ok(said.iter().map(Said::to_bytes).chain([done.to_bytes()]).collect())
+        Ok(self.notes.take().chain([done.to_bytes()]).collect())
     }
 
     /// Lets the page do something. Before the first `Look` there is none.
@@ -352,7 +351,6 @@ impl<P: Page> Stage<P> {
                     return Err(Stuck::Host);
                 }
                 self.room = room;
-                self.stale = [Rect::of(room); Slot::ALL.len()];
                 self.event(Event::Exposed(Rect::of(room)))?;
             }
             Request::File { name, media, place, state, contents } => {
@@ -363,6 +361,7 @@ impl<P: Page> Stage<P> {
                     state: state.into_vec(),
                     contents: contents.into_vec(),
                 };
+                self.notes.begin_file();
                 self.with(|page, desk, _| page.open(desk, file))?;
             }
             Request::Key { key: which, held, repeats } => {
@@ -474,6 +473,7 @@ impl<P: Page> Stage<P> {
         if let Some(font) = bytes
             && characters.iter().any(|c| Fonts::covers(&font, 0, *c))
         {
+            self.to_ask.retain(|c| !Fonts::covers(&font, 0, *c));
             self.further.push((font.into(), 0));
             self.renew_fonts()?;
         }
@@ -492,45 +492,36 @@ impl<P: Page> Stage<P> {
         Ok(())
     }
 
-    /// Draws what changed, and brings the place that was named up to date.
-    fn paint(&mut self, moment: Moment, pictures: &mut [u8]) -> Option<Frame> {
-        let scene = self.scene.as_mut()?;
-        let changed = scene.ui.paint(&mut self.canvas);
-        for stale in &mut self.stale {
-            *stale = stale.union(changed);
-        }
+    /// Draws what changed, and copies that.
+    fn paint(&mut self, picture: &mut [u8]) -> Option<Frame> {
         let all = Rect::of(self.room);
-        let stale = self.stale.get_mut(moment.slot.number())?;
-        if moment.emptied {
-            *stale = all;
-        }
-        if changed.is_empty() && !moment.emptied {
+        let changed = self.scene.as_mut()?.ui.paint(&mut self.canvas).intersect(all);
+        if changed.is_empty() {
             return None;
         }
-        let stale = std::mem::take(stale).intersect(all);
-        let rows = Rect::new(0, stale.y(), all.w(), stale.h());
+        let rows = Rect::new(0, changed.y(), all.w(), changed.h());
         let from = self.canvas.rows(rows);
-        let before = usize::try_from(i64::from(rows.y()).saturating_mul(all.w().into())).ok()?;
-        let start = moment.slot.number().saturating_mul(self.length);
-        let start = start.saturating_add(before.saturating_mul(4));
-        let end = start.saturating_add(from.len());
-        pictures.get_mut(start..end)?.copy_from_slice(from);
+        let before = i64::from(rows.y()).saturating_mul(all.w().into()).saturating_mul(4);
+        let start = usize::try_from(before).ok()?;
+        picture.get_mut(start..start.saturating_add(from.len()))?.copy_from_slice(from);
         let side = |side: i32| Side::new(u32::try_from(side).ok()?);
-        let changed = if moment.emptied { all } else { changed };
         let changed =
             Rectangle { x: changed.x(), y: changed.y(), width: changed.w(), height: changed.h() };
         Some(Frame { width: side(all.w())?, height: side(all.h())?, changed })
     }
 
-    /// Asks for a font for the characters that none here has. Each is asked for once, whatever comes of it.
+    /// Asks for a font for the characters that none here has. Each is asked for once, whatever comes of it, and only one font
+    /// at a time: it may have the others too, and would then be sent again for them.
     fn want_fonts(&mut self) {
         let missing = self.scene.as_ref().map(|scene| scene.ui.take_missing()).unwrap_or_default();
         let new = missing.into_iter().filter(|c| self.missed.insert(*c));
         self.to_ask.extend(new);
-        while !self.to_ask.is_empty() {
-            let some: Vec<char> = self.to_ask.iter().copied().take(CHARACTERS).collect();
-            let text = Text::new(some.iter().collect::<String>()).unwrap_or_default();
-            let Some(Ask(ask)) = self.notes.want(What::Font(text)) else { return };
+        if self.to_ask.is_empty() || !self.asked.is_empty() {
+            return;
+        }
+        let some: Vec<char> = self.to_ask.iter().copied().take(CHARACTERS).collect();
+        let text = Text::new(some.iter().collect::<String>()).unwrap_or_default();
+        if let Some(Ask(ask)) = self.notes.want(What::Font(text)) {
             self.to_ask.retain(|c| !some.contains(c));
             self.asked.insert(ask, some);
         }
@@ -550,7 +541,7 @@ impl<P: Page> Stage<P> {
             let text = text.and_then(|text| String::from_utf8(text).ok()).and_then(Address::new);
             if let Some(text) = text.filter(|_| !self.notes.has_copied) {
                 self.notes.has_copied = true;
-                self.notes.say(Said::Copy { to, text });
+                self.notes.say(&Said::Copy { to, text });
             }
         }
     }
@@ -563,7 +554,7 @@ impl<P: Page> Stage<P> {
             | None => Shape::Arrow,
         };
         if std::mem::replace(&mut self.shape, shape) != shape {
-            self.notes.say(Said::Pointer { shape });
+            self.notes.say(&Said::Pointer { shape });
         }
     }
 }

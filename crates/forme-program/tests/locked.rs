@@ -10,12 +10,12 @@ use std::time::{Duration, Instant};
 use paranoid_sandbox::memfd::{create_framebuffer, create_sealed};
 use paranoid_sandbox::{lockdown, sys};
 use paranoid_ui_forme::{
-    Answers, Bytes, Done, Face, FontFamily, Free, Granted, HEAD, Held, Key, List, Look, Moment,
-    Place, READY, Request, Said, Side, Slot, Text, Times120, Turn, What, fonts_to_bytes,
+    Answers, Bytes, Done, Face, FontFamily, Granted, HEAD, Held, Key, List, Look, Moment, Place,
+    READY, Request, Said, Side, Text, Times120, Turn, What, fonts_to_bytes,
 };
 
-/// The bytes of one place for a picture: 300 by 200 pixels and some.
-const PLACE: usize = 320 * 200 * 4;
+/// The bytes for a picture: 300 by 200 pixels and some.
+const PICTURE: usize = 320 * 200 * 4;
 const PLAIN: Held = Held { shift: false, ctrl: false, alt: false, logo: false };
 
 /// Pixels, which nobody wants to read in a failed test.
@@ -32,9 +32,10 @@ struct Host {
     child: Child,
     line: UnixStream,
     pictures: std::fs::File,
-    slot: usize,
     now: u64,
     took: u32,
+    /// It said so in its last answer.
+    is_working: bool,
 }
 
 #[expect(
@@ -53,7 +54,7 @@ impl Host {
             italic: false,
         };
         let fonts = create_sealed(b"fonts\0", &fonts_to_bytes(&[face]).unwrap()).unwrap();
-        let pictures = create_framebuffer(b"pictures\0", PLACE * 4).unwrap();
+        let pictures = create_framebuffer(b"pictures\0", PICTURE).unwrap();
         let (line, theirs) = UnixStream::pair().unwrap();
         line.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
         let mut command = Command::new(env!("CARGO_BIN_EXE_plain"));
@@ -63,8 +64,14 @@ impl Host {
         sys::give_descriptor(&mut command, pictures.as_fd(), 3);
         let child = command.spawn().unwrap();
         drop(command);
-        let mut host =
-            Self { child, line, pictures: pictures.into(), slot: 0, now: 1 << 40, took: 0 };
+        let mut host = Self {
+            child,
+            line,
+            pictures: pictures.into(),
+            now: 1 << 40,
+            took: 0,
+            is_working: false,
+        };
         let mut ready = [0; READY.len()];
         host.line.read_exact(&mut ready).unwrap();
         assert_eq!(ready, READY);
@@ -81,16 +88,9 @@ impl Host {
     }
 
     fn ask(&mut self, request: &Request) -> (Vec<Said>, Done) {
-        self.ask_for(request, false)
-    }
-
-    /// Asks with the next place for a picture, which was emptied or not.
-    fn ask_for(&mut self, request: &Request, emptied: bool) -> (Vec<Said>, Done) {
-        self.slot = (self.slot + 1) % 4;
         self.now += 20_000_000;
-        let slot = Slot::ALL.into_iter().find(|slot| slot.number() == self.slot).unwrap();
-        let moment =
-            Moment { now: self.now, slot, emptied, free: Free, refresh: 16_667, took: self.took };
+        let moment = Moment { now: self.now, refresh: 16_667, took: self.took };
+        self.is_working = false;
         let begun = Instant::now();
         self.line.write_all(&request.to_bytes(moment)).unwrap();
         let mut answers = Answers::new();
@@ -100,9 +100,13 @@ impl Host {
             let header = answers.header(head).unwrap();
             let mut body = vec![0; header.length()];
             self.line.read_exact(&mut body).unwrap();
-            if let Turn::Done(said, done) = answers.read(header, &body).unwrap() {
-                self.took = u32::try_from(begun.elapsed().as_micros()).unwrap();
-                return (said, done);
+            match answers.read(header, &body).unwrap() {
+                Turn::More => {}
+                Turn::Working { .. } => self.is_working = true,
+                Turn::Done(said, done) => {
+                    self.took = u32::try_from(begun.elapsed().as_micros()).unwrap();
+                    return (said, done);
+                }
             }
         }
     }
@@ -126,7 +130,7 @@ impl Host {
         self.ask(&Request::Key { key, held, repeats: false })
     }
 
-    /// Wakes it as long as it wants that soon, and returns the last status and how often that was.
+    /// Wakes it as long as it wants that soon, sees that it says it is working, and returns the last status and how often that was.
     fn work(&mut self) -> (String, usize) {
         let (mut status, mut rounds) = (String::new(), 0);
         loop {
@@ -137,17 +141,18 @@ impl Host {
                     text.as_str().clone_into(&mut status);
                 }
             }
-            if done.wake > self.now || done.wake == 0 {
+            let has_more = done.wake != 0 && done.wake <= self.now;
+            assert_eq!(self.is_working, has_more);
+            if !has_more {
                 return (status, rounds);
             }
         }
     }
 
-    /// The picture in the place that was named last.
+    /// The picture that is there.
     fn picture(&self, width: usize, height: usize) -> Picture {
         let mut bytes = vec![0; width * height * 4];
-        let start = u64::try_from(self.slot * PLACE).unwrap();
-        self.pictures.read_exact_at(&mut bytes, start).unwrap();
+        self.pictures.read_exact_at(&mut bytes, 0).unwrap();
         Picture(bytes)
     }
 
@@ -209,31 +214,20 @@ fn it_shows_a_file_and_goes_where_it_is_told() {
     assert_eq!(other.end().0, Some(0));
 }
 
+/// Only what changed is copied, so nothing may be left out of it.
 #[test]
-fn an_emptied_place_is_drawn_whole() {
-    let mut host = Host::start();
-    host.room(200, 100);
-    host.open("some text", "");
-    let whole = host.picture(200, 100);
-    host.pictures.write_all_at(&vec![0; PLACE * 4], 0).unwrap();
-    // Nothing changes, but nothing is there.
-    let done = host.ask_for(&Request::Leave {}, true).1;
-    let side = |side| Side::new(side).unwrap();
-    assert_eq!(done.frame.map(|frame| (frame.width, frame.height)), Some((side(200), side(100))));
-    assert_eq!(host.picture(200, 100), whole);
-}
-
-/// Each place was written at another time, and small changes came between.
-#[test]
-fn every_place_has_all_that_changed_since_it_was_written() {
+fn small_changes_leave_the_same_picture_as_a_new_one() {
     let mut host = Host::start();
     host.room(300, 200);
     host.open(&lines(9, |line| format!("line {line}\n")), "");
-    for _ in 0..7 {
-        assert!(host.key(Key::Down, PLAIN).1.frame.is_some());
+    // The first key shows where the keyboard is.
+    host.key(Key::Down, PLAIN);
+    for _ in 0..6 {
+        let frame = host.key(Key::Down, PLAIN).1.frame.unwrap();
+        assert!(frame.changed.height < 100, "{frame:?}");
         let drawn = host.picture(300, 200);
-        // The next place drawn whole, of the same moment.
-        host.ask_for(&Request::Leave {}, true);
+        host.pictures.write_all_at(&vec![0; PICTURE], 0).unwrap();
+        assert!(host.room(300, 200).frame.is_some());
         assert_eq!(drawn, host.picture(300, 200));
     }
 }
@@ -281,6 +275,48 @@ fn what_it_does_not_have_it_asks_for() {
     assert!(!host.key(Key::F(5), PLAIN).1.used);
 }
 
+/// Each save brings the same pictures again.
+#[test]
+fn asking_begins_anew_with_each_text() {
+    let mut host = Host::start();
+    host.room(300, 200);
+    let ctrl = Held { ctrl: true, ..PLAIN };
+    let mut last = 0;
+    for _ in 0..3 {
+        host.open("text", "");
+        for _ in 0..600 {
+            let (said, _) = host.key(Key::Char('l'), ctrl);
+            let Some(Said::Want { ask, .. }) = said.first() else { panic!("{said:?}") };
+            assert!(*ask > last, "no number comes twice");
+            last = *ask;
+            host.ask(&Request::Answer { ask: last, bytes: Granted::None });
+        }
+    }
+    // For one text there is an end to it.
+    for _ in 0..400 {
+        host.key(Key::Char('l'), ctrl);
+        last += 1;
+        host.ask(&Request::Answer { ask: last, bytes: Granted::None });
+    }
+    assert_eq!(host.key(Key::Char('l'), ctrl).0, []);
+}
+
+/// A font with thousands of characters comes once, not once for each 64 of them.
+#[test]
+fn one_font_is_asked_for_at_a_time() {
+    let mut host = Host::start();
+    host.room(300, 200);
+    let text: String = ('\u{4e00}'..'\u{4f00}').collect();
+    let fonts = |said: &[Said]| {
+        let is_font = |said: &&Said| matches!(said, Said::Want { what: What::Font(_), .. });
+        said.iter().filter(is_font).count()
+    };
+    assert_eq!(fonts(&host.open(&text, "").0), 1);
+    assert_eq!(fonts(&host.key(Key::PageDown, PLAIN).0), 0, "the first is on its way");
+    let (said, _) = host.ask(&Request::Answer { ask: 1, bytes: Granted::None });
+    assert_eq!(fonts(&said), 1, "and then for the next");
+}
+
 #[test]
 fn nonsense_and_a_room_too_large_end_it() {
     let mut host = Host::start();
@@ -289,8 +325,7 @@ fn nonsense_and_a_room_too_large_end_it() {
     let mut host = Host::start();
     let side = |side| Side::new(side).unwrap();
     let room = Request::Room { width: side(1000), height: side(1000) };
-    let moment =
-        Moment { now: 1, slot: Slot::First, emptied: false, free: Free, refresh: 0, took: 0 };
+    let moment = Moment { now: 1, refresh: 0, took: 0 };
     host.line.write_all(&room.to_bytes(moment)).unwrap();
     assert_eq!(host.end().0, Some(4));
 }

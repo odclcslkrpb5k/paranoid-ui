@@ -1,6 +1,6 @@
 # The contract between a host and a forme
 
-**Draft 3, 2026-12-28. Mainsheet's, Quoin's and Galley's sessions have read the first and the second, and *their names* mark their points. Nothing is built on it before they have read this one.** What Chase is, and why, is in
+**Version 1, 2026-12-28. Mainsheet's, Quoin's and Galley's sessions have read the first and the second, and *their names* mark their points. Nothing is built on it before they have read this one.** What Chase is, and why, is in
 [chase.md](chase.md); this is its step 6. Where the two differ, this one counts, and the last section says where that is.
 
 The first version is what Galley's page needs in one of Quoin's tabs. It is for formes that read the file themselves and are locked in, such as Galley. What programs with confined helpers
@@ -16,7 +16,7 @@ That one rule does away with most of what the plan had to guard against:
 |---|---|
 | An answer to an old request comes late | There is only one request at a time |
 | Requests pile up while the forme is busy | They wait with the host, which puts moves of the mouse and changes of size together |
-| Both write to a buffer, or a buffer comes back too soon | The host names a free one in each request |
+| Both write to a picture, or one is overwritten that is still needed | The forme writes only while it is asked. When the answer is complete the host copies the picture, and then asks again |
 | A frame for a size that the window no longer has | It answers a request that said the size |
 | Something is done twice, as a forme ended half-way and a new one is asked again | The host does nothing of what it was told before the valid end of the answer (*Quoin*) |
 | A forme floods the host | It may say so much for each request, and then waits |
@@ -50,10 +50,9 @@ The arguments are `--parent PID --arena-mib N --cpu-seconds N`. The thread that 
 **The fonts** are a number of files, one after the other. At the start of the memory file are their count (`u32`), and for each its length in bytes and its number within the file (`u32` each), its family
 (0 the desktop's, 1 sans-serif, 2 one width), whether it is bold, whether it is italic, and a 0 (one byte each). The first four are always the desktop's four styles.
 
-**The memory for pictures** is four places of the same length, one after the other. A place has room for a picture as large as all monitors together, which is the largest room there can be, and at least
-1920x1080. Memory that nobody writes to costs nothing. But a forme can fill it, which is 265 MB for two monitors of 3840x2160, and that is only free again once the host lets go of the file (*Mainsheet*). So the host empties
-the places of a hidden forme but for the picture that is shown, which the seals allow, and has a limit for how many formes live at once. If the monitors become larger, the host starts the forme anew. A picture is in its place from the start: rows from the top without gaps, of four bytes a
-pixel, which are blue, green, red and one that does not count, in sRGB.
+**The memory for the picture** has room for one as large as all monitors together, which is the largest room there can be, and at least 1920x1080. Memory that nobody writes to costs nothing. If the monitors become larger, the host starts the forme anew. A picture is there from
+the start: rows from the top without gaps, of four bytes a pixel, which are blue, green, red and one that does not count, in sRGB. The first three drafts had four places, as for films, with a number for each and a rule for when one was emptied. All of that went on the day the host's side was
+begun: the host copies what changed as soon as the answer is complete, which takes 0.2 ms for 900x650 and 1.3 for 2560x1440 (measured), and then a forme is an ordinary widget for it, with a menu, tips and the keyboard, and several fit into a window.
 
 Then:
 
@@ -77,12 +76,11 @@ A forme may wait after step 3, or after `Room`, for as long as the host likes: i
 
 ## What the host asks
 
-Each request starts with the same 20 bytes after its head:
+Each request starts with the same 16 bytes after its head:
 
 | Field | |
 |---|---|
 | `now`: time | The forme has no other clock. It goes neither back nor on by itself |
-| `slot`: `u8`; `emptied`: bool; 2 zeros | The place that the next picture may be written to, 0 to 3. No other place may be written to: another is on the screen. If it was emptied, all of the picture is to be drawn, for nothing of an earlier one is in it (*Quoin*) |
 | `refresh`: `u32` | Microseconds from one refresh of the screen to the next; 0 if not known |
 | `took`: `u32` | Microseconds from the last request to the end of its answer, by the host's clock; 0 before there was one |
 
@@ -139,7 +137,7 @@ Any number of these, in any order, and then exactly one `Done`. **The host keeps
 
 | Field | |
 |---|---|
-| `frame`: bool | There is a picture in the place that the request named |
+| `frame`: bool | There is a picture in the memory for it |
 | width, height: `u32` | Of the picture; 0 without one. Not larger than the last room. It may be another size if the forme is not that far yet, and is then shown at the top left, not stretched |
 | changed: 4 `i32` | Where it differs from the last picture that this forme sent. Only a help: if it is wrong, something old stays on the screen |
 | `used`: bool | Whether it had a use for the key, press or wheel. See "Who decides" for what the host does with the rest. Tab at the last link is not used, so that the keyboard leaves the page (*Quoin*) |
@@ -155,7 +153,6 @@ Any number of these, in any order, and then exactly one `Done`. **The host keeps
   to do, in a `State` of the answer before it, and takes that back in the answer after (*Galley*). Two promises make this work, and each gets a test: the host keeps the last `State` of an answer that ended with `Done`, and a `State` without `jumped` is no entry for Back.
 - **Wakes come at most once a refresh.** After 20 seconds in which the user did nothing here, a forme gets ten a second at most, and after a minute one, whether it sends pictures or not: nothing in this version moves by itself. `Working` keeps
   them up, within its limit. Otherwise a forme could keep a processor busy for ever, and no deadline would see it (*Mainsheet*).
-- **A forme keeps count of what is in each place.** It draws what has changed since that place was last written. No other forme ever wrote there.
 - **Moving about in a page** is the forme's: it draws its own scrollbars, for only it knows how long the page is. So is finding: Ctrl+F is a key like others, and the bar is in the forme's room. A forme is therefore a whole `Ui` with widgets, and not one `View` (*Galley*).
 
 ## Limits
@@ -170,14 +167,15 @@ Any number of these, in any order, and then exactly one `Done`. **The host keeps
 | `Title`, `Status`, `Tip`, `Notice` | 200, 200, 1,000, 1,000 characters |
 | `State` | 4 KiB |
 | Address of a link | 2,048 bytes |
-| `Want` files beside this one | 1,000 for a process, 64 under way |
+| `Want` files beside this one | 1,000 for each `File`, 64 under way. The numbers go on rising (*Galley*) |
 | `Want` images from the network | 100 for a file over all its formes, 512 bytes each, 8 KiB together |
 | `Want` fonts | 32 for a process |
 | `Copy`, whose message may be longer than the others | 8 MiB. What is longer is not copied, and the host says so |
-| All answers to `Want`, for a process | 256 MiB |
+| All answers to `Want`, for each `File` | 256 MiB |
 
 **To the host, a list or text that is too long is nonsense. But a document must not be able to end a forme by being long** (*Quoin*): the crate for the forme's side shortens texts, and leaves out addresses that are too long, before they are sent. So
-  nobody who writes a forme has to think of it. **Signs that nobody sees, or that turn the direction of writing,** are shown as a sign for that.
+  nobody who writes a forme has to think of it. It also keeps only the last of what is said twice, such as the status, and leaves out what would be over the limits, which both sides read in one place, `paranoid_ui_forme::limits`
+  (*Mainsheet*). **To more than it may `Want`** a forme gets "there is none", and is not ended. **Signs that nobody sees, or that turn the direction of writing,** are shown as a sign for that.
 
 | Until it answers | |
 |---|---|
@@ -226,7 +224,7 @@ A deadline is a point in time and not a time for each read.
 | in `paranoid-ui` | `Chase`, a widget: starts a forme, asks, shows, menus and tips, deadlines, starting again | `paranoid-ui-forme` |
 | `paranoid-ui-forme-program` (`crates/forme-program`) | For the forme's side: a `Ui` as a forme, the slices, and what shortens texts. The only one that needs `paranoid-sandbox` and draws into one canvas made once | both, and the lock |
 
-In the toolkit itself: `Buffers` in one memory file of a fixed length; `Fonts` from given files with families, and with a font added later; the host's part of finding fonts, reading them once for all formes.
+In the toolkit itself: `Fonts` from given files with families, and with a font added later (built); the host's part of finding fonts, reading them once for all formes.
 
 **No `unsafe` is needed:** `confined::start` is a safe function (*Mainsheet*, f6bd989).
 
@@ -269,10 +267,10 @@ screen readers, printing, finding from the host's box. Each is a new kind of mes
 | chase.md | Here |
 |---|---|
 | The host passes the file open, not to be written | It sends the bytes. Nothing can be cut short under a reader, ssh is the same as a disk, and the lock needs no hole. It costs a copy, which is within the 5.5 ms for 1 MB below. For files that are read here and there, such as PDFs, version 2 passes them open |
-| New buffers for each size | One piece of memory for the largest room there can be |
+| New buffers for each size | One piece of memory for the largest room there can be, and for one picture |
 | Requests have numbers, and answers repeat them; late ones are dropped | One request at a time |
 | Input flows as it comes, and frames too | The host asks, the forme answers |
-| "Buffer B is yours again" | The host names a free one |
+| "Buffer B is yours again" | One picture, which the host copies before it asks again |
 | A second filter, with waiting and the clock | The one that there is |
 | A forme starts its threads before the lock | It has none |
 | Hello both ways, with actions, before the lock | A fixed line after it. Everything else is a request |

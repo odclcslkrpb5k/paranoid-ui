@@ -67,26 +67,8 @@ impl Part for Times120 {
 }
 
 numbered! {
-    /// One of the four places for pictures.
-    Slot { 0 First, 1 Second, 2 Third, 3 Fourth, }
-
     /// The buttons at the side of a mouse are the host's.
     Button { 0 Left, 1 Middle, 2 Right, }
-}
-
-impl Slot {
-    /// Every one of them.
-    pub const ALL: [Self; 4] = [Self::First, Self::Second, Self::Third, Self::Fourth];
-
-    #[must_use]
-    pub const fn number(self) -> usize {
-        match self {
-            Self::First => 0,
-            Self::Second => 1,
-            Self::Third => 2,
-            Self::Fourth => 3,
-        }
-    }
 }
 
 /// The keys held while another key or a button goes down.
@@ -194,11 +176,6 @@ parts! {
     Moment {
         /// Nanoseconds of the monotonic clock. A forme has no other.
         now: u64,
-        /// Where the next picture may be written to, and nowhere else.
-        slot: Slot,
-        /// Nothing of an earlier picture is there any more: draw all of it.
-        emptied: bool,
-        free: Free,
         /// Microseconds from one refresh of the screen to the next, or 0 if that is not known.
         refresh: u32,
         /// Microseconds that the last answer took, by the host's clock, and 0 before there was one.
@@ -216,20 +193,6 @@ parts! {
         scale: Times120,
         /// Such as `de_DE`.
         language: Text<40>,
-    }
-}
-
-/// Two bytes that are kept free.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Free;
-
-impl Part for Free {
-    fn put(&self, out: &mut Vec<u8>) {
-        out.extend_from_slice(&[0; 2]);
-    }
-
-    fn take(rest: &mut Rest<'_>) -> Result<Self, Nonsense> {
-        rest.zeros::<2>().map(|()| Self)
     }
 }
 

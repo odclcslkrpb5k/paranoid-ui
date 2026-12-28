@@ -261,18 +261,21 @@ plant_other_end_of_utf16() { sed -i 's/units(MARK_BE, u16::to_be_bytes)/units(MA
 plant_line_ends_come_twice() { sed -i 's/if self.is_dos { Cow::Owned(new.replace("\\r\\n", "\\n"))/if self.is_dos { Cow::Owned(new.replace("\\r\\n", "\\r"))/' crates/ui/src/editor.rs; }
 plant_stray_line_end_is_seen() { sed -i 's/^const UNSEEN: &str = "\\u{1}";/const UNSEEN: \&str = "\\u{c}";/' crates/ui/src/editor.rs; }
 plant_emptied_file_is_told_at_once() { sed -i 's/News::Changed(text) => text.text.is_empty(),/News::Changed(text) => text.is_guess,/' crates/document/src/watch.rs; }
-plant_forme_talks_for_ever() { sed -i 's/if self.messages > MOST_MESSAGES ||/if self.messages > MOST_MESSAGES.saturating_mul(9) ||/' crates/forme/src/answer.rs; }
+plant_forme_talks_for_ever() { sed -i 's/if self.messages > MESSAGES ||/if self.messages > MESSAGES.saturating_mul(9) ||/' crates/forme/src/answer.rs; }
 plant_clipboard_set_twice() { sed -i 's/std::mem::replace(&mut self.has_copied, true)/std::mem::replace(\&mut self.has_copied, false)/' crates/forme/src/answer.rs; }
 plant_every_request_as_long_as_a_file() { sed -i 's/if length > most(kind) {/if length > most(3) {/' crates/forme/src/message.rs; }
 plant_rest_of_a_message_is_passed_over() { sed -i 's/if self.0.is_empty() { Ok(()) } else/if self.0.len() < 2 { Ok(()) } else/' crates/forme/src/parts.rs; }
 plant_heading_beside_a_state() { sed -i 's/^            \&\& !state.as_slice().is_empty()/            \&\& state.as_slice().len() > 4096/' crates/forme/src/request.rs; }
-plant_emptied_place_stays_black() { sed -i 's/^            \*stale = all;/            *stale = changed;/' crates/forme-program/src/stage.rs; }
-plant_only_one_place_is_kept_up() { sed -i 's/\*stale = stale.union(changed);/*stale = stale.intersect(changed);/' crates/forme-program/src/stage.rs; }
+plant_part_of_a_change_is_left_out() { sed -i 's/let rows = Rect::new(0, changed.y(), all.w(), changed.h());/let rows = Rect::new(0, changed.y(), all.w(), changed.h().min(9));/' crates/forme-program/src/stage.rs; }
 plant_map_keys_come_after_the_lock() { sed -i 's/let keys: HashMap<u8, u8> = HashMap::new();/let keys: Option<HashMap<u8, u8>> = None;/' crates/forme-program/src/serve.rs; }
 plant_slices_learn_nothing() { sed -i 's/self.costs.insert(kind, right.max(least)/self.costs.insert(kind, right.min(least)/' crates/forme-program/src/slice.rs; }
 plant_two_colors_of_one_name() { sed -i 's/f("light", &mut self.light);/f("face", \&mut self.light);/' crates/ui/src/theme.rs; }
 plant_missing_characters_are_not_told() { sed -i 's/if found.is_none() && !stock/if found.is_some() \&\& !stock/' crates/ui/src/fonts.rs; }
 plant_last_picture_shows_through() { sed -i 's/^        self.pixels.clear();/        self.pixels.truncate(count);/' crates/base/src/canvas.rs; }
+plant_asking_ends_for_good() { sed -i 's/^        self.files = 0;/        self.fonts = 0;/' crates/forme-program/src/desk.rs; }
+plant_page_says_too_much() { sed -i 's/limits::MESSAGES.saturating_sub(LAST_MESSAGES)/limits::MESSAGES.saturating_add(LAST_MESSAGES)/' crates/forme-program/src/desk.rs; }
+plant_one_font_comes_many_times() { sed -i 's/if self.to_ask.is_empty() || !self.asked.is_empty() {/if self.to_ask.is_empty() || self.asked.len() > 99 {/' crates/forme-program/src/stage.rs; }
+plant_image_addresses_have_no_end() { sed -i 's/if bytes > limits::IMAGE_BYTES {/if bytes > limits::MESSAGE_BYTES {/' crates/forme-program/src/desk.rs; }
 plant_popup_keys_go_astray() { sed -i 's/let is_held = self.grab(id, Shared { mouse: true, keys: false })?;/let is_held = self.grab(id, Shared { mouse: true, keys: true })?;/' "$window"; }
 plant_window_stays_too_small() { sed -i 's/fixed.unwrap_or_else(|| now.max(min))/fixed.unwrap_or_else(|| now.max(now))/' "$window"; }
 plant_number_past_its_range() { sed -i 's/number.value = to.clamp(number.least, number.most);/number.value = to.clamp(number.least, number.most.max(9999));/' crates/ui/src/number.rs; }

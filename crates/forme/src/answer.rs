@@ -1,6 +1,7 @@
 //! What a forme says to a request.
 
 use crate::Nonsense;
+use crate::limits::{MESSAGE_BYTES, MESSAGES};
 use crate::message::{HEAD, Header, message};
 use crate::parts::Bytes;
 use crate::parts::{
@@ -11,9 +12,6 @@ use crate::request::Side;
 /// The most bytes of a message, and of one that copies.
 const MOST: usize = 64 << 10;
 const MOST_COPY: usize = (8 << 20) + 16;
-/// The most that is said to one request: messages, and bytes but for what is copied.
-const MOST_MESSAGES: usize = 256;
-const MOST_BYTES: usize = 1 << 20;
 /// The kinds that are looked for here.
 const COPY: u8 = 10;
 const DONE: u8 = 15;
@@ -151,7 +149,7 @@ messages! {
 }
 
 parts! {
-    /// A picture in the place that the request named.
+    /// A picture is there, in the memory for it.
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     Frame {
         width: Side,
@@ -250,7 +248,7 @@ impl Answers {
             self.bytes = self.bytes.saturating_add(header.length());
         }
         self.messages = self.messages.saturating_add(1);
-        if self.messages > MOST_MESSAGES || self.bytes > MOST_BYTES {
+        if self.messages > MESSAGES || self.bytes > MESSAGE_BYTES {
             return Err(Nonsense);
         }
         Ok(header)

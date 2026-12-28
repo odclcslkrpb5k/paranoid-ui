@@ -7,6 +7,7 @@
 
 mod answer;
 mod fonts;
+pub mod limits;
 mod message;
 mod parts;
 mod request;
@@ -19,7 +20,7 @@ pub use answer::{
 pub use fonts::{Face, FontFamily, fonts_from_bytes, fonts_to_bytes};
 pub use message::{HEAD, Header};
 pub use parts::{Address, Bytes, Color, List, Place, Rectangle, Text};
-pub use request::{Button, Free, Granted, Held, Key, Look, Moment, Request, Side, Slot, Times120};
+pub use request::{Button, Granted, Held, Key, Look, Moment, Request, Side, Times120};
 
 /// What a forme says once it is locked in, before it is asked anything. The number is the version of all of this.
 pub const READY: [u8; 8] = *b"forme 1\n";
