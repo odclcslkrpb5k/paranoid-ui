@@ -109,9 +109,11 @@ enum What {
     Sort(usize),
     Turn(usize),
     Arranged,
+    Menu(usize, Rect),
 }
 
 type OnRow<M> = Box<dyn Fn(u64) -> M>;
+type OnMenu<M> = Box<dyn Fn(u64, Rect) -> M>;
 type OnActivate<M> = Box<dyn Fn(u64, Modifiers) -> M>;
 
 /// Rows with rows below them, to be opened and closed: folders, an outline, the parts of a message. It is a `View`: add it
@@ -139,6 +141,7 @@ pub struct Tree<M> {
     table: Table<Nodes, What>,
     on_select: Option<Box<dyn Fn(Option<u64>) -> M>>,
     on_activate: Option<OnActivate<M>>,
+    on_menu: Option<OnMenu<M>>,
     on_want: Option<OnRow<M>>,
     on_turn: Option<Box<dyn Fn(usize) -> M>>,
     on_arrange: Option<Box<dyn Fn() -> M>>,
@@ -177,6 +180,7 @@ impl<M: 'static> Tree<M> {
             table: table.on_arrange(|| What::Arranged),
             on_select: None,
             on_activate: None,
+            on_menu: None,
             on_want: None,
             on_turn: None,
             on_arrange: None,
@@ -231,6 +235,15 @@ impl<M: 'static> Tree<M> {
     #[must_use]
     pub fn on_activate(mut self, message: impl Fn(u64, Modifiers) -> M + 'static) -> Self {
         self.on_activate = Some(Box::new(message));
+        self
+    }
+
+    /// The message that asks for the menu of a row, by the right button or the menu key, with where to open it: for
+    /// `Ui::open_menu_by`. The row is selected by then, and with `several` maybe others.
+    #[must_use]
+    pub fn on_menu(mut self, message: impl Fn(u64, Rect) -> M + 'static) -> Self {
+        self.table = self.table.on_menu(What::Menu);
+        self.on_menu = Some(Box::new(message));
         self
     }
 
@@ -500,7 +513,9 @@ impl<M: 'static> Tree<M> {
         let on_turn = &self.on_turn;
         let (said, response) = response.split(&|what| match what {
             What::Turn(column) => on_turn.as_ref().map(|message| message(column)),
-            What::Select | What::Activate(_) | What::Sort(_) | What::Arranged => None,
+            What::Select | What::Activate(_) | What::Sort(_) | What::Arranged | What::Menu(..) => {
+                None
+            }
         });
         said.into_iter().fold(response, |response, what| match what {
             What::Select => self.tell_selected(response),
@@ -511,6 +526,15 @@ impl<M: 'static> Tree<M> {
                 self.arranged(response.and(sorted))
             }
             What::Arranged => self.arranged(response),
+            What::Menu(row, part) => {
+                // What only says that something is on its way, or failed, has none.
+                let shown = self.table.data.shown(row).filter(|shown| !shown.is_note);
+                let key = shown.and_then(|shown| self.table.data.key_of(shown.id));
+                match (&self.on_menu, key) {
+                    (Some(message), Some(key)) => response.message(message(key, part)),
+                    _ => response,
+                }
+            }
             // Only a menu says so.
             What::Turn(_) => response,
         })

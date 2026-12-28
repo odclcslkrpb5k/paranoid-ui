@@ -27,6 +27,7 @@ const EDGE: i32 = 1;
 enum Message {
     Selected(usize),
     Opened(usize),
+    Menu(usize, Rect),
     Sort(usize),
     Turn(usize),
     Arranged,
@@ -233,6 +234,40 @@ fn rows_are_chosen_and_opened_as_in_a_list() {
     assert_eq!(desk.key(Key::Down, SHIFT), [Message::Selected(1)]);
     assert_eq!(desk.key(Key::Enter, PLAIN), [Message::Opened(1)]);
     assert_eq!(desk.chosen(), [0, 1]);
+}
+
+#[test]
+fn a_row_asks_for_its_menu_and_is_selected_by_then() {
+    let mut desk = Desk::new(table((0..100).collect(), true).several().on_menu(Message::Menu));
+    let press = |desk: &mut Desk, at: Point| {
+        let said = desk.event(Event::Pressed(at, MouseButton::Right, PLAIN, 0));
+        desk.event(Event::Released(at, MouseButton::Right));
+        said
+    };
+    let (two, three) = (Desk::row(2), Desk::row(3));
+    let at = |place: Point| Rect::new(place.x - EDGE, place.y - EDGE, 1, 1);
+    let asked = [Message::Selected(2), Message::Menu(2, at(two))];
+    assert_eq!(press(&mut desk, two), asked);
+    desk.click(three, CTRL, 5000);
+    assert_eq!(press(&mut desk, two), [Message::Menu(2, at(two))], "about both");
+    assert_eq!(desk.chosen(), [2, 3]);
+    // By the keyboard it opens at the row, which is brought in sight if it was not.
+    desk.key(Key::Home, PLAIN);
+    let first = desk.key(Key::Menu, PLAIN);
+    let [Message::Menu(0, top)] = first[..] else { panic!("{first:?}") };
+    assert!(top.contains(Point::new(Desk::row(0).x - EDGE, Desk::row(0).y - EDGE)), "{top:?}");
+    desk.event(Event::Wheel(two, 1200, PLAIN));
+    assert_eq!(desk.key(Key::F(10), SHIFT), first);
+    // One that Ctrl has just let go is selected again: the menu is about it.
+    desk.click(two, PLAIN, 10_000);
+    desk.click(two, CTRL, 20_000);
+    assert_eq!(desk.chosen(), [0_u64; 0]);
+    assert!(matches!(desk.key(Key::Menu, PLAIN)[..], [.., Message::Menu(2, _)]));
+    assert_eq!(desk.chosen(), [2]);
+    // Without rows there is nothing to ask for.
+    desk.change(|table| table.change(|data| data.rows.clear()));
+    assert_eq!(desk.key(Key::Menu, PLAIN), []);
+    assert_eq!(press(&mut desk, two), []);
 }
 
 #[test]

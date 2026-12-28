@@ -27,6 +27,7 @@ enum Message {
     Number(i64),
     Row(usize),
     Activated(usize),
+    Menu(usize, Rect),
     ActivatedWith(usize, Modifiers),
     Submitted,
     Closed,
@@ -299,6 +300,33 @@ fn a_list_of_uneven_rows_is_clicked_and_walked() {
     assert_eq!(desk.selected(list), None);
     assert_eq!(desk.press(at(5)), []);
     assert_eq!(desk.key(Key::Enter), []);
+}
+
+#[test]
+fn a_row_of_a_list_asks_for_its_menu() {
+    let mut desk = Desk::new();
+    let list = desk.list(List::new().several().on_menu(Message::Menu));
+    let rect = desk.rect(list);
+    let press = |desk: &mut Desk, y: i32, time: u32| {
+        let at = Point::new(rect.x() + 20, rect.y() + 1 + y);
+        desk.ui.event(Event::Pressed(at, MouseButton::Right, PLAIN, time));
+        desk.ui.event(Event::Released(at, MouseButton::Right));
+        desk.ui.take_messages()
+    };
+    let part = Rect::new(19, 30, 1, 1);
+    assert_eq!(press(&mut desk, 30, 0), [Message::Row(1), Message::Menu(1, part)]);
+    desk.ui.event(Event::Key(Key::Char('a'), Modifiers { ctrl: true, ..PLAIN }));
+    assert_eq!(desk.ui.take_messages().len(), 1);
+    assert_eq!(press(&mut desk, 30, 9000), [Message::Menu(1, part)], "about all");
+    assert_eq!(desk.ui.view(list).unwrap().chosen().len(), 20);
+    desk.key(Key::Home);
+    // The first is 21 high.
+    let told = desk.key(Key::Menu);
+    assert!(matches!(told[..], [Message::Menu(0, part)] if part.h() == 21), "{told:?}");
+    desk.ui.update_view(list, |list| list.set_rows(Vec::new())).unwrap();
+    desk.show();
+    assert_eq!(press(&mut desk, 5, 20_000), []);
+    assert_eq!(desk.key(Key::Menu), []);
 }
 
 #[test]

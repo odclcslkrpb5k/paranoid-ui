@@ -187,6 +187,9 @@ hebrew_begins_left|tests|FAIL .*a_paragraph_begins_where_its_language_does
 space_pushes_the_line|tests|FAIL .*the_space_that_a_line_ends_with_hangs_out_of_it
 cut_is_not_measured_again|tests|FAIL .*a_line_made_to_fit_fits
 fuzzer_finds_a_fault|fuzzing|panicked at fuzz_targets/text.rs
+menu_of_another_row|tests|FAIL .*a_row_asks_for_its_menu
+menu_out_of_sight|tests|FAIL .*a_row_asks_for_its_menu
+menu_leaves_one_of_many|tests|FAIL .*a_row_of_a_list_asks_for_its_menu
 popup_keys_go_astray|tests|FAIL .*a_popup_window_is_typed_in
 window_stays_too_small|tests|FAIL .*a_window_grows_when_its_widgets_need
 number_past_its_range|tests|FAIL .*(arrows_and_keys_step_a_number|no_typing_leads_out)

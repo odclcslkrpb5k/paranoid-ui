@@ -25,6 +25,7 @@ enum Message {
     Opened(u64),
     Want(u64),
     Turn(usize),
+    Menu(u64, Rect),
     Arranged,
 }
 use Message::{Selected, Want};
@@ -527,4 +528,20 @@ proptest! {
             prop_assert_eq!(desk.walk(), seen);
         }
     }
+}
+
+#[test]
+fn a_row_of_a_tree_asks_for_its_menu() {
+    let mut desk = Desk::new(small().opened(&[1]).on_menu(Message::Menu));
+    let at = Desk::at(2, None);
+    let told = desk.event(Event::Pressed(at, MouseButton::Right, PLAIN, 0));
+    let place = Rect::new(at.x - 1, at.y - 1, 1, 1);
+    assert_eq!(told, [Selected(Some(12)), Message::Menu(12, place)]);
+    desk.event(Event::Released(at, MouseButton::Right));
+    assert!(matches!(desk.key(Key::Menu)[..], [Message::Menu(12, _)]));
+    // What says that something is on its way has none.
+    desk.change(|tree| tree.open(2));
+    let at = Desk::at(5, None);
+    let told = desk.event(Event::Pressed(at, MouseButton::Right, PLAIN, 9000));
+    assert!(!told.iter().any(|told| matches!(told, Message::Menu(..))), "{told:?}");
 }

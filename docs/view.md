@@ -118,6 +118,9 @@ screenful does. Its documentation has an example, and the gallery another.
 - **A column without a width** gets one from its title and the rows in sight, once. One that `grows` takes the room left over.
 - **Data that takes time** may give empty cells first: `on_sight` says which rows are wanted, and `change` brings them.
 - **All rows are as high,** in one line. A text that has no room is cut at its end, and shown whole when the pointer rests on it.
+- **A menu for the rows:** `on_menu(|row, part| ...)`, by the right button or the Menu key. Answer with `ui.open_menu_by(table, Some(part),
+  menu)`. A press on a row that is not selected selects it first; on one of several it leaves them, and the menu is about all that
+  `chosen` says. `List` and `Tree` have the same.
 - **The keyboard** has what it has in a `List`, and Left and Right scroll to the side. Up on the first row goes to the headings:
   there Enter sorts, the arrows go to the others, with Shift they change the width and with Ctrl move the column, and the Menu key
   opens the menu of columns. Down goes back.

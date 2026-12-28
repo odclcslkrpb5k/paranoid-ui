@@ -7,7 +7,7 @@ use paranoid_ui_base::{Button, Key, Modifiers, Point, Rect};
 use super::columns::{ArrangedColumn, Placed};
 use super::picked::Picked;
 use super::{Hand, STEP_ASIDE, Table, TableData, small, wheeled};
-use crate::menu::{Menu, MenuItem};
+use crate::menu::{Menu, MenuItem, is_menu_key};
 use crate::view::{Context, Response, View as _, ViewEvent};
 
 /// The timer that scrolls while a column is held beyond an edge, and how often.
@@ -41,6 +41,7 @@ impl<D: TableData, M: 'static> Table<D, M> {
             // Enter held goes no further than the first.
             ViewEvent::Key(Key::Enter, held) if held.types() && cx.is_repeat => Response::none(),
             ViewEvent::Key(key, held) if self.at_heading.is_some() => self.heading_key(key, held),
+            ViewEvent::Key(key, held) if is_menu_key(key, held) => self.menu_by_key(),
             ViewEvent::Key(key, held) if held.types() => self.key(cx, key, held),
             ViewEvent::Key(Key::Char('a'), held) if held.ctrl && !held.alt => self.all(),
             ViewEvent::Key(..) => Response::unused(),
@@ -220,11 +221,8 @@ impl<D: TableData, M: 'static> Table<D, M> {
         }
         if button == Button::Right {
             // The menu that follows is about what is selected.
-            return if self.is_chosen(place) {
-                Response::none()
-            } else {
-                self.choose(place, Modifiers::default())
-            };
+            let response = self.choose_for_menu(place);
+            return self.row_menu(response, place, Rect::new(at.x, at.y, 1, 1));
         }
         if button != Button::Left {
             return Response::none();
@@ -237,6 +235,34 @@ impl<D: TableData, M: 'static> Table<D, M> {
         });
         let is_double = count == 2 && is_same && !held.ctrl && !held.shift;
         if is_double { self.activate(response, held) } else { response }
+    }
+
+    /// Selects a row and no other, unless it is among those that are selected.
+    fn choose_for_menu(&mut self, place: usize) -> Response<M> {
+        if self.is_chosen(place) {
+            Response::none()
+        } else {
+            self.choose(place, Modifiers::default())
+        }
+    }
+
+    fn row_menu(&self, response: Response<M>, place: usize, part: Rect) -> Response<M> {
+        match (&self.on_menu, self.row(place)) {
+            (Some(message), Some(row)) => response.message(message(row, part)),
+            _ => response,
+        }
+    }
+
+    /// The menu of the row that the keyboard is at, below that row.
+    fn menu_by_key(&mut self) -> Response<M> {
+        if self.on_menu.is_none() || !self.window().contains(&self.selected) {
+            return Response::unused();
+        }
+        let response = self.choose_for_menu(self.selected).redraw();
+        self.reveal();
+        let response = self.sighted(response);
+        let part = self.rect(self.selected).intersect(self.body());
+        self.row_menu(response, self.selected, part)
     }
 
     fn activate(&self, response: Response<M>, held: Modifiers) -> Response<M> {
@@ -373,7 +399,7 @@ impl<D: TableData, M: 'static> Table<D, M> {
         };
         let is_plain = held == Modifiers::default();
         let is_right = key == Key::Right;
-        if key == Key::Menu || key == Key::F(10) && held.shift {
+        if is_menu_key(key, held) {
             return self.heading_menu(self.heading(now));
         }
         if matches!(key, Key::Left | Key::Right) && !held.alt && !held.logo {

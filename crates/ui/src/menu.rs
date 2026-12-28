@@ -4,7 +4,7 @@
 use std::fmt;
 use std::time::Duration;
 
-use paranoid_ui_base::{Button, Canvas, Event, Key, Point, Rect, Size};
+use paranoid_ui_base::{Button, Canvas, Event, Key, Modifiers, Point, Rect, Size};
 
 use crate::choices::OpenList;
 use crate::fonts::Fonts;
@@ -14,6 +14,11 @@ use crate::tree::{Id, Node, Raw, UiError};
 use crate::ui::{Edit, Ui};
 use crate::view::Axis;
 use crate::widget::{Kind, Label};
+
+/// Whether a key asks for the menu of what the keyboard is at.
+pub(crate) fn is_menu_key(key: Key, held: Modifiers) -> bool {
+    key == Key::Menu || key == Key::F(10) && held.shift
+}
 
 /// Resting on an item this long opens its menu, or closes another's: long enough to move across a
 /// neighbour on the way. Near GTK 3's 225 ms.

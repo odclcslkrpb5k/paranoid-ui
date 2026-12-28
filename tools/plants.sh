@@ -195,6 +195,9 @@ plant_hebrew_begins_left() { sed -i 's/Align::Start if line.is_backward => free,
 plant_space_pushes_the_line() { sed -i 's/if base % 2 == 1 { 0_i32.saturating_sub(hanging) } else { 0 }/if base % 2 == 1 { hanging.min(0) } else { 0 }/' crates/text/src/rich.rs; }
 plant_cut_is_not_measured_again() { sed -i 's/let excess = self.width(&around(text, &out)).saturating_sub(room);/let excess = self.width(ELLIPSIS).saturating_sub(room);/' crates/text/src/fit.rs; }
 plant_fuzzer_finds_a_fault() { sed -i 's/is_some_and(|found| found <= at)/is_some_and(|found| found < at)/' fuzz/fuzz_targets/text.rs; }
+plant_menu_of_another_row() { sed -i 's/            let response = self.choose_for_menu(place);/            let response = self.choose_for_menu(self.selected);/' crates/ui/src/table/input.rs; }
+plant_menu_out_of_sight() { sed -i 's/        let part = self.rect(self.selected).intersect(self.body());/        let part = self.rect(self.selected).moved(0, self.room.h());/' crates/ui/src/table/input.rs; }
+plant_menu_leaves_one_of_many() { sed -i 's/self.chosen.as_ref().map_or(row == self.selected, |(rows, _)| rows.contains(&row));/self.chosen.as_ref().map_or(row == self.selected, |(rows, _)| rows.len() == row);/' crates/ui/src/list.rs; }
 plant_popup_keys_go_astray() { sed -i 's/let is_held = self.grab(id, Shared { mouse: true, keys: false })?;/let is_held = self.grab(id, Shared { mouse: true, keys: true })?;/' "$window"; }
 plant_window_stays_too_small() { sed -i 's/fixed.unwrap_or_else(|| now.max(min))/fixed.unwrap_or_else(|| now.max(now))/' "$window"; }
 plant_number_past_its_range() { sed -i 's/number.value = to.clamp(number.least, number.most);/number.value = to.clamp(number.least, number.most.max(9999));/' crates/ui/src/number.rs; }

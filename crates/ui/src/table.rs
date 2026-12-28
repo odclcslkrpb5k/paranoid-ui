@@ -168,6 +168,8 @@ impl From<String> for TableCell<'_> {
     }
 }
 
+/// Asks for the menu of a row: its number, and where in the view to open it.
+type OnMenu<M> = Box<dyn Fn(usize, Rect) -> M>;
 type OnActivate<M> = Box<dyn Fn(usize, Modifiers) -> M>;
 type OnNumber<M> = Box<dyn Fn(usize) -> M>;
 type OnSight<M> = Box<dyn Fn(Range<usize>) -> M>;
@@ -242,6 +244,7 @@ pub struct Table<D, M> {
     empty: String,
     on_select: Option<OnNumber<M>>,
     on_activate: Option<OnActivate<M>>,
+    on_menu: Option<OnMenu<M>>,
     on_sort: Option<OnNumber<M>>,
     on_turn: Option<OnNumber<M>>,
     on_arrange: Option<Box<dyn Fn() -> M>>,
@@ -288,6 +291,7 @@ impl<D: TableData, M: 'static> Table<D, M> {
             empty: String::new(),
             on_select: None,
             on_activate: None,
+            on_menu: None,
             on_sort: None,
             on_turn: None,
             on_arrange: None,
@@ -341,6 +345,15 @@ impl<D: TableData, M: 'static> Table<D, M> {
     #[must_use]
     pub fn on_activate(mut self, message: impl Fn(usize, Modifiers) -> M + 'static) -> Self {
         self.on_activate = Some(Box::new(message));
+        self
+    }
+
+    /// The message that asks for the menu of a row, by the right button or the menu key, with where to open it: for
+    /// `Ui::open_menu_by`. The row is selected by then. With `several` the menu is about all that `chosen` says, for a press on one
+    /// of those leaves them so.
+    #[must_use]
+    pub fn on_menu(mut self, message: impl Fn(usize, Rect) -> M + 'static) -> Self {
+        self.on_menu = Some(Box::new(message));
         self
     }
 

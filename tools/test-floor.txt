@@ -33,7 +33,7 @@ paranoid-ui::aside 3
 paranoid-ui::buttons 9
 paranoid-ui::choices 19
 paranoid-ui::drag 9
-paranoid-ui::forms 17
+paranoid-ui::forms 18
 paranoid-ui::hotkey 4
 paranoid-ui::launch 3
 paranoid-ui::menu 16
@@ -45,10 +45,10 @@ paranoid-ui::select 8
 paranoid-ui::shuttle 12
 paranoid-ui::split 7
 paranoid-ui::surface 15
-paranoid-ui::table 18
+paranoid-ui::table 19
 paranoid-ui::tabs 12
 paranoid-ui::tips 6
 paranoid-ui::tray 6
-paranoid-ui::tree 13
+paranoid-ui::tree 14
 paranoid-ui::ui 27
 paranoid-ui::view 22

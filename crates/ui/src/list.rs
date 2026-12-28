@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use paranoid_ui_base::{Button, Color, Image, Key, Modifiers, Point, Rect, Size};
 
+use crate::menu::is_menu_key;
 use crate::theme::Theme;
 use crate::view::{Context, Measure, Painter, Response, Scroll, TextStyle, View, ViewEvent};
 
@@ -19,6 +20,8 @@ pub(crate) const AROUND: i32 = 2 * PADDING;
 /// A step of the wheel, 120 parts, is some three rows of text.
 const WHEEL: i64 = 2;
 
+/// Asks for the menu of a row: its number, and where in the view to open it.
+type OnMenu<M> = Box<dyn Fn(usize, Rect) -> M>;
 type OnActivate<M> = Box<dyn Fn(usize, Modifiers) -> M>;
 type OnRow<M> = Box<dyn Fn(usize) -> M>;
 
@@ -155,6 +158,7 @@ pub struct List<M> {
     empty: String,
     on_select: Option<OnRow<M>>,
     on_activate: Option<OnActivate<M>>,
+    on_menu: Option<OnMenu<M>>,
     /// The row that the left button went down on, and what was held then.
     pressed: Option<(usize, Modifiers)>,
     /// Other rows were set since they were drawn: only this many of the first are what the user sees.
@@ -199,6 +203,7 @@ impl<M: 'static> List<M> {
             empty: String::new(),
             on_select: None,
             on_activate: None,
+            on_menu: None,
             pressed: None,
             seen: None,
             is_to_reveal: false,
@@ -249,6 +254,15 @@ impl<M: 'static> List<M> {
     #[must_use]
     pub fn on_activate_with(mut self, message: impl Fn(usize, Modifiers) -> M + 'static) -> Self {
         self.on_activate = Some(Box::new(message));
+        self
+    }
+
+    /// The message that asks for the menu of a row, by the right button or the menu key, with where to open it: for
+    /// `Ui::open_menu_by`. The row is selected by then. With `several` the menu is about all that `chosen` says, for a press on one
+    /// of those leaves them so.
+    #[must_use]
+    pub fn on_menu(mut self, message: impl Fn(usize, Rect) -> M + 'static) -> Self {
+        self.on_menu = Some(Box::new(message));
         self
     }
 
@@ -482,6 +496,7 @@ impl<M: 'static> View<M> for List<M> {
                     response
                 }
             }
+            ViewEvent::Pressed { at, button: Button::Right, .. } => self.press_right(at),
             ViewEvent::Released { at, button: Button::Left } if self.at_one_click => {
                 // Let go elsewhere, it was not meant.
                 let is_same = |&(row, _): &(usize, Modifiers)| {
@@ -507,6 +522,7 @@ impl<M: 'static> View<M> for List<M> {
             }
             // Enter held on a list goes no further than the first.
             ViewEvent::Key(Key::Enter, held) if held.types() && cx.is_repeat => Response::none(),
+            ViewEvent::Key(key, held) if is_menu_key(key, held) => self.menu_by_key(),
             ViewEvent::Key(key, held) if held.types() => self.key(key, held),
             ViewEvent::Key(Key::Char('a'), held) if held.ctrl && !held.alt => self.all(),
             ViewEvent::Key(..) => Response::unused(),
@@ -578,6 +594,42 @@ impl<M: 'static> List<M> {
         };
         *rows = (0..self.rows.len()).collect();
         self.tell(&before)
+    }
+
+    /// Selects what the menu that follows is about, and asks for that.
+    fn press_right(&mut self, at: Point) -> Response<M> {
+        let row = self.row_at(at.y);
+        // As for the left button.
+        if self.on_menu.is_none() || row >= self.seen.unwrap_or(usize::MAX).min(self.rows.len()) {
+            return Response::none();
+        }
+        let response = self.choose_for_menu(row);
+        self.row_menu(response, row, Rect::new(at.x, at.y, 1, 1))
+    }
+
+    /// Selects a row and no other, unless it is among those that are selected.
+    fn choose_for_menu(&mut self, row: usize) -> Response<M> {
+        let is_chosen =
+            self.chosen.as_ref().map_or(row == self.selected, |(rows, _)| rows.contains(&row));
+        if is_chosen { Response::none() } else { self.choose_with(row, Modifiers::default()) }
+    }
+
+    fn row_menu(&self, response: Response<M>, row: usize, part: Rect) -> Response<M> {
+        match &self.on_menu {
+            Some(message) => response.message(message(row, part)),
+            None => response,
+        }
+    }
+
+    /// The menu of the row that the keyboard is at, below that row.
+    fn menu_by_key(&mut self) -> Response<M> {
+        if self.on_menu.is_none() || self.rows.is_empty() {
+            return Response::unused();
+        }
+        let response = self.choose_for_menu(self.selected).redraw();
+        self.reveal();
+        let part = self.place(self.selected).intersect(Rect::of(self.room));
+        self.row_menu(response, self.selected, part)
     }
 
     fn key(&mut self, key: Key, held: Modifiers) -> Response<M> {

@@ -18,7 +18,7 @@ use crate::fonts::{Fonts, SharedFonts};
 use crate::host::{Hold, Timer};
 use crate::icons::ButtonIcon;
 use crate::layout::{arrange, measure};
-use crate::menu::{Open, menu_of};
+use crate::menu::{Open, is_menu_key, menu_of};
 use crate::number::Spin;
 use crate::paint::{Shortened, State, field_inside, nearest, paint, scroll};
 use crate::record::Recording;
@@ -1413,7 +1413,7 @@ impl<M: Clone + 'static> Ui<M> {
 
     /// Opens an entry's menu for the Menu key or Shift+F10. False for anything else.
     fn open_entry_menu(&mut self, raw: Raw, key: Key, held: Modifiers) -> bool {
-        let is_menu_key = key == Key::Menu || (key == Key::F(10) && held.shift);
+        let is_menu_key = is_menu_key(key, held);
         if is_menu_key && self.ask_for_menu(Some(raw)) {
             // Below the widget, as the pointer may be anywhere.
             let below =
