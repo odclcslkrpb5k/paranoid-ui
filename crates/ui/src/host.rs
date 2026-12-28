@@ -432,24 +432,23 @@ impl<M: Clone + 'static> Ui<M> {
 
     fn lay_out_view(&mut self, raw: Raw, wanted: (Rect, u64)) {
         let all = wanted.0.inset(self.theme.bevel.into());
-        // Each bar takes room, and may make the other one needed. None goes again, even if everything now fits: that
-        // could go on for ever.
-        let mut has = (false, false);
-        loop {
-            let axis = match self.tree.get(raw) {
-                Some(Node { kind: Kind::View(host), .. }) => host.view.scroll().axis,
-                _ => return,
-            };
-            let (inside, bars) = Bars::new(all, self.theme.scrollbar.into(), axis, has);
-            self.give_room(raw, inside, bars);
-            let Some(Node { kind: Kind::View(host), .. }) = self.tree.get(raw) else {
-                return;
-            };
-            let (scroll, aside) = scrolls(&*host.view);
-            let before = has;
-            has = (has.0 || scroll.length > scroll.page, has.1 || aside.length > aside.page);
-            if has == before {
-                break;
+        let bars_now = match self.tree.get(raw) {
+            Some(Node { kind: Kind::View(host), .. }) => {
+                (host.bars.main.is_some(), host.bars.aside.is_some())
+            }
+            _ => return,
+        };
+        // Those that are there are mostly right still. To take them away and put them back would lay out all of a long text twice.
+        if bars_now == (false, false) || self.try_bars(raw, all, bars_now) != Some(bars_now) {
+            // Each bar takes room, and may make the other one needed. None goes again, even if everything now fits: that
+            // could go on for ever.
+            let mut has = (false, false);
+            while let Some(needs) = self.try_bars(raw, all, has) {
+                let before = has;
+                has = (has.0 || needs.0, has.1 || needs.1);
+                if has == before {
+                    break;
+                }
             }
         }
         if let Some(Node { kind: Kind::View(host), .. }) = self.tree.get_mut(raw) {
@@ -458,6 +457,21 @@ impl<M: Clone + 'static> Ui<M> {
         }
         self.hover_stale = true;
         self.damage = self.damage.union(wanted.0);
+    }
+
+    /// Lays a view out with these bars, along and across. Says which of them it needs in the room they leave.
+    fn try_bars(&mut self, raw: Raw, all: Rect, has: (bool, bool)) -> Option<(bool, bool)> {
+        let axis = match self.tree.get(raw) {
+            Some(Node { kind: Kind::View(host), .. }) => host.view.scroll().axis,
+            _ => return None,
+        };
+        let (inside, bars) = Bars::new(all, self.theme.scrollbar.into(), axis, has);
+        self.give_room(raw, inside, bars);
+        let Some(Node { kind: Kind::View(host), .. }) = self.tree.get(raw) else {
+            return None;
+        };
+        let (scroll, aside) = scrolls(&*host.view);
+        Some((scroll.length > scroll.page, aside.length > aside.page))
     }
 
     fn give_room(&mut self, raw: Raw, inside: Rect, bars: Bars) {

@@ -258,7 +258,10 @@ impl<M> Editor<M> {
             });
         }
         match found {
-            Some(range) => self.select(range),
+            Some(range) => {
+                self.note_sight();
+                self.select(range)
+            }
             None => Response::none().bell(),
         }
     }
@@ -280,6 +283,7 @@ impl<M> Editor<M> {
         if !is_found {
             return self.find_next(true);
         }
+        self.note_sight();
         let response = self.replace(selection, new);
         let response = self.on_change.iter().fold(response, |r, message| r.message(message()));
         let next = self.find_next(true);
@@ -308,6 +312,7 @@ impl<M> Editor<M> {
         if rest.saturating_add(all.len()) > self.max {
             return Response::none().bell();
         }
+        self.note_sight();
         let response = self.replace(first..last, &all);
         self.on_change.iter().fold(response, |response, message| response.message(message()))
     }

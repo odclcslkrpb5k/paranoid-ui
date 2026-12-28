@@ -42,10 +42,6 @@ impl<M: 'static> Editor<M> {
         event: ViewEvent,
         text: &mut Measure<'_>,
     ) -> Response<M> {
-        if self.is_stale {
-            let is_to_reveal = self.is_to_reveal;
-            self.settle(is_to_reveal, cx, text);
-        }
         match event {
             ViewEvent::Key(key, held) => self.key(cx, key, held, text),
             ViewEvent::Pressed { at, button: Button::Left, held, count } => {

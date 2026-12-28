@@ -45,10 +45,23 @@ Without the bar: `look_for`, `find_next`, `replace_found`, `replace_all` and `fo
 - **An `e` is not found in one with an accent on it,** and no half of any other character.
 - **All at once** is one step to undo. If the text would get too long, nothing is replaced.
 
+## For a view that follows it
+
+A page made of the text beside it, say.
+
+- **`take_edits`** gives each change since the last time: bytes, and what is in their place now, one after the other. Ask at `on_change`; it
+  needs `keeps_edits()`. Each change counts one, `from` and `to` say which text the changes are for and which they make. `None` instead of
+  changes means: read all of it again. That is so the first time, after `set_text`, and if over 1 MiB or 10,000 changes came between.
+- **`in_sight`** says which lines are seen, from a place in the first to a place in the last. A `LinePoint` is a line and how much of its height
+  is above: 12.5 is the middle of line 12, however often that is broken.
+- **`on_sight`** tells when that changed by something the user did: the wheel, the scrollbar, the caret, typing, finding, undoing.
+- **`scroll_to_line`** brings such a place to the top. That is the application's doing, and so `on_sight` is silent: two views can follow each other,
+  and neither answers the other for ever.
+
 ## Large texts
 
 A text is kept in pieces of 8 KiB at most, and only what is in sight is laid out. To type in the middle of 11 MB takes as long as in an empty text.
-Two things follow from that. The scrollbar goes by heights that are guessed until a line has been seen, and is a little off in a long text
+Two things follow from that. The scrollbar, and the end of a long line in `in_sight`, go by heights that are guessed until a line has been seen, and are a little off in a long text
 of uneven lines. And a line of over 8 KiB is broken there even if lines are not broken otherwise.
 
 It takes 64 MiB, or what `max_bytes` says. What goes over that is left out, with a beep.

@@ -287,10 +287,10 @@ fn an_icon_that_arrives_measures_nothing_and_draws_one_cell() {
     let rows = desk.view();
     assert_eq!((rows.measured, rows.layouts.len(), rows.painted.get()), (100_000, 2, 1));
     assert_eq!(desk.pixel(LEFT + 5, LEFT + 65), CLASSIC.active);
-    // Another size is a new layout, but the same widths.
+    // Another size is one new layout, with the bar that is there, and the same widths.
     desk.canvas = Canvas::new(Size::new(280, 180)).unwrap();
     desk.show();
-    assert_eq!((desk.view().measured, desk.view().layouts.len()), (100_000, 4));
+    assert_eq!((desk.view().measured, desk.view().layouts.len()), (100_000, 3));
     assert!(desk.show().is_empty());
 }
 
@@ -321,8 +321,15 @@ fn the_scrollbar_appears_when_needed_on_the_side_the_axis_says() {
     });
     desk.show();
     let above = Size::new(all.w(), all.h() - i32::from(CLASSIC.scrollbar));
-    assert_eq!(desk.view().layouts, [all, above]);
+    // The bar that is there is tried first.
+    assert_eq!(desk.view().layouts, [above]);
     assert_eq!(desk.pixel(150, 200 - 14), CLASSIC.trough);
+    desk.change(|rows| {
+        *rows = Rows::new(2);
+        Response::none().layout()
+    });
+    desk.show();
+    assert_eq!(desk.view().layouts.last(), Some(&all), "it goes when it is not needed");
 }
 
 #[test]
@@ -574,7 +581,7 @@ fn another_theme_lays_a_view_out_again() {
     desk.ui.set_theme(theme);
     let layouts = desk.view().layouts.len();
     desk.show();
-    assert_eq!(desk.view().layouts.len(), layouts + 2, "colours may be kept too");
+    assert_eq!(desk.view().layouts.len(), layouts + 1, "colours may be kept too");
 }
 
 #[test]

@@ -211,6 +211,11 @@ line_numbers_on_every_piece|tests|FAIL .*lines_have_numbers
 style_is_not_asked_again|tests|FAIL .*what_is_found_is_lit
 numbers_below_stay_old|tests|FAIL .*a_line_ended_where_it_was_broken
 accent_apart_at_a_seam|tests|FAIL .*an_accent_at_a_seam_joins
+edits_forget_undo|tests|FAIL .*whoever_follows_it_is_given_each_change
+edits_without_end|tests|FAIL .*whoever_follows_it_is_given_each_change
+sight_echoes|tests|FAIL .*it_says_which_lines_are_in_sight
+place_lost_with_the_bar|tests|FAIL .*it_says_which_lines_are_in_sight
+long_text_laid_out_twice|tests|FAIL .*the_scrollbar_appears_when_needed
 popup_keys_go_astray|tests|FAIL .*a_popup_window_is_typed_in
 window_stays_too_small|tests|FAIL .*a_window_grows_when_its_widgets_need
 number_past_its_range|tests|FAIL .*(arrows_and_keys_step_a_number|no_typing_leads_out)

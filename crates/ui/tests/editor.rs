@@ -2,9 +2,9 @@
 
 use paranoid_ui::theme::CLASSIC;
 use paranoid_ui::{
-    Canvas, ClipboardAsk, Color, Column, Editor, Event, Family, Find, FindBar, Finding, FontFiles,
-    Fonts, Got, Id, Key, Mark, Modifiers, MouseButton, Point, Rect, Response, Selection, Size,
-    TextSize, Ui, View as _,
+    Canvas, ClipboardAsk, Color, Column, Editor, Edits, Event, Family, Find, FindBar, Finding,
+    FontFiles, Fonts, Got, Id, Key, LinePoint, Mark, Modifiers, MouseButton, Point, Rect, Response,
+    Selection, Size, TextSize, Ui, View as _,
 };
 use proptest::prelude::*;
 use unicode_segmentation::UnicodeSegmentation;
@@ -27,8 +27,9 @@ enum Message {
     Moved,
     Key(Key),
     Find(Finding),
+    Sight,
 }
-use Message::{Changed, Moved};
+use Message::{Changed, Moved, Sight};
 
 type Notes = Editor<Message>;
 
@@ -149,6 +150,15 @@ impl Desk {
     fn press(&mut self, at: Point, held: Modifiers, time: u32) {
         self.event(Event::Pressed(at, MouseButton::Left, held, time));
         self.event(Event::Released(at, MouseButton::Left));
+    }
+
+    fn edits(&mut self) -> Edits {
+        let mut edits = None;
+        self.change(|editor| {
+            edits = Some(editor.take_edits());
+            Response::none()
+        });
+        edits.unwrap()
     }
 
     /// Paints what changed over what was there.
@@ -660,6 +670,74 @@ fn undoing_elsewhere_leaves_no_second_caret() {
 }
 
 #[test]
+fn whoever_follows_it_is_given_each_change() {
+    let mut desk = Desk::new(Editor::new().with_text("ab").keeps_edits());
+    let first = desk.edits();
+    assert_eq!((first.from, first.edits), (0, None), "all is new");
+    assert_eq!(desk.edits(), Edits { from: first.to, to: first.to, edits: Some(Vec::new()) });
+    desk.type_text("x");
+    desk.change(|editor| editor.replace(1..3, "yz"));
+    desk.held(Key::Char('z'), CTRL);
+    let next = desk.edits();
+    assert_eq!((next.from, next.to), (first.to, first.to + 3));
+    let next: Vec<_> =
+        next.edits.unwrap().into_iter().map(|edit| (edit.bytes, edit.text)).collect();
+    assert_eq!(next, [(0..0, "x".into()), (1..3, "yz".into()), (1..3, "ab".into())]);
+    desk.change(|editor| editor.set_text("new"));
+    assert_eq!(desk.edits().edits, None);
+    // Nobody asks for long: then it is less to read the text.
+    desk.paste(&"long ".repeat(300_000));
+    let last = desk.edits();
+    assert_eq!((last.to - last.from, last.edits), (1, None));
+    desk.type_text("x");
+    assert_eq!(desk.edits().edits.unwrap().len(), 1);
+}
+
+#[test]
+fn it_says_which_lines_are_in_sight_and_goes_to_one() {
+    // Every fifth line is broken into several.
+    let lines = (0..200).map(|n| if n % 5 == 0 { "word ".repeat(30) } else { "x".into() });
+    let text = lines.collect::<Vec<_>>().join("\n");
+    let mut desk = Desk::new(Editor::new().with_text(&text).on_sight(|| Sight));
+    let (first, last) = desk.view().in_sight();
+    assert_eq!(first, LinePoint::default());
+    assert!((2..8).contains(&last.line), "{last:?}");
+    for (line, fraction) in [(100, 0.0), (100, 0.5), (103, 0.0), (50, 0.75), (0, 0.5)] {
+        let to = LinePoint { line, fraction };
+        assert_eq!(desk.change(|editor| editor.scroll_to_line(to)), [], "it was not the user");
+        let (first, _) = desk.view().in_sight();
+        assert_eq!(first.line, line);
+        assert!((first.fraction - fraction).abs() < 0.02, "{first:?} {fraction}");
+    }
+    // Another width breaks the lines before it elsewhere, and leaves this where it is.
+    let to = LinePoint { line: 50, fraction: 0.5 };
+    desk.change(|editor| editor.scroll_to_line(to));
+    for wide in [120, 400, 200] {
+        desk.ui.layout(Size::new(wide, 120));
+        let (first, _) = desk.view().in_sight();
+        assert_eq!(first.line, 50, "{wide}");
+        assert!((first.fraction - 0.5).abs() < 0.05, "{first:?} {wide}");
+    }
+    // As near as can be: the last line cannot be at the top.
+    desk.change(|editor| editor.scroll_to_line(LinePoint { line: 9999, fraction: 0.0 }));
+    let scroll = desk.view().scroll();
+    assert_eq!(scroll.position, scroll.end());
+    assert_eq!(desk.view().in_sight().1, LinePoint { line: 199, fraction: 1.0 });
+    // The user does: by the wheel, by the caret, by typing, and by finding.
+    desk.change(|editor| editor.scroll_to_line(LinePoint::default()));
+    assert_eq!(desk.event(Event::Wheel(Point::new(50, 50), 120, PLAIN)), [Sight]);
+    assert_eq!(desk.event(Event::Wheel(Point::new(50, 50), -120, PLAIN)), [Sight]);
+    assert_eq!(desk.event(Event::Wheel(Point::new(50, 50), -120, PLAIN)), [], "it is at the top");
+    assert_eq!(desk.key(Key::Right), [Moved]);
+    assert_eq!(desk.held(Key::End, CTRL), [Moved, Sight]);
+    desk.change(|editor| editor.scroll_to_line(LinePoint::default()));
+    assert_eq!(desk.key(Key::Char('y')), [Changed, Moved, Sight]);
+    desk.change(|editor| editor.look_for(Some(Find::new("x"))));
+    assert_eq!(desk.change(|editor| editor.find_next(true)), [Sight]);
+    assert_eq!(desk.change(|editor| editor.select(0..0)), [], "but for the application itself");
+}
+
+#[test]
 fn a_large_text_is_looked_through_in_no_time() {
     let line = "Forty megabytes of this are no reason to wait, are they?\n";
     let mut desk = Desk::with(&line.repeat(100_000));
@@ -770,12 +848,13 @@ proptest! {
         acts in prop::collection::vec(act(), 1..40),
     ) {
         let editor = Editor::new().with_text(&start);
-        let editor = if wraps { editor } else { editor.without_wrapping() };
+        let editor = if wraps { editor } else { editor.without_wrapping() }.keeps_edits();
         let mut desk = Desk::new(if has_numbers { editor.line_numbers() } else { editor });
         if finds {
             desk.change(|editor| editor.look_for(Some(Find::new("a"))));
         }
-        let mut time = 0_u32;
+        let (mut time, mut follower) = (0_u32, start.clone());
+        let mut number = desk.edits().to;
         for act in acts {
             match act {
                 Act::Key(key, held) => drop(desk.held(key, held)),
@@ -800,6 +879,13 @@ proptest! {
                 }
             }
             let text = desk.text();
+            // Whoever makes the same changes has the same text.
+            let edits = desk.edits();
+            prop_assert_eq!(std::mem::replace(&mut number, edits.to), edits.from);
+            for edit in edits.edits.unwrap() {
+                follower.replace_range(edit.bytes, &edit.text);
+            }
+            prop_assert_eq!(&follower, &text);
             let selection = desk.view().selection();
             for end in [selection.start, selection.end] {
                 let line = text.get(..end).unwrap_or_default().rsplit('\n').next().unwrap_or_default();

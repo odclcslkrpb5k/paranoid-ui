@@ -33,7 +33,7 @@ paranoid-ui::aside 3
 paranoid-ui::buttons 9
 paranoid-ui::choices 19
 paranoid-ui::drag 9
-paranoid-ui::editor 25
+paranoid-ui::editor 27
 paranoid-ui::forms 18
 paranoid-ui::hotkey 4
 paranoid-ui::launch 3

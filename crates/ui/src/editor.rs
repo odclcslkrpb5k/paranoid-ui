@@ -2,6 +2,7 @@
 
 mod find;
 mod find_bar;
+mod follow;
 mod history;
 mod input;
 mod text;
@@ -16,6 +17,8 @@ use paranoid_ui_text::{Family, Layout, Mark, RichText, TextFace};
 
 pub use self::find::Find;
 pub use self::find_bar::{FindBar, Finding};
+use self::follow::Log;
+pub use self::follow::{Edit, Edits, LinePoint};
 use self::history::{History, Kind, Step};
 use self::text::{Guess, Text};
 use crate::view::{Context, Measure, Painter, Response, Scroll, View, ViewEvent};
@@ -122,6 +125,12 @@ pub struct Editor<M> {
     has_numbers: bool,
     gutter: i32,
     marks: Option<Marks>,
+    log: Option<Log>,
+    /// The place that is to be at the top, once the heights there are known.
+    goes_to: Option<LinePoint>,
+    /// What was in sight before something was done for the user, which is told once it is laid out.
+    seen: Option<(LinePoint, LinePoint)>,
+    on_sight: Option<Box<dyn Fn() -> M>>,
     on_change: Option<Box<dyn Fn() -> M>>,
     on_move: Option<Box<dyn Fn() -> M>>,
 }
@@ -174,6 +183,10 @@ impl<M> Editor<M> {
             has_numbers: false,
             gutter: 0,
             marks: None,
+            log: None,
+            goes_to: None,
+            seen: None,
+            on_sight: None,
             on_change: None,
             on_move: None,
         }
@@ -342,6 +355,10 @@ impl<M> Editor<M> {
         };
         (self.caret, self.anchor, self.goal) = (Place::default(), 0, None);
         self.history = History::default();
+        if let Some(log) = &mut self.log {
+            log.forget();
+        }
+        self.goes_to = None;
         (self.position, self.aside, self.widest) = (0, 0, 0);
         self.made_for = None;
         self.drag = None;
@@ -381,12 +398,14 @@ impl<M> Editor<M> {
 
     /// Takes the last step back.
     pub fn undo(&mut self) -> Response<M> {
+        self.note_sight();
         self.turn_back();
         self.moved_from_outside()
     }
 
     /// Does again what was undone last.
     pub fn redo(&mut self) -> Response<M> {
+        self.note_sight();
         self.turn_forward();
         self.moved_from_outside()
     }
@@ -411,9 +430,17 @@ impl<M> Editor<M> {
             before: (self.anchor, self.caret.byte),
         };
         let end = step.new_bytes().end;
-        self.text.replace(bytes, new);
+        self.put_in(bytes, new);
         self.history.add(step, kind);
         self.put_caret(end);
+    }
+
+    /// Changes the text, and notes that for whoever follows it.
+    fn put_in(&mut self, bytes: Range<usize>, new: &str) {
+        self.text.replace(bytes.clone(), new);
+        if let Some(log) = &mut self.log {
+            log.add(bytes, new);
+        }
     }
 
     /// Puts the caret at a byte, or after the character that this is in: an accent that was typed joins the letter before it.
@@ -428,7 +455,7 @@ impl<M> Editor<M> {
         let Some(step) = self.history.undo() else {
             return false;
         };
-        self.text.replace(step.new_bytes(), &step.removed);
+        self.put_in(step.new_bytes(), &step.removed);
         (self.anchor, self.caret) = (step.before.0, Place::at(step.before.1));
         true
     }
@@ -437,7 +464,7 @@ impl<M> Editor<M> {
         let Some(step) = self.history.redo() else {
             return false;
         };
-        self.text.replace(step.old_bytes(), &step.inserted);
+        self.put_in(step.old_bytes(), &step.inserted);
         self.put_caret(step.new_bytes().end);
         true
     }
@@ -503,12 +530,10 @@ impl<M> Editor<M> {
             room.checked_div(width).unwrap_or(1).max(1)
         });
         // What is in sight stays where it is.
-        let first = self.text.find_down(self.scroll_down().position);
-        let start = first.start;
-        self.text.forget_heights(Guess { line: self.line, bytes });
-        if self.position > 0 {
-            self.position = self.text.find(start).top;
+        if self.goes_to.is_none() && self.position > 0 {
+            self.goes_to = Some(self.in_sight().0);
         }
+        self.text.forget_heights(Guess { line: self.line, bytes });
     }
 
     fn styled(&self, text: &str, cx: &Context<'_>, measure: &Measure<'_>) -> RichText {
@@ -550,6 +575,9 @@ impl<M> Editor<M> {
         (self.is_stale, self.is_to_reveal) = (false, false);
         let (mut position, mut length) = (self.position, 0);
         for _ in 0..TRIES {
+            if let Some(to) = self.goes_to {
+                self.position = self.position_of(to);
+            }
             if reveal {
                 self.reveal(cx, measure);
             }
@@ -560,8 +588,17 @@ impl<M> Editor<M> {
             }
             (position, length) = (self.position, self.text.height());
         }
+        self.goes_to = None;
         self.position = self.scroll_down().position;
         self.aside = self.scroll_across().position;
+    }
+
+    /// Lays out what the application changed since the last time, before anything else is done to it.
+    fn catch_up(&mut self, cx: &Context<'_>, measure: &mut Measure<'_>) {
+        if self.is_stale {
+            let is_to_reveal = self.is_to_reveal;
+            self.settle(is_to_reveal, cx, measure);
+        }
     }
 
     /// Lays out the pieces from the first in sight to the last.
@@ -669,7 +706,8 @@ impl<M: 'static> View<M> for Editor<M> {
             && self.caret_rect(self.caret).is_some_and(|caret| !caret.intersect(all).is_empty());
         let is_to_reveal = self.is_to_reveal || was_seen;
         self.settle(is_to_reveal, cx, text);
-        Response::none()
+        let before = self.seen.take();
+        self.tell_sight(before, Response::none())
     }
 
     fn scroll(&self) -> Scroll {
@@ -691,7 +729,10 @@ impl<M: 'static> View<M> for Editor<M> {
         event: ViewEvent,
         text: &mut Measure<'_>,
     ) -> Response<M> {
-        self.take(cx, event, text)
+        self.catch_up(cx, text);
+        let before = self.sight();
+        let response = self.take(cx, event, text);
+        self.tell_sight(before, response)
     }
 
     fn pasted(
@@ -701,7 +742,12 @@ impl<M: 'static> View<M> for Editor<M> {
         text: &mut Measure<'_>,
     ) -> Response<M> {
         match got.text() {
-            Some(new) if !self.is_read_only => self.paste(cx, &new, text),
+            Some(new) if !self.is_read_only => {
+                self.catch_up(cx, text);
+                let before = self.sight();
+                let response = self.paste(cx, &new, text);
+                self.tell_sight(before, response)
+            }
             _ => Response::none(),
         }
     }

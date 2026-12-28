@@ -218,6 +218,11 @@ plant_line_numbers_on_every_piece() { sed -i 's/shown.number = is_first.then_som
 plant_style_is_not_asked_again() { sed -i 's/let layout = if let Some(kept) = self.kept.get(found.text) {/let layout = if let Some(kept) = self.kept.values().next() {/' crates/ui/src/editor.rs; }
 plant_numbers_below_stay_old() { sed -i 's/\&\& now.lines == before.lines;/\&\& now.lines >= before.lines;/' crates/ui/src/editor/input.rs; }
 plant_accent_apart_at_a_seam() { sed -i 's/            if !part.ends {/            if !part.ends \&\& new.is_empty() {/' crates/ui/src/editor/text.rs; }
+plant_edits_forget_undo() { sed -i 's/        self.put_in(step.new_bytes(), \&step.removed);/        self.text.replace(step.new_bytes(), \&step.removed);/' crates/ui/src/editor.rs; }
+plant_edits_without_end() { sed -i 's/if self.bytes > MOST_KEPT || edits/if self.bytes > usize::MAX - MOST_KEPT || edits/' crates/ui/src/editor/follow.rs; }
+plant_sight_echoes() { sed -i 's/        self.goes_to = Some(to);/        self.note_sight();\n        self.goes_to = Some(to);/' crates/ui/src/editor/follow.rs; }
+plant_place_lost_with_the_bar() { sed -i 's/if self.goes_to.is_none() \&\& self.position > 0 {/if self.goes_to.is_none() \&\& self.position < 0 {/' crates/ui/src/editor.rs; }
+plant_long_text_laid_out_twice() { sed -i 's/if bars_now == (false, false) || self/if bars_now != (true, true) || self/' crates/ui/src/host.rs; }
 plant_popup_keys_go_astray() { sed -i 's/let is_held = self.grab(id, Shared { mouse: true, keys: false })?;/let is_held = self.grab(id, Shared { mouse: true, keys: true })?;/' "$window"; }
 plant_window_stays_too_small() { sed -i 's/fixed.unwrap_or_else(|| now.max(min))/fixed.unwrap_or_else(|| now.max(now))/' "$window"; }
 plant_number_past_its_range() { sed -i 's/number.value = to.clamp(number.least, number.most);/number.value = to.clamp(number.least, number.most.max(9999));/' crates/ui/src/number.rs; }
