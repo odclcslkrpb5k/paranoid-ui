@@ -190,6 +190,16 @@ fuzzer_finds_a_fault|fuzzing|panicked at fuzz_targets/text.rs
 menu_of_another_row|tests|FAIL .*a_row_asks_for_its_menu
 menu_out_of_sight|tests|FAIL .*a_row_asks_for_its_menu
 menu_leaves_one_of_many|tests|FAIL .*a_row_of_a_list_asks_for_its_menu
+editor_undoes_by_letters|tests|FAIL .*undo_takes_back_what_people_think
+editor_saved_too_soon|tests|FAIL .*undo_takes_back_what_people_think
+editor_draws_too_little|tests|FAIL .*it_keeps_its_word_whatever_is_done
+editor_pastes_what_is_unseen|tests|FAIL .*it_copies_cuts_and_pastes
+editor_is_written_in_though_read|tests|FAIL .*what_is_for_reading_is_not_changed
+editor_forgets_dos|tests|FAIL .*a_text_has_the_line_ends_it_came_with
+editor_line_end_is_the_next|tests|FAIL .*a_line_that_is_too_long_is_broken
+editor_piece_too_long|tests|FAIL .*a_long_line_is_several_pieces
+arrows_go_through_the_text|tests|FAIL .*the_arrows_go_through_hebrew
+tab_leaves_the_editor|tests|FAIL .*tab_types_or_leaves
 popup_keys_go_astray|tests|FAIL .*a_popup_window_is_typed_in
 window_stays_too_small|tests|FAIL .*a_window_grows_when_its_widgets_need
 number_past_its_range|tests|FAIL .*(arrows_and_keys_step_a_number|no_typing_leads_out)

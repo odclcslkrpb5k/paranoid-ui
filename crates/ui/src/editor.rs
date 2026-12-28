@@ -1,0 +1,685 @@
+//! An editor for text of many lines.
+
+mod history;
+mod input;
+mod text;
+
+use std::collections::BTreeMap;
+use std::fmt;
+use std::ops::Range;
+use std::sync::Arc;
+
+use paranoid_ui_base::{Point, Pointer, Rect, Size};
+use paranoid_ui_text::{Family, Layout, RichText, TextFace};
+
+use self::history::{History, Kind, Step};
+use self::text::{Guess, Text};
+use crate::view::{Context, Measure, Painter, Response, Scroll, View, ViewEvent};
+
+/// The room beside the text, and above and below it.
+const GAP: i32 = 4;
+
+/// The longest text, in bytes, unless `max_bytes` says otherwise.
+const MAX_BYTES: usize = 64 << 20;
+
+/// Bytes of text whose layouts are kept beside those in sight.
+const MAX_KEPT: usize = 1 << 18;
+
+/// How often the place in sight is worked out again. Heights are guessed until they are seen, so what is in sight may move the
+/// place that it was worked out from.
+const TRIES: usize = 6;
+
+/// A piece of the text that is in sight.
+#[derive(Clone, Debug)]
+struct Shown {
+    start: usize,
+    /// From the top of all.
+    top: i64,
+    ends: bool,
+    layout: Arc<Layout>,
+}
+
+/// Where the caret is, or was when a selection was begun.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Place {
+    byte: usize,
+    /// At the end of a line that was broken there, and not at the start of the next.
+    is_end: bool,
+}
+
+impl Place {
+    const fn at(byte: usize) -> Self {
+        Self { byte, is_end: false }
+    }
+}
+
+/// What a drag selects by.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum By {
+    Letters,
+    Words,
+    Lines,
+}
+
+/// An editor for text of many lines: notes, mail, settings, code. It is a `View`: add it with `Ui::add_view`, and change it with
+/// `Ui::update_view`.
+///
+/// ```
+/// # use paranoid_ui::Editor;
+/// # #[derive(Clone)]
+/// # enum Message { Edited }
+/// let notes = Editor::new().with_text("Milk\nBread\n").on_change(|| Message::Edited);
+/// // For `Message::Edited`: `ui.view(notes)?.is_changed()` says whether there is anything to save.
+/// ```
+#[expect(clippy::struct_excessive_bools, reason = "independent facts, not one state")]
+pub struct Editor<M> {
+    text: Text,
+    /// Lines ended with `\r\n` when it was set, and do so when it is read.
+    is_dos: bool,
+    caret: Place,
+    /// The other end of the selection.
+    anchor: usize,
+    history: History,
+    /// How far to the right Up and Down go, once they were used.
+    goal: Option<i32>,
+    /// What the left button selects by while it is down, and the first of it.
+    drag: Option<(By, Range<usize>)>,
+    position: i64,
+    aside: i64,
+    room: Size,
+    line: i32,
+    /// The widest line seen yet, if none is broken.
+    widest: i32,
+    shown: Vec<Shown>,
+    /// Layouts by their text, and the length of those.
+    kept: BTreeMap<Arc<str>, Arc<Layout>>,
+    kept_bytes: usize,
+    /// What the layouts were made for: their room, and the look.
+    made_for: Option<(Option<i32>, u64)>,
+    /// The text was changed from elsewhere since it was laid out, and whether the caret is to be brought in sight.
+    is_stale: bool,
+    is_to_reveal: bool,
+    family: Family,
+    wraps: bool,
+    is_read_only: bool,
+    takes_tab: bool,
+    keeps_indent: bool,
+    max: usize,
+    on_change: Option<Box<dyn Fn() -> M>>,
+    on_move: Option<Box<dyn Fn() -> M>>,
+}
+
+impl<M> fmt::Debug for Editor<M> {
+    /// Without the text, which is nobody else's.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Editor").field("bytes", &self.text.len()).finish_non_exhaustive()
+    }
+}
+
+impl<M> Default for Editor<M> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Before the first layout, which guesses again.
+const NO_GUESS: Guess = Guess { line: 1, bytes: 80 };
+
+impl<M> Editor<M> {
+    #[must_use]
+    pub fn new() -> Self {
+        Self {
+            text: Text::new("", NO_GUESS),
+            is_dos: false,
+            caret: Place::default(),
+            anchor: 0,
+            history: History::default(),
+            goal: None,
+            drag: None,
+            position: 0,
+            aside: 0,
+            room: Size::default(),
+            line: 1,
+            widest: 0,
+            shown: Vec::new(),
+            kept: BTreeMap::new(),
+            kept_bytes: 0,
+            made_for: None,
+            is_stale: true,
+            is_to_reveal: false,
+            family: Family::Interface,
+            wraps: true,
+            is_read_only: false,
+            takes_tab: true,
+            keeps_indent: false,
+            max: MAX_BYTES,
+            on_change: None,
+            on_move: None,
+        }
+    }
+
+    /// The text at the start.
+    #[must_use]
+    pub fn with_text(mut self, text: &str) -> Self {
+        self.put(text);
+        self
+    }
+
+    /// Letters of one width, say. Without this it has those of the widgets.
+    #[must_use]
+    pub const fn family(mut self, family: Family) -> Self {
+        self.family = family;
+        self
+    }
+
+    /// Does not break lines that are too long for the view: they scroll to the side. For code.
+    #[must_use]
+    pub const fn without_wrapping(mut self) -> Self {
+        self.wraps = false;
+        self
+    }
+
+    /// The user can select and copy, and change nothing. The application still can.
+    #[must_use]
+    pub const fn read_only(mut self) -> Self {
+        self.is_read_only = true;
+        self
+    }
+
+    /// Tab goes to the next widget, and types nothing: for a few lines in a form. Without this Ctrl and Tab does that.
+    #[must_use]
+    pub const fn tab_leaves(mut self) -> Self {
+        self.takes_tab = false;
+        self
+    }
+
+    /// Enter begins the next line with the spaces and tabs that this one has: for code.
+    #[must_use]
+    pub const fn keeps_indent(mut self) -> Self {
+        self.keeps_indent = true;
+        self
+    }
+
+    /// The longest text that can be typed or pasted, in bytes: 64 MiB if this is not said. What goes over it is left out, with a
+    /// beep.
+    #[must_use]
+    pub const fn max_bytes(mut self, max: usize) -> Self {
+        self.max = max;
+        self
+    }
+
+    /// The message when the user has changed the text. It does not have the text, which may be long: read it when it is
+    /// needed.
+    #[must_use]
+    pub fn on_change(mut self, message: impl Fn() -> M + 'static) -> Self {
+        self.on_change = Some(Box::new(message));
+        self
+    }
+
+    /// The message when the caret or the selection moved, also with a change: for what shows its line and column.
+    #[must_use]
+    pub fn on_move(mut self, message: impl Fn() -> M + 'static) -> Self {
+        self.on_move = Some(Box::new(message));
+        self
+    }
+
+    /// The whole text, with the line ends that it was set with.
+    #[must_use]
+    pub fn text(&self) -> String {
+        let text = self.text.part(0..self.text.len());
+        if self.is_dos { text.replace('\n', "\r\n") } else { text }
+    }
+
+    /// Bytes in the text, with one for the end of each line. All places in it count so.
+    #[must_use]
+    pub const fn len(&self) -> usize {
+        self.text.len()
+    }
+
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
+        self.text.len() == 0
+    }
+
+    /// How many lines there are: at least one.
+    #[must_use]
+    pub const fn lines(&self) -> usize {
+        self.text.lines()
+    }
+
+    /// The line and the column that the caret is in, both from 0. A column is what a reader sees as a character.
+    #[must_use]
+    pub fn line_and_column(&self) -> (usize, usize) {
+        use unicode_segmentation::UnicodeSegmentation;
+        let line = self.text.line(self.caret.byte);
+        let before = self.text.part(self.text.line_start(line)..self.caret.byte);
+        (line, before.graphemes(true).count())
+    }
+
+    /// The selected bytes, or where the caret is if nothing is.
+    #[must_use]
+    pub fn selection(&self) -> Range<usize> {
+        self.anchor.min(self.caret.byte)..self.anchor.max(self.caret.byte)
+    }
+
+    /// Some of the text, with lines that end in `\n`.
+    #[must_use]
+    pub fn part(&self, bytes: Range<usize>) -> String {
+        self.text.part(bytes)
+    }
+
+    #[must_use]
+    pub fn selected_text(&self) -> String {
+        self.text.part(self.selection())
+    }
+
+    /// Whether the text is another than it was when it was set, or at the last `saved`. Undoing back to that is as good.
+    #[must_use]
+    pub fn is_changed(&self) -> bool {
+        !self.history.is_saved()
+    }
+
+    /// The text has been saved as it is now.
+    pub fn saved(&mut self) {
+        self.history.save();
+    }
+
+    #[must_use]
+    pub fn can_undo(&self) -> bool {
+        self.history.can_undo()
+    }
+
+    #[must_use]
+    pub const fn can_redo(&self) -> bool {
+        self.history.can_redo()
+    }
+
+    fn put(&mut self, text: &str) {
+        let ends = text.matches('\n').count();
+        // Only if all do. Else what is there stays there, unseen.
+        self.is_dos = ends > 0 && text.matches("\r\n").count() == ends;
+        self.text = if self.is_dos {
+            Text::new(&text.replace("\r\n", "\n"), NO_GUESS)
+        } else {
+            Text::new(text, NO_GUESS)
+        };
+        (self.caret, self.anchor, self.goal) = (Place::default(), 0, None);
+        self.history = History::default();
+        (self.position, self.aside, self.widest) = (0, 0, 0);
+        self.made_for = None;
+        self.drag = None;
+        self.is_stale = true;
+    }
+}
+
+/// What the application changes. None of it sends a message.
+impl<M> Editor<M> {
+    /// Another text, with nothing to undo and the caret at its start.
+    pub fn set_text(&mut self, text: &str) -> Response<M> {
+        self.put(text);
+        Response::none().layout()
+    }
+
+    /// Selects these bytes, or puts the caret there if there are none, and brings the end in sight.
+    pub fn select(&mut self, bytes: Range<usize>) -> Response<M> {
+        self.anchor = self.text.stop_at(bytes.start);
+        self.caret = Place::at(self.text.stop_at(bytes.end.max(bytes.start)));
+        self.moved_from_outside()
+    }
+
+    /// Puts a text in the place of these bytes, which can be undone. The caret goes after it.
+    pub fn replace(&mut self, bytes: Range<usize>, new: &str) -> Response<M> {
+        let start = self.text.stop_at(bytes.start);
+        let end = self.text.stop_at(bytes.end.max(bytes.start));
+        self.change(start..end, new, Kind::Other);
+        self.moved_from_outside()
+    }
+
+    /// Takes the last step back.
+    pub fn undo(&mut self) -> Response<M> {
+        self.turn_back();
+        self.moved_from_outside()
+    }
+
+    /// Does again what was undone last.
+    pub fn redo(&mut self) -> Response<M> {
+        self.turn_forward();
+        self.moved_from_outside()
+    }
+
+    fn moved_from_outside(&mut self) -> Response<M> {
+        self.history.close();
+        self.goal = None;
+        (self.is_stale, self.is_to_reveal) = (true, true);
+        Response::none().layout()
+    }
+}
+
+/// The text and what is done to it, without a look at where it is seen.
+impl<M> Editor<M> {
+    /// Every change goes through here. The caret goes after what is new.
+    fn change(&mut self, bytes: Range<usize>, new: &str, kind: Kind) {
+        let removed = self.text.part(bytes.clone());
+        let step = Step {
+            at: bytes.start,
+            removed,
+            inserted: new.to_owned(),
+            before: (self.anchor, self.caret.byte),
+        };
+        let end = step.new_bytes().end;
+        self.text.replace(bytes, new);
+        self.history.add(step, kind);
+        self.put_caret(end);
+    }
+
+    /// Puts the caret at a byte, or after the character that this is in: an accent that was typed joins the letter before it.
+    fn put_caret(&mut self, byte: usize) {
+        let stop = self.text.stop_at(byte);
+        let stop = if stop < byte { self.text.step(stop, true) } else { stop };
+        (self.caret, self.anchor) = (Place::at(stop), stop);
+    }
+
+    /// False if there is nothing to undo.
+    fn turn_back(&mut self) -> bool {
+        let Some(step) = self.history.undo() else {
+            return false;
+        };
+        self.text.replace(step.new_bytes(), &step.removed);
+        (self.anchor, self.caret) = (step.before.0, Place::at(step.before.1));
+        true
+    }
+
+    fn turn_forward(&mut self) -> bool {
+        let Some(step) = self.history.redo() else {
+            return false;
+        };
+        self.text.replace(step.old_bytes(), &step.inserted);
+        self.put_caret(step.new_bytes().end);
+        true
+    }
+}
+
+/// Where the text is seen.
+impl<M> Editor<M> {
+    /// The height of all, with the room around it.
+    fn length(&self) -> i64 {
+        self.text.height().saturating_add(i64::from(GAP).saturating_mul(2))
+    }
+
+    fn scroll_down(&self) -> Scroll {
+        let page = self.room.h().into();
+        let scroll =
+            Scroll { length: self.length(), page, step: self.line.into(), ..Scroll::default() };
+        Scroll { position: scroll.clamp(self.position), ..scroll }
+    }
+
+    fn scroll_across(&self) -> Scroll {
+        if self.wraps {
+            return Scroll::default();
+        }
+        // With room for a caret after the longest.
+        let length = i64::from(self.widest).saturating_add(i64::from(GAP).saturating_mul(2));
+        let page = self.room.w().into();
+        let step = i64::from(self.line).saturating_mul(2);
+        let scroll = Scroll { length: length.saturating_add(1), page, step, ..Scroll::default() };
+        Scroll { position: scroll.clamp(self.aside), ..scroll }
+    }
+
+    /// Throws away what was laid out for another room or look.
+    fn check_room(&mut self, cx: &Context<'_>, measure: &mut Measure<'_>) {
+        self.room = cx.size;
+        let room = self.wraps.then(|| self.room.w().saturating_sub(GAP.saturating_mul(2)).max(1));
+        let made_for = Some((room, measure.generation()));
+        if self.made_for == made_for {
+            return;
+        }
+        self.made_for = made_for;
+        self.kept.clear();
+        self.kept_bytes = 0;
+        self.widest = 0;
+        // What a line of common letters takes says how high the rest may be.
+        let sample = "The quick brown fox jumps over the lazy dog. ";
+        let layout = measure.lay_out(&self.styled(sample, cx, measure), None);
+        self.line = layout.size().h().max(1);
+        let bytes = room.map_or(usize::MAX, |room| {
+            let room = usize::try_from(room).unwrap_or(1).saturating_mul(sample.len());
+            let width = usize::try_from(layout.size().w()).unwrap_or(1).max(1);
+            room.checked_div(width).unwrap_or(1).max(1)
+        });
+        // What is in sight stays where it is.
+        let first = self.text.find_down(self.scroll_down().position);
+        let start = first.start;
+        self.text.forget_heights(Guess { line: self.line, bytes });
+        if self.position > 0 {
+            self.position = self.text.find(start).top;
+        }
+    }
+
+    fn styled(&self, text: &str, cx: &Context<'_>, measure: &Measure<'_>) -> RichText {
+        let size = measure.typefaces().size();
+        let face = TextFace { family: self.family, bold: false, italic: false, size };
+        RichText::new(text, face, cx.theme.text_on_view)
+    }
+
+    /// The layout of a piece that starts at a byte, and notes how high it is.
+    fn lay_out(&mut self, start: usize, cx: &Context<'_>, measure: &mut Measure<'_>) -> Shown {
+        let found = self.text.find(start);
+        let (at, start, top, ends) = (found.at, found.start, found.top, found.ends);
+        let layout = if let Some(kept) = self.kept.get(found.text) {
+            Arc::clone(kept)
+        } else {
+            let room = self.made_for.and_then(|made_for| made_for.0);
+            let styled = self.styled(found.text, cx, measure);
+            let layout = Arc::new(measure.lay_out(&styled, room));
+            let text: Arc<str> = found.text.into();
+            if self.kept_bytes.saturating_add(text.len()) > MAX_KEPT {
+                self.kept.clear();
+                self.kept_bytes = 0;
+            }
+            self.kept_bytes = self.kept_bytes.saturating_add(text.len());
+            self.kept.insert(text, Arc::clone(&layout));
+            layout
+        };
+        self.widest = self.widest.max(layout.size().w());
+        self.text.set_height(at, layout.size().h());
+        Shown { start, top, ends, layout }
+    }
+
+    /// Lays out what is in sight, and brings the caret there first if that is wanted.
+    fn settle(&mut self, reveal: bool, cx: &Context<'_>, measure: &mut Measure<'_>) {
+        self.check_room(cx, measure);
+        (self.is_stale, self.is_to_reveal) = (false, false);
+        let (mut position, mut length) = (self.position, 0);
+        for _ in 0..TRIES {
+            if reveal {
+                self.reveal(cx, measure);
+            }
+            self.position = self.scroll_down().position;
+            self.show(cx, measure);
+            if (position, length) == (self.position, self.text.height()) {
+                break;
+            }
+            (position, length) = (self.position, self.text.height());
+        }
+        self.position = self.scroll_down().position;
+        self.aside = self.scroll_across().position;
+    }
+
+    /// Lays out the pieces from the first in sight to the last.
+    fn show(&mut self, cx: &Context<'_>, measure: &mut Measure<'_>) {
+        self.shown.clear();
+        let bottom = self.position.saturating_add(self.room.h().into());
+        let mut start = self.text.find_down(self.position.saturating_sub(GAP.into())).start;
+        loop {
+            let shown = self.lay_out(start, cx, measure);
+            let end = shown.top.saturating_add(shown.layout.size().h().into());
+            self.shown.push(shown);
+            let next = self.text.next(&self.text.find(start)).map(|next| next.start);
+            match next.filter(|_| end < bottom) {
+                Some(next) => start = next,
+                None => break,
+            }
+        }
+    }
+
+    /// Moves what is in sight so that the caret is in it.
+    fn reveal(&mut self, cx: &Context<'_>, measure: &mut Measure<'_>) {
+        let place = self.caret;
+        let shown = self.lay_out(self.text.find(place.byte).start, cx, measure);
+        let caret = shown.layout.caret(place.byte.saturating_sub(shown.start), place.is_end);
+        let top = shown.top.saturating_add(caret.y().into());
+        let bottom =
+            top.saturating_add(caret.h().into()).saturating_add(i64::from(GAP).saturating_mul(2));
+        let page = i64::from(self.room.h());
+        self.position = self.position.max(bottom.saturating_sub(page)).min(top);
+        if !self.wraps {
+            // With some of what is beside it.
+            let beside = i64::from(self.line).saturating_mul(2);
+            let x = i64::from(caret.x());
+            let end = x.saturating_add(i64::from(GAP).saturating_mul(2)).saturating_add(1);
+            let page = i64::from(self.room.w());
+            if end > self.aside.saturating_add(page) {
+                self.aside = end.saturating_add(beside).saturating_sub(page);
+            } else if x < self.aside {
+                self.aside = x.saturating_sub(beside).max(0);
+            }
+        }
+    }
+
+    /// Where the corner of a piece is in the view, or far outside it.
+    fn corner(&self, shown: &Shown) -> Point {
+        let most = i64::from(i32::MAX);
+        let small = |n: i64| i32::try_from(n.clamp(most.saturating_neg(), most)).unwrap_or(0);
+        let y = shown.top.saturating_sub(self.position);
+        Point::new(GAP.saturating_sub(small(self.aside)), small(y).saturating_add(GAP))
+    }
+
+    /// The piece in sight that a byte is in.
+    fn shown_at(&self, byte: usize) -> Option<&Shown> {
+        let after = self.shown.partition_point(|shown| shown.start <= byte);
+        let shown = self.shown.get(after.checked_sub(1)?)?;
+        let end = shown.start.saturating_add(shown.layout.text().len());
+        (byte <= end).then_some(shown)
+    }
+
+    /// Where a caret is in the view, if that is in a piece in sight.
+    fn caret_rect(&self, place: Place) -> Option<Rect> {
+        let shown = self.shown_at(place.byte)?;
+        let corner = self.corner(shown);
+        let caret = shown.layout.caret(place.byte.saturating_sub(shown.start), place.is_end);
+        Some(caret.moved(corner.x, corner.y))
+    }
+
+    /// The place between two characters that is nearest to a point in the view, or outside it.
+    fn place_at(&self, at: Point) -> Place {
+        let below = |shown: &Shown| self.corner(shown).y <= at.y;
+        let after = self.shown.partition_point(below).saturating_sub(1);
+        let Some(shown) = self.shown.get(after) else {
+            return self.caret;
+        };
+        let corner = self.corner(shown);
+        let at = Point::new(at.x.saturating_sub(corner.x), at.y.saturating_sub(corner.y));
+        place_in(shown, at)
+    }
+}
+
+/// The place in a piece that is nearest to a point of it.
+fn place_in(shown: &Shown, at: Point) -> Place {
+    let layout = &shown.layout;
+    let line = layout.line_down(at.y);
+    let byte = layout.nearest(at);
+    let is_last = line.saturating_add(1) >= layout.line_count();
+    let bytes = layout.line_bytes(line);
+    let is_end = !is_last && byte == bytes.end && byte > bytes.start;
+    Place { byte: shown.start.saturating_add(byte), is_end }
+}
+
+impl<M: 'static> View<M> for Editor<M> {
+    fn layout(&mut self, cx: &Context<'_>, text: &mut Measure<'_>) -> Response<M> {
+        // In another room the lines before it may take more.
+        let all = Rect::of(self.room);
+        let was_seen = self.room != cx.size
+            && self.caret_rect(self.caret).is_some_and(|caret| !caret.intersect(all).is_empty());
+        let is_to_reveal = self.is_to_reveal || was_seen;
+        self.settle(is_to_reveal, cx, text);
+        Response::none()
+    }
+
+    fn scroll(&self) -> Scroll {
+        self.scroll_down()
+    }
+
+    fn scroll_aside(&self) -> Scroll {
+        self.scroll_across()
+    }
+
+    fn event(&mut self, _cx: &Context<'_>, _event: ViewEvent) -> Response<M> {
+        // All of them come with the means to measure.
+        Response::unused()
+    }
+
+    fn event_measured(
+        &mut self,
+        cx: &Context<'_>,
+        event: ViewEvent,
+        text: &mut Measure<'_>,
+    ) -> Response<M> {
+        self.take(cx, event, text)
+    }
+
+    fn pasted(
+        &mut self,
+        cx: &Context<'_>,
+        got: paranoid_ui_base::Got,
+        text: &mut Measure<'_>,
+    ) -> Response<M> {
+        match got.text() {
+            Some(new) if !self.is_read_only => self.paste(cx, &new, text),
+            _ => Response::none(),
+        }
+    }
+
+    fn takes_tab(&self) -> bool {
+        self.takes_tab && !self.is_read_only
+    }
+
+    fn pointer(&self, _at: Point) -> Pointer {
+        Pointer::Text
+    }
+
+    fn paint(&self, cx: &Context<'_>, painter: &mut Painter<'_>) {
+        let selection = self.selection();
+        let behind = if cx.focused { cx.theme.selected } else { cx.theme.selected_inactive };
+        for shown in &self.shown {
+            let corner = self.corner(shown);
+            let place = Rect::new(corner.x, corner.y, self.room.w(), shown.layout.size().h());
+            if place.bottom() < painter.exposed().y() || place.y() > painter.exposed().bottom() {
+                continue;
+            }
+            painter.layout(corner, &shown.layout);
+            let length = shown.layout.text().len();
+            let own = |byte: usize| byte.saturating_sub(shown.start).min(length);
+            let bytes = own(selection.start)..own(selection.end);
+            let mut rects = shown.layout.rects(&bytes);
+            let end = shown.start.saturating_add(length);
+            if shown.ends && selection.contains(&end) {
+                // The end of a line is something, too.
+                let last = shown.layout.caret(length, true);
+                rects.push(Rect::new(last.x(), last.y(), self.line / 3, last.h()));
+            }
+            for rect in rects {
+                let rect = rect.moved(corner.x, corner.y);
+                painter.fill(rect, behind);
+                painter.clipped(rect, |painter| {
+                    painter.layout_in(corner, &shown.layout, cx.theme.text_on_selected);
+                });
+            }
+        }
+        if cx.focused
+            && selection.is_empty()
+            && let Some(caret) = self.caret_rect(self.caret)
+        {
+            painter.fill(caret, cx.theme.text_on_view);
+        }
+    }
+}

@@ -36,6 +36,9 @@ the list of its own release build neither is there: the compiler had found that 
 When lines of all scripts came (`line.rs`, `sides.rs`), 301 entries came and 293 went, of the kinds above: what splits a text into what a reader
 sees as characters (`unicode-segmentation`), joining strings, and sorting pairs of numbers, whose order cannot contradict itself.
 
+With the editor (2026-12-28) 344 entries came and 154 went, of the kinds above: splitting into characters and words, the standard library's
+searching and replacing in a text, its maps, and the fonts that all windows share, borrowed for one call at a time.
+
 ## What was found
 
 No line of ours was found that outside data can make panic. By kind:

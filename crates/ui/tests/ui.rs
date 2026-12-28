@@ -679,3 +679,25 @@ fn a_caret_in_hebrew_stands_where_its_letter_is() {
     desk.type_text("2");
     assert_eq!(desk.ui.get(entry).unwrap().text(), format!("{word}2"));
 }
+
+#[test]
+fn the_arrows_go_through_hebrew_as_it_is_seen() {
+    let mut desk = Desk::new();
+    // Two letters, and a Latin one after them, which is seen on their left.
+    let entry = desk.ui.add(desk.ui.root(), Entry::new().value("\u{5e9}\u{5dc}a")).unwrap();
+    desk.ui.focus(entry).unwrap();
+    desk.show();
+    let mut step = |key: Key, held: Modifiers| {
+        desk.key(key, held);
+        desk.type_text("|");
+        let text = desk.ui.get(entry).unwrap().text().to_owned();
+        desk.key(Key::Backspace, PLAIN);
+        text
+    };
+    step(Key::Home, PLAIN);
+    assert_eq!(step(Key::Right, PLAIN), "|\u{5e9}\u{5dc}a", "the first letter is on the right");
+    assert_eq!(step(Key::Left, PLAIN), "\u{5e9}|\u{5dc}a");
+    assert_eq!(step(Key::Right, PLAIN), "|\u{5e9}\u{5dc}a");
+    let shift = Modifiers { shift: true, ..PLAIN };
+    assert_eq!(step(Key::Left, shift), "|\u{5dc}a", "it selects as well");
+}

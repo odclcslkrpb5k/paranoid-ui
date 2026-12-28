@@ -12,7 +12,7 @@ use crate::scrollbar::arrow;
 use crate::theme::Theme;
 use crate::tree::{Id, Node, Raw, UiError};
 use crate::ui::{Edit, Ui};
-use crate::view::Axis;
+use crate::view::{Axis, Editing};
 use crate::widget::{Kind, Label};
 
 /// Whether a key asks for the menu of what the keyboard is at.
@@ -802,6 +802,27 @@ pub(crate) fn edit_menu<M>(
         .item(MenuItem::edit("Paste", raw, Edit::Paste).shortcut("Ctrl+V"))
         .separator()
         .item(MenuItem::edit("Select All", raw, Edit::All).shortcut("Ctrl+A").enabled(has_text))
+}
+
+/// The menu of a text of many lines in a view.
+pub(crate) fn text_menu<M>(raw: Raw, editing: Editing) -> Menu<M> {
+    let Editing { has_selection, has_text, can_change, can_undo, can_redo } = editing;
+    let item = |label, edit, keys: &str, enabled| {
+        MenuItem::edit(label, raw, edit).shortcut(keys).enabled(enabled)
+    };
+    let mut menu = Menu::new();
+    if can_change {
+        menu = menu
+            .item(item("Undo", Edit::Undo, "Ctrl+Z", can_undo))
+            .item(item("Redo", Edit::Redo, "Ctrl+Shift+Z", can_redo))
+            .separator()
+            .item(item("Cut", Edit::Cut, "Ctrl+X", has_selection));
+    }
+    menu = menu.item(item("Copy", Edit::Copy, "Ctrl+C", has_selection));
+    if can_change {
+        menu = menu.item(item("Paste", Edit::Paste, "Ctrl+V", true));
+    }
+    menu.separator().item(item("Select All", Edit::All, "Ctrl+A", has_text))
 }
 
 /// A menu for an entry or a label to select from, if `raw` is one.

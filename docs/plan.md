@@ -142,8 +142,9 @@ In this order (owner, 2026-12-27). What a project needs meanwhile goes before it
 
 1. ~~Arabic, Hebrew, Hindi and other scripts that need shaping, in text that is shown.~~ Done (2026-12-27): [text.md](text.md). With it
    a fuzz target for fonts in the gate (TS-16, `tools/fuzz`).
-2. **An editor for text of many lines** ([wishlist.md](wishlist.md)), with undo, finding and replacing, and a caret that works in both
-   directions. With it **input methods**, for Chinese and Japanese, in an `Entry` as well.
+2. **An editor for text of many lines.** There is one that writes, breaks lines, selects, copies and undoes
+   ([editor.md](editor.md)). To come: finding and replacing, line numbers, colours for parts of the text, and **input methods** for
+   Chinese and Japanese, in an `Entry` as well.
 3. **The spreadsheet's next parts:** selecting cells and ranges, then editing.
 4. **Charts,** and before them slanted lines with smooth edges.
 

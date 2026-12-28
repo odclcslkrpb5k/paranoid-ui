@@ -6,7 +6,8 @@ use std::fmt;
 use std::time::Duration;
 
 use paranoid_ui_base::{
-    Button, Canvas, Color, DragOver, Edges, Image, Key, Modifiers, Point, Pointer, Rect, Size,
+    Button, Canvas, Color, DragOver, Edges, Got, Image, Key, Modifiers, Offer, Point, Pointer,
+    Rect, Selection, Size, Want,
 };
 use paranoid_ui_text::{Font, Layout, RichText};
 
@@ -63,6 +64,27 @@ pub trait View<M>: Any {
     /// The same for a view that has to measure for it: whether a text is cut, say. Without this it is `tip`.
     fn tip_measured(&self, at: Point, _text: &mut Measure<'_>) -> Option<(Rect, String)> {
         self.tip(at)
+    }
+
+    /// The same as `event` for a view that has to measure for it: one in which text is typed, say. Without this it is `event`.
+    fn event_measured(
+        &mut self,
+        cx: &Context<'_>,
+        event: ViewEvent,
+        _text: &mut Measure<'_>,
+    ) -> Response<M> {
+        self.event(cx, event)
+    }
+
+    /// What was read for it, after `Response::paste` or `paste_selected`.
+    fn pasted(&mut self, _cx: &Context<'_>, _got: Got, _text: &mut Measure<'_>) -> Response<M> {
+        Response::none()
+    }
+
+    /// Whether Tab is a key for the view, and Ctrl and Tab goes on to the next widget instead. If it answers Tab with
+    /// `Response::unused`, that does so too.
+    fn takes_tab(&self) -> bool {
+        false
     }
 
     /// Paints what meets `painter.exposed()`. The background is already there.
@@ -226,6 +248,23 @@ pub(crate) enum Redraw {
     All,
 }
 
+/// What a view wants of the clipboard.
+pub(crate) enum Clip {
+    Offer(Selection, Offer),
+    Read(Selection, Want),
+}
+
+/// What there is to do with a text now, for its menu.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[expect(clippy::struct_excessive_bools, reason = "independent facts, not one state")]
+pub(crate) struct Editing {
+    pub(crate) has_selection: bool,
+    pub(crate) has_text: bool,
+    pub(crate) can_change: bool,
+    pub(crate) can_undo: bool,
+    pub(crate) can_redo: bool,
+}
+
 /// What a view wants done, from any of its calls. Start with `none` or `unused` and add to it.
 #[must_use]
 pub struct Response<M> {
@@ -240,6 +279,9 @@ pub struct Response<M> {
     pub(crate) menu: Option<(Rect, Menu<M>)>,
     /// What becomes of the list of choices that belongs to the view.
     pub(crate) list: Option<ListAsk>,
+    pub(crate) clips: Vec<Clip>,
+    /// The menu of a text, by this part.
+    pub(crate) edit_menu: Option<(Rect, Editing)>,
 }
 
 impl<M> fmt::Debug for Response<M> {
@@ -263,6 +305,8 @@ impl<M> Response<M> {
             drag: None,
             menu: None,
             list: None,
+            clips: Vec::new(),
+            edit_menu: None,
         }
     }
 
@@ -283,6 +327,36 @@ impl<M> Response<M> {
     /// Opens a menu by a part of the view, after this event.
     pub fn menu(mut self, by: Rect, menu: Menu<M>) -> Self {
         self.menu = Some((by, menu));
+        self
+    }
+
+    /// Puts something on the clipboard. Only in answer to what the user did: a window system may refuse it at any other
+    /// time.
+    pub fn copy(mut self, offer: Offer) -> Self {
+        self.clips.push(Clip::Offer(Selection::Clipboard, offer));
+        self
+    }
+
+    /// Offers what the user has just selected, for the middle button to paste elsewhere: at the end of a drag over it.
+    pub fn offer_selected_text(mut self, text: impl Into<String>) -> Self {
+        self.clips.push(Clip::Offer(Selection::Primary, Offer::new().text(text)));
+        self
+    }
+
+    /// Reads the clipboard. `View::pasted` is told what came of it.
+    pub fn paste(mut self, want: Want) -> Self {
+        self.clips.push(Clip::Read(Selection::Clipboard, want));
+        self
+    }
+
+    /// Reads what was last selected anywhere: for a press of the middle button.
+    pub fn paste_selected(mut self, want: Want) -> Self {
+        self.clips.push(Clip::Read(Selection::Primary, want));
+        self
+    }
+
+    pub(crate) const fn edit_menu(mut self, by: Rect, editing: Editing) -> Self {
+        self.edit_menu = Some((by, editing));
         self
     }
 
@@ -332,6 +406,8 @@ impl<M> Response<M> {
         self.drag = other.drag.or(self.drag);
         self.menu = other.menu.or(self.menu);
         self.list = other.list.or(self.list);
+        self.clips.extend(other.clips);
+        self.edit_menu = other.edit_menu.or(self.edit_menu);
         self
     }
 
@@ -349,6 +425,8 @@ impl<M> Response<M> {
             drag: None,
             menu,
             list: self.list,
+            clips: self.clips,
+            edit_menu: self.edit_menu,
         };
         (self.messages, response)
     }
@@ -531,6 +609,13 @@ impl Painter<'_> {
     pub fn layout(&mut self, at: Point, layout: &Layout) {
         let at = self.placed(Rect::new(at.x, at.y, 0, 0));
         self.fonts.typesetter.draw(self.canvas, Point::new(at.x(), at.y()), layout);
+    }
+
+    /// The same in one colour, and without what its marks put behind it: for what is selected, `clipped` to that.
+    pub fn layout_in(&mut self, at: Point, layout: &Layout, ink: Color) {
+        let at = self.placed(Rect::new(at.x, at.y, 0, 0));
+        let at = Point::new(at.x(), at.y());
+        layout.draw_in(self.canvas, at, ink, &mut self.fonts.typesetter);
     }
 
     pub const fn measure(&mut self) -> Measure<'_> {

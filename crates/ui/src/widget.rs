@@ -4,11 +4,11 @@ use std::fmt;
 use std::ops::Range;
 use std::sync::Arc;
 
-use paranoid_ui_base::Image;
+use paranoid_ui_base::{Image, Key, Modifiers};
 use paranoid_ui_text::Font;
 
 use crate::choices::Source;
-use crate::entry::{Line, MAX_BYTES};
+use crate::entry::{Line, MAX_BYTES, Outcome};
 use crate::fonts::Fonts;
 use crate::host::Host;
 use crate::icons::ButtonIcon;
@@ -403,6 +403,41 @@ impl<M> Entry<M> {
         } else {
             font.width(&self.shown(text.get(..at).unwrap_or_default()))
         }
+    }
+
+    pub(crate) fn key(&mut self, font: &mut Font, key: Key, held: Modifiers) -> Outcome {
+        let to = if held.types() { self.arrow(font, key, held.shift) } else { None };
+        match to {
+            Some(to) => {
+                self.line.place(to, held.shift);
+                Outcome::Moved
+            }
+            None => self.line.key(key, held, self.max),
+        }
+    }
+
+    /// Where Left or Right puts the caret in a text that may go from right to left: one step as it is seen, or to that side of what
+    /// is selected. None for any other text, which needs no measuring.
+    fn arrow(&self, font: &mut Font, key: Key, shift: bool) -> Option<usize> {
+        let is_right = key == Key::Right;
+        // The first letters of that kind are Hebrew's.
+        if !(is_right || key == Key::Left)
+            || !self.is_legible()
+            || !self.text().chars().any(|c| c >= '\u{590}')
+        {
+            return None;
+        }
+        let selection = self.line.selection();
+        if !shift && !selection.is_empty() {
+            let (start, end) = (self.x_of(font, selection.start), self.x_of(font, selection.end));
+            return Some(if (end > start) == is_right { selection.end } else { selection.start });
+        }
+        let caret = self.line.caret();
+        let here = self.x_of(font, caret);
+        let stops = self.line.stops().map(|stop| (self.x_of(font, stop), stop));
+        let is_there = |&(x, _): &(i32, usize)| if is_right { x > here } else { x < here };
+        let away = |&(x, stop): &(i32, usize)| (x.abs_diff(here), stop.abs_diff(caret));
+        Some(stops.filter(is_there).min_by_key(away).map_or(caret, |(_, stop)| stop))
     }
 
     /// The places of these bytes as they are drawn, each with its width.

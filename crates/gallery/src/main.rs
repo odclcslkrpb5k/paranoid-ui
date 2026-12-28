@@ -10,11 +10,11 @@ use std::collections::BTreeMap;
 use std::process::{Command, ExitCode};
 
 use paranoid_ui::{
-    Accept, Action, App, Button, ChoiceQuery, Column, Dialog, DragEnd, Dropdown, Entry, FileAnswer,
-    FileDialog, FileEvent, FileRequest, Got, Grid, Icon, Id, Image, KeepAlive, Key, Label, Launch,
-    LaunchToken, List, ListRow, Menu, MenuItem, Offer, Options, Pager, Panel, Program, Progress,
-    Rect, Row, Shuttle, Shuttling, Size, Split, Stills, TEXT, TabBar, TabId, Toggle, Tray, Ui,
-    UiError, Want, Window, WindowId, run,
+    Accept, Action, App, Button, ChoiceQuery, Column, Dialog, DragEnd, Dropdown, Editor, Entry,
+    FileAnswer, FileDialog, FileEvent, FileRequest, Got, Grid, Icon, Id, Image, KeepAlive, Key,
+    Label, Launch, LaunchToken, List, ListRow, Menu, MenuItem, Offer, Options, Pager, Panel,
+    Program, Progress, Rect, Row, Shuttle, Shuttling, Size, Split, Stills, TEXT, TabBar, TabId,
+    Toggle, Tray, Ui, UiError, Want, Window, WindowId, run,
 };
 
 use choices::{add_choices, answer};
@@ -523,6 +523,7 @@ fn build(ui: &mut Ui<Message>) -> Result<Handles, UiError> {
     let table = add_table(ui, tabs)?;
     let fetched = add_choices(ui, tabs)?;
     let tree = add_tree(ui, tabs)?;
+    add_editor(ui, tabs)?;
     let row = ui.add(root, Row::new())?;
     let status = ui.add_expanding(row, Label::new("Ready.").shortened(150).selectable())?;
     let off = ui.add(row, Button::new("Disabled", Message::Quit))?;
@@ -533,6 +534,16 @@ fn build(ui: &mut Ui<Message>) -> Result<Handles, UiError> {
     ui.accept_drops(greet, accept, |got| Message::Dropped(String::from("Greet"), got))?;
     ui.add(row, Button::new("Quit", Message::Quit))?;
     Ok(Handles { name, greet, status, details, list, tabs, shuttle, table, fetched, tree })
+}
+
+fn add_editor(ui: &mut Ui<Message>, tabs: Id<TabBar<Message>>) -> Result<(), UiError> {
+    let tab = ui.add_tab(tabs, "Notes")?;
+    let page = ui.add(ui.root(), Column::new())?;
+    ui.set_tab_page(tabs, tab, page)?;
+    let notes = "Write here.\n\nA line that is too long for the window is broken where Unicode says that it may be, and what \
+                 was typed can be undone.\n\u{5e9}\u{5dc}\u{5d5}\u{5dd} is Hebrew, and begins on the right.\n";
+    ui.add_view(page, Editor::new().with_text(notes), Size::new(0, LIST_HEIGHT))?;
+    Ok(())
 }
 
 fn add_table(

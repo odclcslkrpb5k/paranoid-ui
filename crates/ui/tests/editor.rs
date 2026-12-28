@@ -1,0 +1,619 @@
+//! An editor, driven without a window.
+
+use paranoid_ui::{
+    Canvas, ClipboardAsk, Color, Editor, Event, Family, FontFiles, Fonts, Got, Id, Key, Modifiers,
+    MouseButton, Point, Rect, Response, Selection, Size, TextSize, Ui, View as _,
+};
+use proptest::prelude::*;
+use unicode_segmentation::UnicodeSegmentation;
+
+const FILES: FontFiles<'static> = FontFiles {
+    regular: include_bytes!("../../../fixtures/fonts/LiberationSans-Regular.ttf"),
+    bold: include_bytes!("../../../fixtures/fonts/LiberationSans-Bold.ttf"),
+    italic: include_bytes!("../../../fixtures/fonts/LiberationSans-Italic.ttf"),
+    bold_italic: include_bytes!("../../../fixtures/fonts/LiberationSans-Bold.ttf"),
+};
+const PLAIN: Modifiers = Modifiers { shift: false, ctrl: false, alt: false, logo: false };
+const SHIFT: Modifiers = Modifiers { shift: true, ..PLAIN };
+const CTRL: Modifiers = Modifiers { ctrl: true, ..PLAIN };
+const BOTH: Modifiers = Modifiers { shift: true, ..CTRL };
+const SCREEN: Size = Size::new(200, 120);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Message {
+    Changed,
+    Moved,
+    Key(Key),
+}
+use Message::{Changed, Moved};
+
+type Notes = Editor<Message>;
+
+struct Desk {
+    ui: Ui<Message>,
+    editor: Id<Notes>,
+    canvas: Canvas,
+}
+
+#[expect(
+    clippy::unwrap_used,
+    clippy::arithmetic_side_effects,
+    reason = "test helpers: a panic is the failure"
+)]
+impl Desk {
+    fn new(editor: Notes) -> Self {
+        let mut ui = Ui::new(Fonts::from_files(FILES, TextSize::pixels(13)).unwrap()).unwrap();
+        ui.set_margin(0);
+        ui.on_key(|key, _| Some(Message::Key(key)));
+        let editor = editor.on_change(|| Changed).on_move(|| Moved);
+        let editor = ui.add_view(ui.root(), editor, Size::new(100, 80)).unwrap();
+        ui.focus(editor).unwrap();
+        ui.event(Event::Active(true));
+        let mut desk = Self { ui, editor, canvas: Canvas::new(SCREEN).unwrap() };
+        desk.ui.layout(SCREEN);
+        desk
+    }
+
+    fn with(text: &str) -> Self {
+        Self::new(Editor::new().with_text(text))
+    }
+
+    fn view(&self) -> &Notes {
+        self.ui.view(self.editor).unwrap()
+    }
+
+    fn change(&mut self, change: impl FnOnce(&mut Notes) -> Response<Message>) -> Vec<Message> {
+        self.ui.update_view(self.editor, change).unwrap();
+        self.ui.layout(SCREEN);
+        self.ui.take_messages()
+    }
+
+    fn event(&mut self, event: Event) -> Vec<Message> {
+        self.ui.event(event);
+        self.ui.take_messages()
+    }
+
+    fn held(&mut self, key: Key, held: Modifiers) -> Vec<Message> {
+        self.event(Event::Key(key, held))
+    }
+
+    fn key(&mut self, key: Key) -> Vec<Message> {
+        self.held(key, PLAIN)
+    }
+
+    fn type_text(&mut self, text: &str) {
+        for c in text.chars() {
+            self.key(if c == '\n' { Key::Enter } else { Key::Char(c) });
+        }
+    }
+
+    fn text(&self) -> String {
+        self.view().text()
+    }
+
+    /// The text with a bar where the caret is, or with what is selected in brackets.
+    fn marked(&self) -> String {
+        let selection = self.view().selection();
+        let text = self.text();
+        let (before, rest) = text.split_at(selection.start);
+        let (selected, after) = rest.split_at(selection.len());
+        if selected.is_empty() {
+            format!("{before}|{after}")
+        } else {
+            format!("{before}[{selected}]{after}")
+        }
+    }
+
+    /// What was put on a clipboard, and how many reads were asked for.
+    fn clipboard(&mut self, wanted: Selection) -> (Vec<String>, Vec<u64>) {
+        let (mut offers, mut reads) = (Vec::new(), Vec::new());
+        for ask in self.ui.take_clipboard_asks() {
+            match ask {
+                ClipboardAsk::Offer(selection, offer) if selection == wanted => {
+                    let bytes =
+                        offer.formats().find(|f| f.starts_with("text/plain")).map(str::to_owned);
+                    offers.push(String::from_utf8(offer.make(&bytes.unwrap()).unwrap()).unwrap());
+                }
+                ClipboardAsk::Read(number, selection, _) if selection == wanted => {
+                    reads.push(number);
+                }
+                ClipboardAsk::Offer(..) | ClipboardAsk::Read(..) => {}
+            }
+        }
+        (offers, reads)
+    }
+
+    fn paste(&mut self, text: &str) -> Vec<Message> {
+        let mut told = self.held(Key::Char('v'), CTRL);
+        for number in self.clipboard(Selection::Clipboard).1 {
+            let bytes = text.as_bytes().to_vec();
+            let got = Got::Data { format: "text/plain;charset=utf-8".into(), bytes };
+            self.ui.clipboard_answer(number, got);
+        }
+        told.extend(self.ui.take_messages());
+        told
+    }
+
+    fn line(&self) -> i32 {
+        i32::try_from(self.view().scroll().step).unwrap()
+    }
+
+    /// The middle of a line, this far to the right of where the text begins.
+    fn at(&self, line: i32, x: i32) -> Point {
+        Point::new(1 + 4 + x, 1 + 4 + line * self.line() + self.line() / 2)
+    }
+
+    fn press(&mut self, at: Point, held: Modifiers, time: u32) {
+        self.event(Event::Pressed(at, MouseButton::Left, held, time));
+        self.event(Event::Released(at, MouseButton::Left));
+    }
+
+    /// Paints what changed over what was there.
+    fn paint(&mut self) -> Vec<u8> {
+        self.ui.layout(SCREEN);
+        self.ui.paint(&mut self.canvas);
+        self.canvas.rows(Rect::of(SCREEN)).to_vec()
+    }
+
+    /// Paints all of it anew.
+    fn picture(&mut self) -> Vec<u8> {
+        self.ui.layout(SCREEN);
+        self.ui.event(Event::Exposed(Rect::of(SCREEN)));
+        let mut canvas = Canvas::new(SCREEN).unwrap();
+        self.ui.paint(&mut canvas);
+        canvas.rows(Rect::of(SCREEN)).to_vec()
+    }
+}
+
+#[test]
+fn what_is_typed_is_there_and_lines_end_where_enter_was() {
+    let mut desk = Desk::new(Editor::new());
+    assert_eq!(desk.key(Key::Char('a')), [Changed, Moved]);
+    desk.type_text("b\nc");
+    desk.key(Key::Tab);
+    desk.type_text("d");
+    assert_eq!(desk.marked(), "ab\nc\td|");
+    assert_eq!((desk.view().lines(), desk.view().line_and_column()), (2, (1, 3)));
+    for _ in 0..4 {
+        desk.key(Key::Backspace);
+    }
+    assert_eq!(desk.marked(), "ab|");
+    desk.held(Key::Home, PLAIN);
+    desk.key(Key::Delete);
+    assert_eq!(desk.marked(), "|b");
+    assert_eq!(desk.key(Key::Backspace), [], "there is nothing before it");
+    assert_eq!(desk.key(Key::Escape), [Message::Key(Key::Escape)]);
+}
+
+#[test]
+fn the_caret_goes_where_the_keys_say() {
+    let mut desk = Desk::with("one two\n\nthree");
+    desk.held(Key::Right, CTRL);
+    assert_eq!(desk.marked(), "one| two\n\nthree");
+    desk.held(Key::End, PLAIN);
+    assert_eq!(desk.key(Key::Down), [Moved]);
+    assert_eq!(desk.marked(), "one two\n|\nthree");
+    desk.key(Key::Down);
+    assert_eq!(desk.marked(), "one two\n\nthree|", "as far to the right as before");
+    desk.key(Key::Up);
+    desk.key(Key::Up);
+    assert_eq!(desk.marked(), "one two|\n\nthree");
+    desk.key(Key::Up);
+    assert_eq!(desk.marked(), "|one two\n\nthree");
+    desk.key(Key::Left);
+    assert_eq!(desk.marked(), "|one two\n\nthree");
+    desk.held(Key::End, BOTH);
+    assert_eq!(desk.marked(), "[one two\n\nthree]");
+    desk.key(Key::Left);
+    assert_eq!(desk.marked(), "|one two\n\nthree");
+    desk.held(Key::Down, SHIFT);
+    assert_eq!(desk.marked(), "[one two\n]\nthree");
+    desk.type_text("x");
+    assert_eq!(desk.marked(), "x|\nthree");
+}
+
+#[test]
+fn a_line_that_is_too_long_is_broken_and_its_end_is_at_its_end() {
+    let words = "word ".repeat(20);
+    let mut desk = Desk::with(&words);
+    desk.key(Key::End);
+    let end = desk.view().selection().start;
+    assert!(end > 10 && end < 60, "{end}");
+    // It is seen on the first line, though the same place is the start of the second.
+    let first = desk.picture();
+    desk.change(|editor| editor.select(end..end));
+    assert_ne!(desk.picture(), first);
+    desk.key(Key::Home);
+    assert_eq!(desk.view().selection(), end..end);
+    desk.key(Key::Up);
+    assert_eq!(desk.view().selection(), 0..0);
+    desk.key(Key::End);
+    desk.key(Key::Down);
+    desk.key(Key::Home);
+    assert_eq!(desk.view().selection(), end..end);
+}
+
+#[test]
+fn hebrew_is_gone_through_as_it_is_seen() {
+    // Two letters, a space and two letters, which begin on the right.
+    let mut desk = Desk::with("\u{5e9}\u{5dc} \u{5d5}\u{5dd}\nab");
+    for at in [2, 4, 5, 7, 9] {
+        desk.key(Key::Left);
+        assert_eq!(desk.view().selection(), at..at);
+    }
+    desk.key(Key::Left);
+    assert_eq!(desk.view().selection(), 10..10, "on to the next line");
+    desk.key(Key::Left);
+    assert_eq!(desk.view().selection(), 9..9, "which goes the other way");
+    desk.key(Key::Right);
+    assert_eq!(desk.view().selection(), 7..7);
+    // Within a line that goes to the right they are gone through from the left.
+    let mut desk = Desk::with("a \u{5e9}\u{5dc} b");
+    let mut seen = Vec::new();
+    for _ in 0..7 {
+        desk.key(Key::Right);
+        seen.push(desk.view().selection().start);
+    }
+    seen.sort_unstable();
+    seen.dedup();
+    // Before the word and after it is one place, on its right.
+    assert_eq!(seen, [1, 2, 4, 7, 8]);
+}
+
+#[test]
+fn the_mouse_puts_the_caret_and_selects() {
+    let mut desk = Desk::with("iiii WWWW\nsecond line");
+    // An "i" is 3 wide here.
+    let place = desk.at(0, 6);
+    desk.press(place, PLAIN, 0);
+    assert_eq!(desk.marked(), "ii|ii WWWW\nsecond line");
+    let place = desk.at(1, 1);
+    desk.press(place, SHIFT, 5000);
+    assert_eq!(desk.marked(), "ii[ii WWWW\n]second line");
+    assert_eq!(desk.clipboard(Selection::Primary).0, ["ii WWWW\n"]);
+    // Twice is a word, and moving on takes whole ones. Three times is a line.
+    let place = desk.at(1, 10);
+    desk.press(place, PLAIN, 10_000);
+    desk.press(place, PLAIN, 10_100);
+    assert_eq!(desk.marked(), "iiii WWWW\n[second] line");
+    desk.press(place, PLAIN, 10_200);
+    assert_eq!(desk.marked(), "iiii WWWW\n[second line]");
+    let place = desk.at(0, 6);
+    desk.press(place, PLAIN, 20_000);
+    desk.event(Event::Pressed(place, MouseButton::Left, PLAIN, 20_100));
+    let to = desk.at(1, 5);
+    desk.event(Event::PointerMoved(to));
+    desk.event(Event::Released(to, MouseButton::Left));
+    assert_eq!(desk.marked(), "[iiii WWWW\nsecond] line");
+    // Below all is the end, and above all is the beginning.
+    desk.press(Point::new(190, 110), PLAIN, 30_000);
+    assert_eq!(desk.marked(), "iiii WWWW\nsecond line|");
+}
+
+#[test]
+fn a_selection_held_beyond_the_edge_goes_on() {
+    let text: String = (0..100).map(|n| ["line ", &n.to_string(), "\n"].concat()).collect();
+    let mut desk = Desk::with(&text);
+    let place = desk.at(1, 0);
+    desk.event(Event::Pressed(place, MouseButton::Left, PLAIN, 0));
+    desk.event(Event::PointerMoved(Point::new(50, 300)));
+    let before = desk.view().selection();
+    for step in 1..60_u32 {
+        desk.ui.advance(std::time::Duration::from_millis(u64::from(step) * 40));
+        desk.ui.layout(SCREEN);
+    }
+    let after = desk.view().selection();
+    assert_eq!(before.start, after.start);
+    assert!(after.end > before.end + 200, "{before:?} {after:?}");
+    desk.event(Event::Released(Point::new(50, 300), MouseButton::Left));
+    let position = desk.view().scroll().position;
+    desk.ui.advance(std::time::Duration::from_secs(9));
+    assert_eq!(desk.view().scroll().position, position, "it stops with the button");
+}
+
+#[test]
+fn it_copies_cuts_and_pastes() {
+    let mut desk = Desk::with("one two");
+    desk.held(Key::Right, BOTH);
+    assert_eq!(desk.clipboard(Selection::Primary).0, ["one"]);
+    desk.held(Key::Char('c'), CTRL);
+    assert_eq!(desk.clipboard(Selection::Clipboard).0, ["one"]);
+    assert_eq!(desk.held(Key::Char('X'), CTRL), [Changed, Moved], "with Caps Lock");
+    assert_eq!(desk.clipboard(Selection::Clipboard).0, ["one"]);
+    assert_eq!(desk.marked(), "| two");
+    desk.held(Key::Char('c'), CTRL);
+    assert_eq!(desk.clipboard(Selection::Clipboard).0, [""; 0], "with nothing selected");
+    // Line ends of other systems are ours, and what is not seen stays out.
+    desk.paste("a\r\nb\rc\u{0}\u{1b}\t");
+    assert_eq!(desk.marked(), "a\nb\nc\t| two");
+    // The middle button brings what is selected elsewhere, to where it was pressed.
+    let place = desk.at(0, 0);
+    desk.event(Event::Pressed(place, MouseButton::Middle, PLAIN, 0));
+    let number = desk.clipboard(Selection::Primary).1[0];
+    let got = Got::Data { format: "text/plain;charset=utf-8".into(), bytes: b"z".to_vec() };
+    desk.ui.clipboard_answer(number, got);
+    assert_eq!(desk.marked(), "z|a\nb\nc\t two");
+}
+
+#[test]
+fn undo_takes_back_what_people_think_of_as_a_step() {
+    let mut desk = Desk::with("start");
+    assert!(!desk.view().is_changed());
+    desk.key(Key::End);
+    desk.type_text(" two words");
+    desk.paste("!!");
+    desk.key(Key::Home);
+    desk.key(Key::Delete);
+    desk.key(Key::Delete);
+    assert_eq!(desk.marked(), "|art two words!!");
+    let mut seen = Vec::new();
+    while !desk.held(Key::Char('z'), CTRL).is_empty() {
+        seen.push(desk.marked());
+    }
+    let expected = ["|start two words!!", "start two words|", "start two |", "start |", "start|"];
+    // The space before a word is one with it, or with the word before.
+    assert_eq!(seen[..3], expected[..3]);
+    assert_eq!(desk.text(), "start");
+    assert!(!desk.view().is_changed());
+    assert_eq!(desk.held(Key::Char('z'), CTRL), []);
+    while !desk.held(Key::Char('Z'), BOTH).is_empty() {}
+    assert_eq!(desk.text(), "art two words!!");
+    desk.change(|editor| {
+        editor.saved();
+        Response::none()
+    });
+    assert!(!desk.view().is_changed());
+    desk.held(Key::Char('z'), CTRL);
+    assert!(desk.view().is_changed());
+    assert_eq!(desk.held(Key::Char('y'), CTRL), [Changed, Moved]);
+    assert!(!desk.view().is_changed());
+}
+
+#[test]
+fn the_menu_does_what_the_keys_do() {
+    let mut desk = Desk::with("one two");
+    let place = desk.at(0, 2);
+    let press = |desk: &mut Desk, downs: usize| {
+        desk.event(Event::Pressed(place, MouseButton::Right, PLAIN, 0));
+        desk.event(Event::Released(place, MouseButton::Right));
+        assert_eq!(desk.ui.popups().len(), 1);
+        for _ in 0..downs {
+            desk.key(Key::Down);
+        }
+        desk.key(Key::Enter)
+    };
+    // With nothing to undo, to cut or to copy the first is Paste, and then to select all.
+    press(&mut desk, 2);
+    assert_eq!(desk.marked(), "[one two]");
+    // On what is selected it leaves that.
+    assert_eq!(press(&mut desk, 1), [Changed, Moved], "Cut");
+    assert_eq!(desk.clipboard(Selection::Clipboard).0, ["one two"]);
+    assert_eq!(press(&mut desk, 1), [Changed, Moved], "Undo");
+    assert_eq!(desk.text(), "one two");
+    let mut desk = Desk::new(Editor::new().with_text("one two").read_only());
+    desk.held(Key::Char('a'), CTRL);
+    press(&mut desk, 1);
+    assert_eq!(desk.clipboard(Selection::Clipboard).0, ["one two"], "Copy is the first");
+}
+
+#[test]
+fn what_is_for_reading_is_not_changed() {
+    let mut desk = Desk::new(Editor::new().with_text("one two").read_only());
+    assert_eq!(desk.key(Key::Char('x')), [Message::Key(Key::Char('x'))]);
+    desk.key(Key::Delete);
+    desk.key(Key::Enter);
+    desk.held(Key::Char('a'), CTRL);
+    desk.held(Key::Char('x'), CTRL);
+    desk.paste("no");
+    let place = desk.at(0, 2);
+    desk.event(Event::Pressed(place, MouseButton::Middle, PLAIN, 0));
+    assert_eq!(desk.text(), "one two");
+    assert_eq!(desk.clipboard(Selection::Primary).1, [0_u64; 0]);
+    // The application still can.
+    assert_eq!(desk.change(|editor| editor.replace(0..3, "1")), []);
+    assert_eq!(desk.text(), "1 two");
+}
+
+#[test]
+fn a_text_has_the_line_ends_it_came_with() {
+    for (text, lines) in [("a\r\nb\r\n", 3), ("a\nb\n", 3), ("a\r\nb\nc", 3), ("a\rb", 1), ("", 1)]
+    {
+        let mut desk = Desk::with(text);
+        assert_eq!((desk.text().as_str(), desk.view().lines()), (text, lines));
+        desk.picture();
+    }
+    let mut desk = Desk::with("a\r\nb");
+    desk.type_text("x\n");
+    assert_eq!(desk.text(), "x\r\na\r\nb");
+}
+
+#[test]
+fn no_more_is_taken_than_there_may_be() {
+    let mut desk = Desk::new(Editor::new().with_text("abc").max_bytes(6));
+    desk.key(Key::End);
+    desk.paste("\u{e9}\u{e9}");
+    assert_eq!(desk.text(), "abc\u{e9}", "and no half of a letter");
+    assert!(desk.ui.take_bell());
+    desk.type_text("de");
+    assert_eq!(desk.text(), "abc\u{e9}d");
+    // Over what is selected there is room.
+    desk.held(Key::Char('a'), CTRL);
+    desk.paste("1234567");
+    assert_eq!(desk.text(), "123456");
+}
+
+#[test]
+fn tab_types_or_leaves() {
+    let mut desk = Desk::with("");
+    let other = desk.ui.add(desk.ui.root(), paranoid_ui::Entry::new()).unwrap();
+    desk.ui.layout(SCREEN);
+    desk.key(Key::Tab);
+    assert_eq!(desk.text(), "\t");
+    desk.held(Key::Tab, CTRL);
+    desk.type_text("x");
+    assert_eq!(desk.ui.get(other).unwrap().text(), "x", "Ctrl and Tab leaves");
+    desk.held(Key::Tab, SHIFT);
+    desk.type_text("y");
+    assert_eq!(desk.text(), "\ty");
+    let mut desk = Desk::new(Editor::new().tab_leaves());
+    desk.key(Key::Tab);
+    assert_eq!(desk.text(), "");
+}
+
+#[test]
+fn code_keeps_its_indent_and_scrolls_to_the_side() {
+    let editor = Editor::new().family(Family::Mono).without_wrapping().keeps_indent();
+    let mut desk = Desk::new(editor);
+    desk.key(Key::Tab);
+    desk.type_text("  if\nx");
+    assert_eq!(desk.text(), "\t  if\n\t  x");
+    desk.type_text(&"long ".repeat(30));
+    desk.ui.layout(SCREEN);
+    let aside = desk.view().scroll_aside();
+    assert!(aside.position > 100 && aside.position == aside.end(), "{aside:?}");
+    desk.key(Key::Home);
+    assert_eq!(desk.view().scroll_aside().position, 0);
+    desk.event(Event::Wheel(Point::new(50, 50), 120, SHIFT));
+    assert!(desk.view().scroll_aside().position > 0);
+}
+
+#[test]
+fn a_large_text_is_as_quick_to_type_in_as_a_small_one() {
+    let line = "Forty megabytes of this are no reason to wait, are they?\n";
+    let mut desk = Desk::with(&line.repeat(200_000));
+    desk.held(Key::End, CTRL);
+    desk.ui.layout(SCREEN);
+    let scroll = desk.view().scroll();
+    assert_eq!(scroll.position, scroll.end());
+    let middle = desk.view().len() / 2;
+    desk.change(|editor| editor.select(middle..middle));
+    let start = std::time::Instant::now();
+    for _ in 0..100 {
+        desk.type_text("ab");
+        desk.key(Key::Backspace);
+        desk.paint();
+    }
+    // Some 60 ms, built for debugging. To lay it all out would take minutes.
+    assert!(start.elapsed().as_secs() < 5, "{:?}", start.elapsed());
+    assert_eq!(desk.view().len(), line.len() * 200_000 + 100);
+}
+
+#[test]
+fn another_width_keeps_the_place() {
+    let text: String =
+        (0..300).map(|n| [&n.to_string(), " is a line with some words in it\n"].concat()).collect();
+    let mut desk = Desk::with(&text);
+    let place = text.find("150 is").unwrap();
+    desk.change(|editor| editor.select(place..place));
+    for wide in [120, 400, 90, 200] {
+        let size = Size::new(wide, 120);
+        desk.ui.event(Event::Resized(size));
+        desk.ui.layout(size);
+        desk.ui.event(Event::Exposed(Rect::of(size)));
+        let mut canvas = Canvas::new(size).unwrap();
+        desk.ui.paint(&mut canvas);
+        let ink = Color::rgb(0, 0, 0);
+        // The caret is still to be seen: black over the whole height of a line.
+        let is_caret =
+            |x: i32| (0..108).any(|y| (0..12).all(|d| canvas.pixel(x, y + d) == Some(ink)));
+        assert!((0..20).any(is_caret), "{wide}");
+    }
+}
+
+#[derive(Clone, Debug)]
+enum Act {
+    Key(Key, Modifiers),
+    Type(String),
+    Paste(String),
+    Press(i32, i32, Modifiers, u32),
+    Drag(i32, i32),
+    Wheel(i32),
+    Paint,
+}
+
+fn act() -> impl Strategy<Value = Act> {
+    let key = prop::sample::select(vec![
+        Key::Left,
+        Key::Right,
+        Key::Up,
+        Key::Down,
+        Key::Home,
+        Key::End,
+        Key::PageUp,
+        Key::PageDown,
+        Key::Backspace,
+        Key::Delete,
+        Key::Enter,
+        Key::Tab,
+        Key::Char('z'),
+        Key::Char('y'),
+        Key::Char('a'),
+    ]);
+    let held = prop::sample::select(vec![PLAIN, PLAIN, SHIFT, CTRL, BOTH]);
+    prop_oneof![
+        6 => (key, held.clone()).prop_map(|(key, held)| Act::Key(key, held)),
+        3 => "[a-c \u{301}\u{5d0}\u{e9}]{1,5}".prop_map(Act::Type),
+        1 => "([a-e \u{5d0}\u{627}\u{4e2d}😀]|\n){0,60}".prop_map(Act::Paste),
+        1 => "([a-e ]){0,9}".prop_map(|text| Act::Paste(text.repeat(400))),
+        2 => (0..200_i32, 0..120_i32, held, 0..900_u32)
+            .prop_map(|(x, y, held, time)| Act::Press(x, y, held, time)),
+        1 => (-50..250_i32, -50..170_i32).prop_map(|(x, y)| Act::Drag(x, y)),
+        1 => (-600..600_i32).prop_map(Act::Wheel),
+        3 => Just(Act::Paint),
+    ]
+}
+
+proptest! {
+    /// Whatever the user does: the caret is between two characters, what is drawn of a change makes the same picture as
+    /// drawing everything, and undoing it all gives the first text.
+    #[test]
+    fn it_keeps_its_word_whatever_is_done(
+        start in "([a-e \u{5d0}\u{e9}\u{4e2d}]|\n){0,300}",
+        wraps in any::<bool>(),
+        acts in prop::collection::vec(act(), 1..40),
+    ) {
+        let editor = Editor::new().with_text(&start);
+        let mut desk = Desk::new(if wraps { editor } else { editor.without_wrapping() });
+        let mut time = 0_u32;
+        for act in acts {
+            match act {
+                Act::Key(key, held) => drop(desk.held(key, held)),
+                Act::Type(text) => desk.type_text(&text),
+                Act::Paste(text) => drop(desk.paste(&text)),
+                Act::Press(x, y, held, after) => {
+                    time = time.saturating_add(after);
+                    desk.press(Point::new(x, y), held, time);
+                }
+                Act::Drag(x, y) => {
+                    let from = desk.at(1, 20);
+                    time = time.saturating_add(5000);
+                    desk.event(Event::Pressed(from, MouseButton::Left, PLAIN, time));
+                    desk.event(Event::PointerMoved(Point::new(x, y)));
+                    desk.event(Event::Released(Point::new(x, y), MouseButton::Left));
+                }
+                Act::Wheel(amount) => drop(desk.event(Event::Wheel(Point::new(50, 50), amount, PLAIN))),
+                Act::Paint => {
+                    let parts = desk.paint();
+                    prop_assert!(parts == desk.picture(), "a part of a picture is not that of the whole");
+                    desk.paint();
+                }
+            }
+            let text = desk.text();
+            let selection = desk.view().selection();
+            for end in [selection.start, selection.end] {
+                let line = text.get(..end).unwrap_or_default().rsplit('\n').next().unwrap_or_default();
+                let start = end.saturating_sub(line.len());
+                let mut stops = text.get(start..).unwrap_or_default().grapheme_indices(true);
+                let is_stop = end == text.len() || stops.any(|(at, _)| at == line.len());
+                prop_assert!(is_stop, "{:?} in {:?}", end, text);
+            }
+            let scroll = desk.view().scroll();
+            prop_assert_eq!(scroll.position, scroll.clamp(scroll.position));
+        }
+        while desk.view().can_undo() {
+            desk.held(Key::Char('z'), CTRL);
+        }
+        prop_assert_eq!(desk.text(), start);
+        prop_assert!(!desk.view().is_changed());
+    }
+}

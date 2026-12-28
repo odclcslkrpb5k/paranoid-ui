@@ -67,6 +67,9 @@ pub(crate) enum Edit {
     All,
     /// Shows a secret, or hides it.
     Reveal,
+    /// Of a text of many lines.
+    Undo,
+    Redo,
 }
 
 /// What became of a frame.
@@ -1244,8 +1247,7 @@ impl<M: Clone + 'static> Ui<M> {
         self.set_keyboard_used(true);
         // Clicks before and after it are not one.
         self.last_click = None;
-        if key == Key::Tab && held.types() {
-            self.step_focus(held.shift);
+        if key == Key::Tab && self.tab(held) {
             return;
         }
         if self.is_repeat && self.is_once(key, held) {
@@ -1268,6 +1270,25 @@ impl<M: Clone + 'static> Ui<M> {
         } else if key == Key::Escape && self.escape_closes {
             self.close_requested();
         }
+    }
+
+    /// Goes to another widget, unless a view has a use for Tab: then Ctrl and Tab does that. False if it is no key for either.
+    fn tab(&mut self, held: Modifiers) -> bool {
+        let takes_tab = |raw| match self.tree.get(raw).map(|node| &node.kind) {
+            Some(Kind::View(host)) => host.takes_tab(),
+            _ => false,
+        };
+        let taker = self.focus.filter(|&raw| takes_tab(raw));
+        if let Some(raw) = taker.filter(|_| held.types())
+            && self.tell(raw, ViewEvent::Key(Key::Tab, held))
+        {
+            return true;
+        }
+        let is_step = held.types() || taker.is_some() && held.ctrl && !held.alt && !held.logo;
+        if is_step {
+            self.step_focus(held.shift);
+        }
+        is_step
     }
 
     /// Does what Alt and a letter stand for. Where several widgets have the letter, the keyboard goes
@@ -1351,7 +1372,8 @@ impl<M: Clone + 'static> Ui<M> {
         let mut is_changed = false;
         match &mut node.kind {
             Kind::Entry(entry) => {
-                match entry.line.key(key, held, entry.max) {
+                let outcome = entry.key(&mut self.fonts.get().regular, key, held);
+                match outcome {
                     Outcome::Ignored if key == Key::Enter && plain => {
                         let Some(message) = &entry.on_submit else {
                             return false;

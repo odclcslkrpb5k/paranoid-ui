@@ -7,15 +7,16 @@ use std::time::Duration;
 
 use paranoid_ui_base::{Button, Canvas, Modifiers, Point, Pointer, Rect, Size};
 
+use crate::clipboard::{ClipboardAsk, Reader};
 use crate::fonts::Fonts;
-use crate::menu::Open;
+use crate::menu::{Open, text_menu};
 use crate::rest::Rest;
 use crate::scrollbar::{Bar, Part};
 use crate::theme::Theme;
 use crate::tree::{Id, Node, Raw, UiError};
 use crate::ui::Ui;
 use crate::view::{
-    Axis, Buttons, Context, Measure, Painter, Redraw, Response, Scroll, View, ViewEvent,
+    Axis, Buttons, Clip, Context, Measure, Painter, Redraw, Response, Scroll, View, ViewEvent,
 };
 use crate::widget::{Container, Kind};
 
@@ -97,6 +98,10 @@ pub(crate) struct Held {
 impl<M: 'static> Host<M> {
     pub(crate) fn view_mut(&mut self) -> &mut dyn View<M> {
         &mut *self.view
+    }
+
+    pub(crate) fn takes_tab(&self) -> bool {
+        self.view.takes_tab()
     }
 
     /// Whether there is more to the side than has room.
@@ -354,6 +359,18 @@ impl<M: Clone + 'static> Ui<M> {
         }
         let used = response.used;
         let list = response.list;
+        for clip in response.clips {
+            match clip {
+                Clip::Offer(selection, offer) => {
+                    self.asks.push(ClipboardAsk::Offer(selection, offer));
+                }
+                Clip::Read(selection, want) => self.read(selection, want, Reader::View(raw)),
+            }
+        }
+        if let Some((by, editing)) = response.edit_menu {
+            let by = by.moved(inside.x(), inside.y()).intersect(inside);
+            self.show_menu(text_menu(raw, editing), by);
+        }
         if let Some((by, menu)) = response.menu {
             self.show_menu(menu, by.moved(inside.x(), inside.y()).intersect(inside));
         }
@@ -365,7 +382,9 @@ impl<M: Clone + 'static> Ui<M> {
 
     pub(crate) fn tell(&mut self, raw: Raw, event: ViewEvent) -> bool {
         self.guest_is_stale();
-        self.with_view(raw, |view, cx, _| view.event(cx, event))
+        self.with_view(raw, |view, cx, fonts| {
+            view.event_measured(cx, event, &mut Measure { fonts })
+        })
     }
 
     /// Tells the views where the pointer is, if that is news to them.

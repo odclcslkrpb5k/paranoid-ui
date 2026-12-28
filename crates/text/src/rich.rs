@@ -786,6 +786,80 @@ impl Layout {
         under.map_or(run.bytes.end, |(bytes, place)| side(&bytes, &place))
     }
 
+    /// The line that a caret at a byte is on. Where a line was broken, that place is on two: at the end of one if `is_end` says so,
+    /// and else at the start of the next.
+    #[must_use]
+    pub fn line_of(&self, byte: usize, is_end: bool) -> usize {
+        let is_after = |line: &Line| {
+            let start = self.start_of(line);
+            if is_end { start < byte } else { start <= byte }
+        };
+        self.lines.partition_point(is_after).saturating_sub(1)
+    }
+
+    fn start_of(&self, line: &Line) -> usize {
+        self.runs(line).first().map_or(line.start, |run| run.bytes.start)
+    }
+
+    /// The bytes that are on a line, with the spaces it ends with.
+    #[must_use]
+    pub fn line_bytes(&self, line: usize) -> Range<usize> {
+        self.lines.get(line).map_or(0..0, |line| {
+            let start = self.start_of(line);
+            start..self.runs(line).last().map_or(start, |run| run.bytes.end)
+        })
+    }
+
+    /// The line at a height, or the nearest.
+    #[must_use]
+    pub fn line_down(&self, y: i32) -> usize {
+        let number = self.lines.partition_point(|line| line.bottom() <= y);
+        number.min(self.lines.len().saturating_sub(1))
+    }
+
+    /// Where a caret at a byte stands: one pixel wide, and as high as its line. `is_end` is as for `line_of`.
+    #[must_use]
+    pub fn caret(&self, byte: usize, is_end: bool) -> Rect {
+        let Some(line) = self.lines.get(self.line_of(byte, is_end)) else {
+            return Rect::new(0, 0, 1, 0);
+        };
+        let x = self.caret_x(line, byte);
+        Rect::new(line.left.saturating_add(x), line.top, 1, line.height)
+    }
+
+    fn caret_x(&self, line: &Line, byte: usize) -> i32 {
+        let runs = self.runs(line);
+        let run = runs.iter().find(|run| run.bytes.contains(&byte)).or_else(|| runs.last());
+        run.map_or(0, |run| self.x(run, byte))
+    }
+
+    /// The place between two characters that a caret goes to from another by one step to the right, or the left, as it is
+    /// seen: where a line goes from right to left, that is back in the text. None at the edge of the line.
+    #[must_use]
+    pub fn beside(&self, byte: usize, is_end: bool, is_right: bool) -> Option<usize> {
+        let line = self.lines.get(self.line_of(byte, is_end))?;
+        let here = (self.caret_x(line, byte), byte);
+        let runs = self.runs(line);
+        let starts = runs.iter().flat_map(|run| {
+            let edge = |place: &Range<i32>| if run.is_backward() { place.end } else { place.start };
+            let whole = run.is_whole.then(|| (edge(&(run.x..run.right())), run.bytes.start));
+            let letters = (!run.is_whole).then(|| self.letters(run)).into_iter().flatten();
+            whole.into_iter().chain(letters.map(move |(bytes, place)| (edge(&place), bytes.start)))
+        });
+        let end = runs.last().map(|run| (self.x(run, run.bytes.end), run.bytes.end));
+        let stops = starts.chain(end);
+        // Of several at one place the one that is nearest in the text.
+        let away = |&(x, at): &(i32, usize)| (x.abs_diff(here.0), at.abs_diff(byte));
+        let is_there = |&(x, _): &(i32, usize)| if is_right { x > here.0 } else { x < here.0 };
+        stops.filter(is_there).min_by_key(away).map(|(_, at)| at)
+    }
+
+    /// Whether the paragraph that a line is of begins on the right.
+    #[must_use]
+    pub fn is_backward(&self, line: usize) -> bool {
+        self.lines.get(line).is_some_and(|line| line.is_backward)
+    }
+
     /// The word around a byte, or the spaces, or a sign: what a double click selects.
     #[must_use]
     pub fn word_at(&self, byte: usize) -> Range<usize> {
@@ -823,6 +897,21 @@ impl Layout {
 
     /// Draws it with its top left corner at `at`, as far as the clip lets it. Rooms stay empty.
     pub fn draw(&self, canvas: &mut Canvas, at: Point, fonts: &mut impl FindFont) {
+        self.draw_as(canvas, at, None, fonts);
+    }
+
+    /// The same in one colour, and without what its marks put behind it: for what is selected, clipped to that.
+    pub fn draw_in(&self, canvas: &mut Canvas, at: Point, ink: Color, fonts: &mut impl FindFont) {
+        self.draw_as(canvas, at, Some(ink), fonts);
+    }
+
+    fn draw_as(
+        &self,
+        canvas: &mut Canvas,
+        at: Point,
+        ink: Option<Color>,
+        fonts: &mut impl FindFont,
+    ) {
         let clip = canvas.clip();
         let (top, bottom) = (clip.y().saturating_sub(at.y), clip.bottom().saturating_sub(at.y));
         // What rises out of its line, or hangs below, is at most a line away.
@@ -834,7 +923,7 @@ impl Layout {
             let corner = Point::new(at.x.saturating_add(line.left), at.y.saturating_add(line.top));
             for is_text in [false, true] {
                 for run in self.runs(line) {
-                    self.draw_run(canvas, corner, (line, run), is_text, fonts);
+                    self.draw_run(canvas, corner, (line, run), (is_text, ink), fonts);
                 }
             }
         }
@@ -846,12 +935,13 @@ impl Layout {
         canvas: &mut Canvas,
         corner: Point,
         (line, run): (&Line, &Run),
-        is_text: bool,
+        (is_text, ink): (bool, Option<Color>),
         fonts: &mut impl FindFont,
     ) {
         let Some(look) = self.looks.get(run.look) else {
             return;
         };
+        let color = ink.unwrap_or(look.color);
         let x = corner.x.saturating_add(run.x);
         let base = corner.y.saturating_add(line.baseline).saturating_sub(look.rise);
         // Spaces that a line ends with are not shown.
@@ -863,7 +953,7 @@ impl Layout {
         };
         let top = base.saturating_sub(font.ascent());
         if !is_text {
-            if let Some(color) = look.behind {
+            if let Some(color) = look.behind.filter(|_| ink.is_none()) {
                 let (top, height) = look.room.map_or((top, font.line_height()), |room| {
                     (base.saturating_sub(room.h()), room.h())
                 });
@@ -875,13 +965,13 @@ impl Layout {
             let text = self.text.get(run.bytes.clone()).unwrap_or_default();
             let advances = self.advances.get(run.advances..).unwrap_or_default();
             let at = Point::new(x, top);
-            font.draw_spaced(canvas, at, (text, run.way()), look.color, advances);
+            font.draw_spaced(canvas, at, (text, run.way()), color, advances);
         }
         let rules = font.rules();
         let shown = [(look.underline, rules.underline), (look.strike, rules.strike)];
         for (_, (offset, thickness)) in shown.into_iter().filter(|(is_shown, _)| *is_shown) {
             let rule = Rect::new(left, base.saturating_add(offset), width, thickness);
-            canvas.fill(rule, look.color);
+            canvas.fill(rule, color);
         }
     }
 }

@@ -10,6 +10,7 @@ For whoever shows text that may be in any language: names of files, titles, subt
   same, as in GTK.
 - **A paragraph** (`RichText`) that begins in Hebrew or Arabic begins on the right: `Align::Start`, which is what it does if nothing is
   said. `Align::Left` is always left.
+- **The arrow keys** go over the screen and not through the text, in an `Entry` and in an `Editor`: Left goes to the left in Hebrew too.
 - **What is selected** may be in several places of one line, since what is together in the text need not be on the screen.
   `Layout::rects` gives several rectangles for it. A selection is always one range of bytes.
 
@@ -35,8 +36,6 @@ of their text.
 
 ## Not there
 
-- **The arrow keys of an `Entry`** go through the text and not over the screen: in Hebrew, Left goes to the right. That comes with the
-  editor ([plan.md](plan.md)).
 - **All lines are as high as the interface's font wants.** Tall letters, as in Burmese, lose a pixel or two at the top.
 - **Forms by language:** a font's own forms for Serbian or Turkish, or for Chinese as against Japanese, are not asked for.
 - **Lines of Thai, Lao and Khmer** break at spaces only: their words are not told apart.

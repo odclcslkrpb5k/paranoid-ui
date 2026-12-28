@@ -3,12 +3,13 @@
 
 use std::fmt;
 
-use paranoid_ui_base::{Got, Offer, Point, Selection, Want};
+use paranoid_ui_base::{Got, Key, Modifiers, Offer, Point, Selection, Want};
 
 use crate::entry::Line;
 use crate::menu::PopupId;
 use crate::tree::{Node, Raw};
 use crate::ui::{Edit, Ui};
+use crate::view::{Measure, ViewEvent};
 use crate::widget::Kind;
 
 /// Something for the window system to do.
@@ -23,6 +24,7 @@ pub enum ClipboardAsk {
 pub(crate) enum Reader<M> {
     Application(Box<dyn FnOnce(Got) -> M>),
     Entry(Raw),
+    View(Raw),
     /// With where it was dropped.
     Drop(Box<dyn FnOnce(Got) -> M>, Point),
     /// The list of choices in this popup, which knows it by this number.
@@ -34,6 +36,7 @@ impl<M> fmt::Debug for Reader<M> {
         f.write_str(match self {
             Self::Application(_) => "Application",
             Self::Entry(_) => "Entry",
+            Self::View(_) => "View",
             Self::Drop(..) => "Drop",
             Self::List(..) => "List",
         })
@@ -84,6 +87,13 @@ impl<M: Clone + 'static> Ui<M> {
                     self.insert(raw, &text);
                 }
             }
+            Some(Reader::View(raw)) => {
+                if self.tree.usable(raw) {
+                    self.with_view(raw, |view, cx, fonts| {
+                        view.pasted(cx, got, &mut Measure { fonts })
+                    });
+                }
+            }
             Some(Reader::List(id, number)) => self.list_answer(id, number, got),
             None => {}
         }
@@ -113,6 +123,20 @@ impl<M: Clone + 'static> Ui<M> {
 
     /// Does to an entry what its menu and shortcuts offer.
     pub(crate) fn edit(&mut self, raw: Raw, edit: Edit) {
+        if self.is_view(raw) {
+            // The view knows them as shortcuts.
+            let (letter, shift) = match edit {
+                Edit::Cut => ('x', false),
+                Edit::Copy => ('c', false),
+                Edit::Paste => ('v', false),
+                Edit::All | Edit::Reveal => ('a', false),
+                Edit::Undo => ('z', false),
+                Edit::Redo => ('z', true),
+            };
+            let held = Modifiers { shift, ctrl: true, alt: false, logo: false };
+            self.tell(raw, ViewEvent::Key(Key::Char(letter), held));
+            return;
+        }
         if edit == Edit::Paste {
             self.read(Selection::Clipboard, Want::text(), Reader::Entry(raw));
             return;

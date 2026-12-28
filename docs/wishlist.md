@@ -21,18 +21,6 @@ dead keys.
 Merged cells and rows of different heights are left out until somebody needs them: each makes scrolling through a million rows
 harder.
 
-## An editor for text of many lines
-
-An `Entry` has one line. Notes, mail, commit messages, settings files and code need more: this is the largest gap in the toolkit.
-
-- **Made of:** a view that wraps or scrolls sideways, a caret, selection by mouse and keys, the clipboard, dead keys, and undo by the
-  steps that people think in. Then line numbers, finding and replacing, and colours that the application gives to parts of
-  the text, for code.
-- **How:** in pieces, so that a letter typed in the middle of 10 MB costs what it does in an empty text. Only the lines in sight are
-  laid out. The mixed styles, wrapping and selection of `RichText` are there already, for reading.
-- **Missing first:** input methods, as Chinese and Japanese need. They are missing in an `Entry` too, and are missed more here.
-- **What it is not:** a word processor, or an editor for programmers with all that is expected of one. It knows no languages.
-
 ## Charts
 
 Lines and bars, for what is measured: load, traffic, temperatures, sizes.

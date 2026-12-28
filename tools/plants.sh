@@ -198,6 +198,16 @@ plant_fuzzer_finds_a_fault() { sed -i 's/is_some_and(|found| found <= at)/is_som
 plant_menu_of_another_row() { sed -i 's/            let response = self.choose_for_menu(place);/            let response = self.choose_for_menu(self.selected);/' crates/ui/src/table/input.rs; }
 plant_menu_out_of_sight() { sed -i 's/        let part = self.rect(self.selected).intersect(self.body());/        let part = self.rect(self.selected).moved(0, self.room.h());/' crates/ui/src/table/input.rs; }
 plant_menu_leaves_one_of_many() { sed -i 's/self.chosen.as_ref().map_or(row == self.selected, |(rows, _)| rows.contains(&row));/self.chosen.as_ref().map_or(row == self.selected, |(rows, _)| rows.len() == row);/' crates/ui/src/list.rs; }
+plant_editor_undoes_by_letters() { sed -i 's/let is_new = was_space \&\& !is_space ||/let is_new = !was_space \&\& !is_space ||/' crates/ui/src/editor/history.rs; }
+plant_editor_saved_too_soon() { sed -i 's/        self.saved == self.now()/        self.saved <= self.now()/' crates/ui/src/editor/history.rs; }
+plant_editor_draws_too_little() { sed -i 's/let of = |place: Rect, byte| if is_same {/let of = |place: Rect, byte| if !is_same {/' crates/ui/src/editor/input.rs; }
+plant_editor_pastes_what_is_unseen() { sed -i 's/let is_kept = |c: \&char| !c.is_control()/let is_kept = |c: \&char| !c.is_whitespace()/' crates/ui/src/editor/input.rs; }
+plant_editor_is_written_in_though_read() { sed -i '/    fn typed(/,/let before/ s/if self.is_read_only {/if self.is_read_only \&\& new.is_empty() {/' crates/ui/src/editor/input.rs; }
+plant_editor_forgets_dos() { sed -i 's/self.is_dos = ends > 0 \&\& text/self.is_dos = ends > 9 \&\& text/' crates/ui/src/editor.rs; }
+plant_editor_line_end_is_the_next() { sed -i 's/saturating_add(bytes.end), is_end: !is_last }/saturating_add(bytes.end), is_end: is_last }/' crates/ui/src/editor/input.rs; }
+plant_editor_piece_too_long() { sed -i 's/            \&\& text.len().saturating_add(next.text.len()) <= LONGEST/            \&\& text.len().saturating_add(next.text.len()) >= LONGEST/' crates/ui/src/editor/text.rs; }
+plant_arrows_go_through_the_text() { sed -i 's/if is_right { x > here } else { x < here };/if is_right { x < here } else { x > here };/' crates/ui/src/widget.rs; }
+plant_tab_leaves_the_editor() { sed -i 's/taker.filter(|_| held.types())/taker.filter(|_| held.ctrl)/' "$ui"; }
 plant_popup_keys_go_astray() { sed -i 's/let is_held = self.grab(id, Shared { mouse: true, keys: false })?;/let is_held = self.grab(id, Shared { mouse: true, keys: true })?;/' "$window"; }
 plant_window_stays_too_small() { sed -i 's/fixed.unwrap_or_else(|| now.max(min))/fixed.unwrap_or_else(|| now.max(now))/' "$window"; }
 plant_number_past_its_range() { sed -i 's/number.value = to.clamp(number.least, number.most);/number.value = to.clamp(number.least, number.most.max(9999));/' crates/ui/src/number.rs; }
