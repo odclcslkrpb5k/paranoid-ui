@@ -1,6 +1,6 @@
 # The contract between a host and a forme
 
-**Draft 2, 2026-12-28. Mainsheet's, Quoin's and Galley's sessions have read the first, and *their names* mark their points. Nothing is built on it before they have.** What Chase is, and why, is in
+**Draft 2, 2026-12-28. Mainsheet's, Quoin's and Galley's sessions have read the first, and *their names* mark their points. Nothing is built on it before they have read this one.** What Chase is, and why, is in
 [chase.md](chase.md); this is its step 6. Where the two differ, this one counts, and the last section says where that is.
 
 The first version is what Galley's page needs in one of Quoin's tabs. It is for formes that read the file themselves and are locked in, such as Galley. What programs with confined helpers
@@ -77,12 +77,11 @@ A forme may wait after step 3, or after `Room`, for as long as the host likes: i
 
 ## What the host asks
 
-Each request starts with the same 24 bytes after its head:
+Each request starts with the same 16 bytes after its head:
 
 | Field | |
 |---|---|
 | `now`: time | The forme has no other clock. It goes neither back nor on by itself |
-| `shown`: time | When the last picture of this forme came on the screen; 0 if not known |
 | `slot`: `u8`, 3 zeros | The place that the next picture may be written to, 0 to 3. No other place may be written to: another is on the screen |
 | `refresh`: `u32` | Microseconds from one refresh of the screen to the next; 0 if not known |
 
@@ -141,11 +140,10 @@ Any number of these, in any order, and then exactly one `Done`. **The host keeps
 | `frame`: bool | There is a picture in the place that the request named |
 | width, height: `u32` | Of the picture; 0 without one. Not larger than the last room. It may be another size if the forme is not that far yet, and is then shown at the top left, not stretched |
 | changed: 4 `i32` | Where it differs from the last picture that this forme sent. Only a help: if it is wrong, something old stays on the screen |
-| `at`: time | Not to be shown before; 0 at once |
 | `used`: bool | Whether it had a use for the key, press or wheel. See "Who decides" for what the host does with the rest. Tab at the last link is not used, so that the keyboard leaves the page (*Quoin*) |
 | `wake`: time | Wake me then. 0 is never, and a time that has passed is at once, but after everything that waits, and not before the next refresh |
 
-- **At once and at a time** is one way of showing for each picture, as `Surface` has it.
+- **Each picture is shown at once.** A time to show it at, and word of when it was shown, are for films and come with them (*Galley* needs neither).
 - **A long piece of work is done in slices.** A forme that needs 200 ms for a page answers after some 10 with what it has, and with a `wake` that has passed. What the user does meanwhile comes first. There are no threads
   under this lock, so this takes their place. What cannot be cut into slices is done as one step, and nothing the user does is answered meanwhile: parsing, an image, the colours of a code block (*Galley*).
 - **The clock for slices** is `Instant::now`. `now` stands still during a request (*Galley*). It makes no system call where the kernel's clock is the processor's own (`tsc`, and the like in virtual machines), and is then allowed. **On other machines it does make one,
@@ -254,7 +252,7 @@ times are those until the picture is in the shared memory. A room of 900x650, a 
 
 ## Kept free for the second version
 
-For formes with confined helpers, which may start processes and are not under this lock: the file as an open descriptor, a password, films with sound that go on while hidden, a second layer over a picture, unsaved changes and "may you close?", dragging, input methods,
+For formes with confined helpers, which may start processes and are not under this lock: the file as an open descriptor, a password, films with sound that go on while hidden, a time to show a picture at and word of when it was, a second layer over a picture, unsaved changes and "may you close?", dragging, input methods,
 screen readers, printing, finding from the host's box. Each is a new kind of message, and the line `forme 2` at the start.
 
 ## Where this differs from the plan
@@ -280,8 +278,7 @@ screen readers, printing, finding from the host's box. Each is a new kind of mes
 
 ## Questions
 
-1. *Galley:* are `at` and `shown` needed, or are `now`, `refresh` and wakes enough for smooth scrolling? A page needs only "at once", and what nobody needs goes.
-2. *The owner:* should images from the network come with the first version, or second, with placeholders until then? The program that fetches them does not exist yet. *Quoin* proposes second.
+*The owner:* should images from the network come with the first version, or second, with placeholders until then? The program that fetches them does not exist yet. *Quoin* proposes second.
 
 Answered: 64 MiB, read whole, is right for a tab (*Quoin*). In the lock nothing is overlooked, by reading (*Mainsheet*). Slices will do, and 4 KiB of state (*Galley*). `Want` a font stays, or scripts
 outside the fonts of the start would be boxes.
