@@ -57,6 +57,8 @@ pub(super) enum By {
     Cells,
     Rows,
     Columns,
+    /// Every cell there is, wherever the keyboard is.
+    All,
 }
 
 /// The selected cells, and the one that is typed in.
@@ -88,6 +90,7 @@ impl Selected {
             By::Cells => range,
             By::Rows => CellRange::new(range.rows, 0..self.size.1),
             By::Columns => CellRange::new(0..self.size.0, range.columns),
+            By::All => CellRange::new(0..self.size.0, 0..self.size.1),
         }
         .cut(self.size)
     }
@@ -114,12 +117,9 @@ impl Selected {
         self.ranges().any(|range| range.columns.contains(&column) && range.rows == (0..self.size.0))
     }
 
-    const fn within(&self, (row, column): Cell) -> Cell {
-        let least = |n: usize, count: usize| {
-            let last = count.saturating_sub(1);
-            if n < last { n } else { last }
-        };
-        (least(row, self.size.0), least(column, self.size.1))
+    fn within(&self, (row, column): Cell) -> Cell {
+        let (rows, columns) = self.size;
+        (row.min(rows.saturating_sub(1)), column.min(columns.saturating_sub(1)))
     }
 
     /// Selects a cell, or the row or the column that it is in, and nothing else.
@@ -141,8 +141,17 @@ impl Selected {
         self.begin(cell, by);
     }
 
+    /// The same for whole rows or columns, whatever the newest was made of.
+    pub(super) fn extend_by(&mut self, cell: Cell, by: By) {
+        self.by = by;
+        self.extend(cell);
+    }
+
     /// Moves the other end of the newest there.
     pub(super) fn extend(&mut self, cell: Cell) {
+        if self.by == By::All {
+            self.by = By::Cells;
+        }
         self.head = self.within(cell);
     }
 
@@ -155,11 +164,7 @@ impl Selected {
 
     /// Everything. The keyboard stays where it is.
     pub(super) fn all(&mut self) {
-        let cursor = self.cursor;
-        self.set(&CellRange::new(0..self.size.0, 0..self.size.1));
-        // A corner would be out of sight.
-        self.older = vec![self.newest()];
-        self.begin(cursor, By::Cells);
+        self.go(self.cursor, By::All);
     }
 
     /// There are so many rows and columns now.
@@ -172,8 +177,7 @@ impl Selected {
         self.size = size;
         let grown = |range: &CellRange| {
             let is_all = |part: &Range<usize>, count: usize| count > 0 && *part == (0..count);
-            let rows =
-                if is_all(&range.rows, old.0) { 0..size.0 } else { range.rows.clone() };
+            let rows = if is_all(&range.rows, old.0) { 0..size.0 } else { range.rows.clone() };
             let columns =
                 if is_all(&range.columns, old.1) { 0..size.1 } else { range.columns.clone() };
             CellRange::new(rows, columns).cut(size)
@@ -237,7 +241,9 @@ mod tests {
         s.go((1, 2), By::Cells);
         s.all();
         assert_eq!(s.cursor(), (1, 2), "nothing moves");
-        assert!(s.has_row(2) && s.has_column(0));
+        assert!(s.has_row(2) && s.has_column(0) && s.is_one_range());
+        s.extend((1, 1));
+        assert_eq!(all(&s), [CellRange::new(1..2, 1..3)], "from the keyboard on");
     }
 
     proptest! {

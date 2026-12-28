@@ -374,6 +374,19 @@ pub(crate) fn field_inside(theme: &Theme, rect: Rect, beside: i32) -> Rect {
     )
 }
 
+/// A field that is typed in now, which is no widget: a cell of a sheet.
+pub(crate) fn typed_field<M>(
+    canvas: &mut Canvas,
+    font: &mut Font,
+    theme: &Theme,
+    rect: Rect,
+    entry: &Entry<M>,
+) {
+    let look =
+        Condition { enabled: true, focused: true, outlined: false, held: false, is_default: false };
+    field(canvas, font, theme, rect, entry, look);
+}
+
 fn field<M>(
     canvas: &mut Canvas,
     font: &mut Font,

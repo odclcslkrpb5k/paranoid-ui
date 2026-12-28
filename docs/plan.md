@@ -147,7 +147,8 @@ In this order (owner, 2026-12-27; Chase put next on 2026-12-28). What a project 
    contract waits for a run on a real screen (its step 5), and Quoin's and Mainsheet's sessions read it before anything is built on it.
 4. ~~Input methods, for Chinese and Japanese, in an `Entry` and in an `Editor`.~~ Done (2026-12-28), and in the search field of lists:
    [input-methods.md](input-methods.md). Somebody who writes them every day has yet to try it.
-5. **The spreadsheet's next parts:** selecting cells and ranges, then editing.
+5. ~~The spreadsheet's next parts: selecting cells and ranges, then editing.~~ Done (2026-12-28): [sheet.md](sheet.md). Formulas, files and undo are an
+   application's.
 6. **Charts,** and before them slanted lines with smooth edges.
 
 Without a place in it yet: **a crate for documents** beside the toolkit's (owner, 2026-12-28, by Galley's session): opening, encodings, saving in one step,

@@ -100,6 +100,8 @@ A `Choice` has a key of the application's own, a text, and perhaps a picture and
 
 ## The table
 
+For cells to select and to type in, there is `Sheet`: [sheet.md](sheet.md).
+
 `Table` is a ready one for rows and columns to read. It holds data of the application's own, for which that says how many
 rows there are and what is in a cell (`TableData`), and it asks for the cells in sight and no others: a million rows cost what a
 screenful does. Its documentation has an example, and the gallery another.

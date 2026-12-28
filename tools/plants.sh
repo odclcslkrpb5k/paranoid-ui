@@ -236,6 +236,11 @@ plant_secret_goes_to_an_input_method() { sed -i 's/!self.secret \&\& self.number
 plant_keys_go_there_unasked() { sed -i 's/None => in_settings.is_some_and(is_known),/None => in_settings.is_none_or(is_known),/' crates/ui/src/input_method.rs; }
 plant_what_is_made_is_lost() { sed -i 's/filter(|composed| composed.is_kept)/filter(|composed| !composed.is_kept)/' crates/ui/src/writing.rs; }
 plant_old_words_go_to_a_new_place() { sed -i 's/self.turned == self.turn$/self.turned <= self.turn/' crates/ui/src/input_method/typing.rs; }
+plant_fixed_cell_is_overwritten() { sed -i 's/column < columns \&\& self.data.can_edit(row, column)/column < columns \&\& self.data.can_edit(column, row)/' crates/ui/src/table/sheet/edit.rs; }
+plant_pasted_cells_fall_off_the_sheet() { sed -i 's/row < rows \&\& column < columns/row <= rows \&\& column < columns/' crates/ui/src/table/sheet/edit.rs; }
+plant_kept_rows_scroll_away() { sed -i 's/let up = if row < kept { 0 }/let up = if row > kept { 0 }/' crates/ui/src/table/sheet.rs; }
+plant_typed_text_is_dropped() { sed -i 's/if self.data.text(row, column) != \*new =>/if self.data.text(row, column) == *new =>/' crates/ui/src/table/sheet/edit.rs; }
+plant_paste_has_no_end() { sed -i 's/if count > MOST_CELLS {/if count > MOST_BYTES {/' crates/ui/src/table/sheet/exchange.rs; }
 plant_popup_keys_go_astray() { sed -i 's/let is_held = self.grab(id, Shared { mouse: true, keys: false })?;/let is_held = self.grab(id, Shared { mouse: true, keys: true })?;/' "$window"; }
 plant_window_stays_too_small() { sed -i 's/fixed.unwrap_or_else(|| now.max(min))/fixed.unwrap_or_else(|| now.max(now))/' "$window"; }
 plant_number_past_its_range() { sed -i 's/number.value = to.clamp(number.least, number.most);/number.value = to.clamp(number.least, number.most.max(9999));/' crates/ui/src/number.rs; }

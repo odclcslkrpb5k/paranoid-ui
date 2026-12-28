@@ -4,6 +4,7 @@ use paranoid_ui_base::{Color, Point, Rect};
 
 use super::columns::Placed;
 use super::{ASIDE, Hand, Table, TableCell, TableData, room_in};
+use crate::theme::Theme;
 use crate::view::{Axis, Context, Painter, TextStyle};
 
 /// How it looks.
@@ -39,7 +40,8 @@ impl<D: TableData, M: 'static> Table<D, M> {
                 let is_right = self.columns.get(placed.column).is_some_and(|c| c.is_right);
                 let cell = self.cell_at(place, placed.column);
                 let ink = if cell.is_dim { ink.over(behind, 0xa0) } else { ink };
-                self.paint_cell(cx, painter, room, &cell, (is_right, is_lit, ink));
+                let look = CellLook { mark: self.mark, line: self.line, is_right, is_lit, ink };
+                paint_cell(theme, painter, room, &cell, look);
             }
             if place == self.selected && cx.focus_visible && self.at_heading.is_none() {
                 painter.dotted(line, ink);
@@ -56,50 +58,6 @@ impl<D: TableData, M: 'static> Table<D, M> {
             let x = self.back(placed.right()).saturating_sub(1);
             painter.fill(Rect::new(x, exposed.y(), 1, height.max(0)), line);
         }
-    }
-
-    fn paint_cell(
-        &self,
-        cx: &Context<'_>,
-        painter: &mut Painter<'_>,
-        room: Rect,
-        cell: &TableCell<'_>,
-        (is_right, is_lit, ink): (bool, bool, Color),
-    ) {
-        let theme = cx.theme;
-        let inside = room_in(room);
-        let before = cell.before(self.mark);
-        let left = inside.w().saturating_sub(before).max(0);
-        let text = painter.measure().cut(cell.style(), &cell.text, left);
-        let width = painter.measure().width(cell.style(), &text);
-        let free =
-            if is_right && cell.branch.is_none() { left.saturating_sub(width).max(0) } else { 0 };
-        let mut x = inside.x().saturating_add(free);
-        if before > 0 {
-            painter.clipped(inside, |painter| {
-                if let Some(branch) = cell.branch {
-                    if let Some(sign) = cell.sign(inside, self.mark) {
-                        painter.sign(sign, branch.is_open == Some(true), theme);
-                    }
-                    x = x.saturating_add(branch.left(self.mark));
-                    x = x.saturating_add(self.mark).saturating_add(ASIDE);
-                }
-                if let Some(is_on) = cell.check {
-                    let side = i32::from(theme.indicator);
-                    let mark = Rect::new(x, inside.middle(side), side, side);
-                    painter.check(mark, is_on, is_lit, theme);
-                    x = x.saturating_add(side).saturating_add(ASIDE);
-                }
-                if let Some(picture) = cell.picture {
-                    painter.image(Point::new(x, inside.middle(picture.size().h())), picture);
-                    x = x.saturating_add(picture.size().w()).saturating_add(ASIDE);
-                }
-            });
-        }
-        // A sign for what is left out may be wider than a very narrow column.
-        painter.clipped(inside, |painter| {
-            painter.text(Point::new(x, inside.middle(self.line)), cell.style(), &text, ink);
-        });
     }
 
     pub(super) fn paint_headings(&self, cx: &Context<'_>, painter: &mut Painter<'_>) {
@@ -166,4 +124,57 @@ impl<D: TableData, M: 'static> Table<D, M> {
         let at = Point::new(inside.x().saturating_add(free), inside.middle(self.line));
         painter.clipped(inside, |painter| painter.text(at, TextStyle::Regular, &text, ink));
     }
+}
+
+/// What is not the cell's own.
+#[derive(Clone, Copy)]
+pub(super) struct CellLook {
+    /// The side of a check mark, and the height of a line of text.
+    pub(super) mark: i32,
+    pub(super) line: i32,
+    pub(super) is_right: bool,
+    pub(super) is_lit: bool,
+    pub(super) ink: Color,
+}
+
+pub(super) fn paint_cell(
+    theme: &Theme,
+    painter: &mut Painter<'_>,
+    room: Rect,
+    cell: &TableCell<'_>,
+    CellLook { mark, line, is_right, is_lit, ink }: CellLook,
+) {
+    let inside = room_in(room);
+    let before = cell.before(mark);
+    let left = inside.w().saturating_sub(before).max(0);
+    let text = painter.measure().cut(cell.style(), &cell.text, left);
+    let width = painter.measure().width(cell.style(), &text);
+    let free =
+        if is_right && cell.branch.is_none() { left.saturating_sub(width).max(0) } else { 0 };
+    let mut x = inside.x().saturating_add(free);
+    if before > 0 {
+        painter.clipped(inside, |painter| {
+            if let Some(branch) = cell.branch {
+                if let Some(sign) = cell.sign(inside, mark) {
+                    painter.sign(sign, branch.is_open == Some(true), theme);
+                }
+                x = x.saturating_add(branch.left(mark));
+                x = x.saturating_add(mark).saturating_add(ASIDE);
+            }
+            if let Some(is_on) = cell.check {
+                let side = i32::from(theme.indicator);
+                let place = Rect::new(x, inside.middle(side), side, side);
+                painter.check(place, is_on, is_lit, theme);
+                x = x.saturating_add(side).saturating_add(ASIDE);
+            }
+            if let Some(picture) = cell.picture {
+                painter.image(Point::new(x, inside.middle(picture.size().h())), picture);
+                x = x.saturating_add(picture.size().w()).saturating_add(ASIDE);
+            }
+        });
+    }
+    // A sign for what is left out may be wider than a very narrow column.
+    painter.clipped(inside, |painter| {
+        painter.text(Point::new(x, inside.middle(line)), cell.style(), &text, ink);
+    });
 }

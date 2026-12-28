@@ -7,7 +7,7 @@ pub(super) const MOST_BYTES: usize = 64 << 20;
 /// Rows of cells, each with its columns.
 pub(super) type Texts = Vec<Vec<String>>;
 
-/// Text with tabs. What has a tab, a line end or a quotation mark at its start is quoted, as Excel and LibreOffice do.
+/// Text with tabs. What has a tab, a line end or a quotation mark at its start is quoted, as Excel and `LibreOffice` do.
 pub(super) fn to_text(rows: &[Vec<String>]) -> String {
     let mut all = String::new();
     for row in rows {

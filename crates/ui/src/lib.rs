@@ -74,8 +74,8 @@ pub use split::{Panes, Split};
 pub use subtitles::Subtitle;
 pub use surface::{FilmPlan, Showing, Surface, Turn};
 pub use table::{
-    ArrangedColumn, Pager, Pages, Paging, SortKey, Table, TableCell, TableColumn, TableData, Tree,
-    TreeNode,
+    ArrangedColumn, CellRange, Pager, Pages, Paging, Sheet, SheetData, SheetEdit, SortKey, Table,
+    TableCell, TableColumn, TableData, Tree, TreeNode,
 };
 pub use tabs::{TabBar, TabId};
 pub use theme::Theme;

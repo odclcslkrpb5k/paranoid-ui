@@ -38,6 +38,20 @@ impl TableColumn {
         }
     }
 
+    /// So many, called A, B and so on to Z, and then AA: as the columns of a spreadsheet are.
+    #[must_use]
+    pub fn lettered(count: usize) -> Vec<Self> {
+        let title = |at: usize| {
+            let (mut letters, mut left) = (Vec::new(), at.saturating_add(1));
+            while let Some(rest) = left.checked_sub(1) {
+                letters.push(u8::try_from(rest % 26).unwrap_or(0).saturating_add(b'A'));
+                left = rest / 26;
+            }
+            letters.iter().rev().copied().map(char::from).collect::<String>()
+        };
+        (0..count).map(|at| Self::new(title(at))).collect()
+    }
+
     /// In pixels.
     #[must_use]
     pub fn width(mut self, width: i32) -> Self {
@@ -134,7 +148,7 @@ impl Columns {
         self.set_width(column, Some(width.min(FIT)));
     }
 
-    fn set_width(&mut self, column: usize, width: Option<i32>) {
+    pub(super) fn set_width(&mut self, column: usize, width: Option<i32>) {
         if let Some(column) = self.all.get_mut(column) {
             column.width = width.map(|width| width.clamp(NARROWEST, WIDEST));
         }
@@ -299,6 +313,16 @@ mod tests {
         assert_eq!(widths(&mut all, 311), [120, 50, 141], "one that was dragged stays as it is");
         all.drag(1, Some(1));
         assert_eq!(widths(&mut all, 0), [120, NARROWEST, 60]);
+    }
+
+    #[test]
+    fn letters_go_on_after_z() {
+        let all = TableColumn::lettered(703);
+        let title = |at: usize| all[at].title.as_str();
+        assert_eq!(
+            [0, 25, 26, 51, 52, 701, 702].map(title),
+            ["A", "Z", "AA", "AZ", "BA", "ZZ", "AAA"]
+        );
     }
 
     #[test]

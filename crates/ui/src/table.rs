@@ -14,6 +14,7 @@ use self::order::Order;
 pub use self::order::SortKey;
 pub use self::pager::{Pager, Pages, Paging};
 use self::picked::Picked;
+pub use self::sheet::{CellRange, Sheet, SheetData, SheetEdit};
 pub use self::tree::{Tree, TreeNode};
 use crate::view::{Axis, Context, Measure, Painter, Response, Scroll, TextStyle, View, ViewEvent};
 
@@ -24,6 +25,7 @@ mod order;
 mod pager;
 mod paint;
 mod picked;
+mod sheet;
 mod tree;
 
 /// Above and below what is in a row, and at both sides of what is in a cell.
