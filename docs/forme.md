@@ -1,6 +1,6 @@
 # The contract between a host and a forme
 
-**Draft 2, 2026-12-28. Mainsheet's, Quoin's and Galley's sessions have read the first, and *their names* mark their points. Nothing is built on it before they have read this one.** What Chase is, and why, is in
+**Draft 3, 2026-12-28. Mainsheet's, Quoin's and Galley's sessions have read the first, Mainsheet's and Quoin's also the second, and *their names* mark their points. Nothing is built on it before they have read this one.** What Chase is, and why, is in
 [chase.md](chase.md); this is its step 6. Where the two differ, this one counts, and the last section says where that is.
 
 The first version is what Galley's page needs in one of Quoin's tabs. It is for formes that read the file themselves and are locked in, such as Galley. What programs with confined helpers
@@ -82,14 +82,14 @@ Each request starts with the same 16 bytes after its head:
 | Field | |
 |---|---|
 | `now`: time | The forme has no other clock. It goes neither back nor on by itself |
-| `slot`: `u8`, 3 zeros | The place that the next picture may be written to, 0 to 3. No other place may be written to: another is on the screen |
+| `slot`: `u8`; `emptied`: bool; 2 zeros | The place that the next picture may be written to, 0 to 3. No other place may be written to: another is on the screen. If it was emptied, all of the picture is to be drawn, for nothing of an earlier one is in it (*Quoin*) |
 | `refresh`: `u32` | Microseconds from one refresh of the screen to the next; 0 if not known |
 
 | Kind | Fields | |
 |---|---|---|
 | 1 `Look` | list of (name: text, colour); size of text in 64ths of a pixel: `u32`; scale in 120ths: `u32`; language: text | The theme's colours by the names of `Theme`. A name that a forme does not know it leaves alone; one that it misses is as in the theme "classic". Comes again when any of it changes |
 | 2 `Room` | width, height: `u32` | In pixels, each from 1 up, and never more than a place has room for |
-| 3 `File` | name: text; type: text; place: text; state: bytes; contents: bytes | The place is a heading to go to, such as `install` for a link to `other.md#install`, and empty for none (*Quoin*). Another text of the same file comes in the same way. State is empty, or what the forme said at an earlier time, in an earlier process too |
+| 3 `File` | name: text; type: text; place: text; state: bytes; contents: bytes | The place is a heading to go to, such as `install` for a link to `other.md#install`, and empty for none. With a state it is always empty, or starting anew would jump back to the heading (*Quoin*). Another text of the same file comes in the same way. State is empty, or what the forme said at an earlier time, in an earlier process too |
 | 4 `Key` | which: `u8`; character: `u32`; modifiers: `u8`; repeats: bool | |
 | 5 `Press` | place: 2 `i32`; button: `u8`; modifiers: `u8`; count: `u8` | The count is 2 for a double click |
 | 6 `Release` | place, button | Comes for every press, also outside the room |
@@ -101,7 +101,7 @@ Each request starts with the same 16 bytes after its head:
 | 12 `Action` | number: `u32` | The user chose one from what the forme offered |
 | 13 `Return` | state: bytes | Back or forward, to a place in this file, as this file's forme said it |
 | 14 `Wake` | | The time that the forme named has come |
-| 15 `Answer` | ask: `u32`; what came of it: `u8`; bytes | To something that this very process asked for, never to what one before it did (*Quoin*). 0 here it is, 1 no such thing, 2 not allowed, 3 too large, 4 the user said no, 5 failed |
+| 15 `Answer` | ask: `u32`; what came of it: `u8`; bytes | To something that this very process asked for, never to what one before it did (*Quoin*). 0 here it is, 1 there is none. The reason goes into the host's log and not to the forme: a name that is refused and one that does not exist must look the same (*Mainsheet*) |
 
 - **Keys** are numbered as in the enum `Key` of `paranoid-ui-base`: 0 a character, 1 Tab, 2 Enter, 3 Escape, 4 Backspace, 5 Delete, 6 to 9 left, right, up, down, 10 Home, 11 End, 12 and 13 page up and down, 14 the
   menu key, 15 a function key, whose number is then the character. **Modifiers** are bits: 1 Shift, 2 Ctrl, 4 Alt, 8 the Windows key. **Buttons:** 0 left, 1 middle, 2 right. The two at the side are the host's.
@@ -122,15 +122,16 @@ Any number of these, in any order, and then exactly one `Done`. **The host keeps
 | 2 `Status` | text | For the status line |
 | 3 `Notice` | text | Something the user should know, shown above the page until it is closed. Empty: no longer |
 | 4 `Problem` | which: `u8` | 1 not a file of mine, 2 damaged. The host shows it in its own words |
-| 5 `Actions` | list of (number: `u32`; label: text; shortcut: text; bits: `u8`) | All that it offers now. Bits: 1 can be used, 2 can be checked, 4 is checked. An empty label is a line between groups |
-| 6 `Menu` | place; list of action numbers | Opens at a right click or the menu key |
+| 5 `Actions` | list of (number: `u32`; label: text; shortcut: text; bits: `u8`) | All that it offers now. Bits: 1 can be used, 2 can be checked, 4 is checked, 8 is copying: the label is then empty, and the host writes its own (*Quoin*). Otherwise an empty label is a line between groups |
+| 6 `Menu` | place; list of action numbers | Opens at a right click or the menu key. Over a link the host adds "Open in a new tab" and "Copy the address" itself, as it knows the address (*Quoin*) |
 | 7 `Tip` | rectangle: 4 `i32`; text | Shown when the mouse rests there. Empty: none |
-| 8 `Pointer` | shape: `u8`; address: text | 0 arrow, 1 text, 2 link. With a link comes its address, which the host shows as long as the mouse is there |
+| 8 `Pointer` | shape: `u8` | 0 arrow, 1 text, 2 link |
 | 9 `State` | bytes; jumped: bool | Where the user is in the file. With `jumped` it is a new entry for Back, and otherwise it replaces the last |
 | 10 `Copy` | to: `u8`; text | 0 clipboard, 1 primary selection. See "Who decides" |
-| 11 `Follow` | where: `u8` | The user clicked the link whose address the host shows. Only in answer to a press or release, or to Enter. 0 here, 1 in a new tab |
+| 11 `Follow` | address: text; where: `u8` | The user clicked a link. Only in answer to a release, or to Enter. The address is only there to be compared with the one that the host shows. 0 here, 1 in a new tab |
 | 12 `Want` | ask: `u32`; what: `u8`; name: text | 0 a file beside this one, by the name as written; 1 an image from the network, by its address; 2 a font that has these characters |
 | 13 `Background` | colour | What the host fills the room with where there is no picture yet |
+| 16 `Link` | whose: `u8`; address: text | The link under the mouse (0), or the one that the keyboard is on (1). Empty: none. The host shows the one of the two that changed last |
 | 14 `Working` | done, of: `u32` | A long step goes on. Moves the deadline, up to a limit. `of` is 0 if not known |
 
 `Done` is kind 15 and has these fields:
@@ -151,8 +152,8 @@ Any number of these, in any order, and then exactly one `Done`. **The host keeps
   the forme's, which errs towards shorter slices. Our crate for the forme's side does this, and has one question for whoever writes a forme: is this slice over? It is told the kind of each unit, and learns for each kind by itself: a coloured line costs a hundred times what a row of an image does (*Galley*).
 - **One unit of work that takes for ever** is not caught by that, such as a line that a grammar for colours chokes on. The deadline ends the forme then, and the next one must not try the same again. So a forme says **before** a doubtful step what it is about
   to do, in a `State` of the answer before it, and takes that back in the answer after (*Galley*). Two promises make this work, and each gets a test: the host keeps the last `State` of an answer that ended with `Done`, and a `State` without `jumped` is no entry for Back.
-- **Wakes come at most once a refresh.** A forme that wants them again and again without a new picture gets them ever more rarely: after 2 seconds at most ten a second, after 20 one a second. `Working` keeps them up, within its
-  limit. Otherwise a forme could keep a processor busy for ever, and no deadline would see it (*Mainsheet*).
+- **Wakes come at most once a refresh.** After 20 seconds in which the user did nothing here, a forme gets ten a second at most, and after a minute one, whether it sends pictures or not: nothing in this version moves by itself. `Working` keeps
+  them up, within its limit. Otherwise a forme could keep a processor busy for ever, and no deadline would see it (*Mainsheet*).
 - **A forme keeps count of what is in each place.** It draws what has changed since that place was last written. No other forme ever wrote there.
 - **Moving about in a page** is the forme's: it draws its own scrollbars, for only it knows how long the page is. So is finding: Ctrl+F is a key like others, and the bar is in the forme's room. A forme is therefore a whole `Ui` with widgets, and not one `View` (*Galley*).
 
@@ -163,16 +164,16 @@ Any number of these, in any order, and then exactly one `Done`. **The host keeps
 | A request, but `File` and `Answer` | 64 KiB |
 | Contents of a file, or of an answer | 64 MiB |
 | A message of the forme's | 64 KiB |
-| All that it says to one request | 256 messages, 1 MiB |
+| All that it says to one request, but for `Copy` | 256 messages, 1 MiB |
 | `Actions` | 64, a label of 100 characters, a shortcut of 30 |
 | `Title`, `Status`, `Tip`, `Notice` | 200, 200, 1,000, 1,000 characters |
 | `State` | 4 KiB |
 | Address of a link | 2,048 bytes |
-| `Want` files beside this one | 1,000 for a file, 64 under way |
-| `Want` images from the network | 100 for a file, 512 bytes each, 8 KiB together |
-| `Want` fonts | 32 for a file |
+| `Want` files beside this one | 1,000 for a process, 64 under way |
+| `Want` images from the network | 100 for a file over all its formes, 512 bytes each, 8 KiB together |
+| `Want` fonts | 32 for a process |
 | `Copy`, whose message may be longer than the others | 8 MiB. What is longer is not copied, and the host says so |
-| All answers to `Want`, for a file | 256 MiB |
+| All answers to `Want`, for a process | 256 MiB |
 
 **To the host, a list or text that is too long is nonsense. But a document must not be able to end a forme by being long** (*Quoin*): the crate for the forme's side shortens texts, and leaves out addresses that are too long, before they are sent. So
   nobody who writes a forme has to think of it. **Signs that nobody sees, or that turn the direction of writing,** are shown as a sign for that.
@@ -190,13 +191,17 @@ A deadline is a point in time and not a time for each read.
 
 - **The host believes nothing.** It checks every number, and takes a frame's size only against the room as it was at this very request. It decides nothing by what is in the pictures, which can change while it looks.
   In Rust it makes no slice of that memory, for that alone is undefined while another process can write to it: the X server reads it from the file, or the host reads it into memory of its own (*Mainsheet*).
-- **`Follow` opens what the user has seen, or nothing** (*Mainsheet*). It has no address: the host opens the one that came with `Pointer` and that it showed before the click, or for the keyboard before Enter. It judges it too, and one function in our crate takes the address apart for everybody: `%20`, and the heading after `#`: `http`, `https` and
+- **`Follow` opens what the user has seen, or nothing** (*Mainsheet*). After a release that is the link under the mouse as the host showed it before the press, and after Enter the keyboard's as shown before the key. If the address in `Follow` is another, nothing opens: a forme may have forgotten to say that
+  the page moved under a resting mouse (*Quoin*). Our crate for the forme's side looks again at what is under the mouse with each new picture. And only one that was shown **unchanged for 0.3 s**; otherwise the click only shows it, or a harmless address could turn into another just before. The server's name is always in sight, however
+  long the address. It has a place of its own, which no text of a forme can look like: a tip that says `https://bank.example` is not where addresses are shown. The host judges the address too, and one function in our crate takes the address apart for everybody: `%20`, and the heading after `#`: `http`, `https` and
   `mailto` go to the user's programs; a name goes through the same rules as a file beside this one, and opens as a file in the host. Everything else is refused.
-- **`Copy` to the clipboard** is only taken in answer to Ctrl+C, Ctrl+X or an action called "Copy" that the user chose; to the primary selection only at the release after a drag, or at a double or triple click. Control characters but tab and line
-  ends are left out. Otherwise one letter typed would be enough to have a command ready for the next terminal (*Mainsheet*).
-- **`Want` a file beside this one:** the rules of chase.md, 4.3. Below the document's folder, or the repository's, no link is followed. And the host gives it only if it sees by its first bytes that it is a picture, and if no part of its name begins with a dot.
-- **`Want` an image from the network** is a way out for what the forme has read, as the address can say anything. So: only addresses that were wanted **before the first file beside this one was given** count together, and the host asks the user once for these,
-  with the servers' names. Each that comes later is asked for by itself, with all of its address (*Mainsheet*). The limits above are for the same reason. **What is left:** a file that the user says yes for can tell those servers up to 8 KiB of what is in the file itself.
+- **`Copy` to the clipboard** is only taken in answer to Ctrl+C, Ctrl+X or an action with the bit for copying that the user chose, and once in an answer; to the primary selection only at the release after a drag, or at a double or triple click. Control characters but tab and line
+  ends are left out, and line ends at the end are cut off, so that a paste into a terminal waits for Enter. Otherwise one letter typed would be enough to have a command ready for the next terminal (*Mainsheet*). **What is left:** after Ctrl+C the clipboard has what the forme says, and not what the user saw marked. The host
+  cannot tell.
+- **`Want` a file beside this one:** the rules of chase.md, 4.3. Below the document's folder, or the repository's, no link is followed. And the host gives it only if it sees by its first bytes that it is a PNG, JPEG, GIF or SVG, and if no part of its name begins with a dot. An SVG is a text whose first element is `svg`; it can name
+  other files, which our codec never reads.
+- **`Want` an image from the network** is a way out for what the forme has read, as the address can say anything. So: only addresses that were wanted **before the first answer about a file beside this one** count together, and the host asks the user once for these,
+  with the servers' names. Each that comes later is asked for by itself, with all of its address (*Mainsheet*). Before the answer and not before the file, for "there is none" tells something as well. The limits above are for the same reason. **All this counts for the file, over all formes that it has had** (*Quoin*): otherwise a forme could write what it read into its state, end itself, and the next would ask as if it had read nothing. Each address counts once, and a yes holds for the next forme too. **What is left:** a file that the user says yes for can tell those servers up to 8 KiB of what is in the file itself.
   Until the answer the forme draws a placeholder.
 - **`Want` a font:** the host asks fontconfig and answers with the file. The characters are the document's, but fontconfig is only given their numbers.
 - **`Menu`, `Tip`, `Actions`, `Notice`** are drawn by the host, outside or above the forme's room, and marked with the forme's name.
@@ -206,9 +211,10 @@ A deadline is a point in time and not a time for each read.
 ## The end
 
 - **The host is done:** it closes the line, and the forme exits. Nothing can be unsaved in this version.
-- **The forme exits, says nonsense or misses its deadline:** the host ends it, waits for that on a thread, and says which of the three it was. It starts a new one with `Look`, `Room` and `File` with the last state.
-  If that one ends before its first `Done` after `File`, the next gets no state: it is the forme's own bytes, and may be what ended it. The request that failed is not repeated if it was a press, release, action, paste or key: a click would count twice (*Mainsheet*). Four ends in a row without a frame in between, and the host leaves it at a notice with a button to try again.
-- **A forme that has used up its processor time** (signal 24), or whose heap is full, is started anew too, and that is not one of the four.
+- **The forme exits, says nonsense or misses its deadline:** the host ends it, waits for that on a thread, and says which of the three it was. It starts a new one with `Look`, `Room`, `File` with the last state, and `Focus`.
+  If that one ends before its first `Done` after `File`, the next gets no state: it is the forme's own bytes, and may be what ended it. **No request is repeated** (*Quoin*): a click would count twice, and an `Answer` or `Wake` belonged to the old one. If it was `Return`, its state is the one that goes into `File`. A release whose press went to the old forme is not sent. Four ends in a row without a frame in between, or six within a minute whatever came between, and the host leaves it at a notice with a button to try again.
+- **A forme that has used up its processor time** (signal 24), or whose heap is full, is started anew too. That is not one of the four **only if** it had lived for a minute and sent a picture, and never more than three times without something that the user did in between.
+  Otherwise a file that fills the heap at once would have the host start formes without end (*Mainsheet*).
 - **The last picture stays** until the new forme has one.
 
 ## What is to be built
@@ -275,7 +281,7 @@ screen readers, printing, finding from the host's box. Each is a new kind of mes
 *Quoin's* proposal, to be agreed: `~/.local/share/paranoid/formes/`, and `/usr/share/paranoid/formes/` for packages, with the user's own first. One small file for each program, named by its application's id, with the program's absolute path and the types that it shows.
 
 - These two folders are fixed, and no variable of the environment changes them.
-- An entry, and the program, counts only if it is a plain file of the user's or root's that nobody else may write to. If its program is gone it is passed over without a word.
+- An entry, and the program, counts only if it is a plain file of the user's or root's that nobody else may write to, and the same holds for every folder above it, or it could be exchanged (*Mainsheet*). If its program is gone it is passed over without a word.
 - An installer writes one only for the usual place. A build for trying out writes none, or two programs would claim one type.
 
 ## Questions
