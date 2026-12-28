@@ -13,7 +13,9 @@ ui.update_view(notes, |notes| { notes.saved(); Response::none() })?;
 
 - **`on_change` does not bring the text,** which may be long. `text()` has it when it is needed, and `is_changed()` says whether there is
   anything to save. Undoing back to what was saved counts as saved.
-- **For code:** `family(Family::Mono)`, `without_wrapping()`, `keeps_indent()`.
+- **For code:** `family(Family::Mono)`, `without_wrapping()`, `keeps_indent()`, `line_numbers()`.
+- **`style`** says what the parts of a line look like, with the marks of `RichText`: colours, bold, a colour behind. It is told one line and
+  nothing around it, so a comment over several lines cannot be known there. Call `restyle` when it would say something else.
 - **In a form:** `tab_leaves()`. Without it Tab types one, and Ctrl and Tab goes to the next widget.
 - **`read_only()`** is for text to be read and copied. The application can change it all the same.
 - **Places are bytes** of the text, with one for the end of each line, whatever it is in the file. `select`, `replace`, `selection` and `part` go
@@ -31,6 +33,18 @@ ui.update_view(notes, |notes| { notes.saved(); Response::none() })?;
 - **Line ends:** a file whose lines all end in `\r\n` is given back so. If only some do, those characters stay where they are, unseen.
 - **What is pasted** loses control characters, which nobody would see. What the application sets keeps them.
 
+## Finding
+
+`FindBar::add(ui, column, Message::Find)` adds a bar with all of it: what to look for, on and back, capitals, whole words, how many there
+are, and what to put in its place. Give its messages to `bar.act(ui, editor, what)`. The application has the shortcuts: `bar.open` for
+Ctrl+F, which looks for what is selected, and `bar.close` for Escape. What was found is lit wherever it is in sight.
+
+Without the bar: `look_for`, `find_next`, `replace_found`, `replace_all` and `found`.
+
+- **A match is in one line.** After the last comes the first.
+- **An `e` is not found in one with an accent on it,** and no half of any other character.
+- **All at once** is one step to undo. If the text would get too long, nothing is replaced.
+
 ## Large texts
 
 A text is kept in pieces of 8 KiB at most, and only what is in sight is laid out. To type in the middle of 11 MB takes as long as in an empty text.
@@ -41,4 +55,4 @@ It takes 64 MiB, or what `max_bytes` says. What goes over that is left out, with
 
 ## Not there yet
 
-Finding and replacing, line numbers, colours for parts of the text, input methods, and dragging what is selected elsewhere.
+Input methods, and dragging what is selected elsewhere.

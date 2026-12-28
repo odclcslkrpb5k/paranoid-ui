@@ -233,13 +233,13 @@ impl Text {
             before.saturating_add(new.len()).saturating_add(last.text.len().saturating_sub(after)),
         );
         let (mut from, mut to, mut ends) = (first.at, last.at, last.ends);
-        let rest = new.len().saturating_add(last.text.len().saturating_sub(after));
-        // What is at the start of a part of a long line may have room in the part before.
+        // What is at the start of a part of a long line may have room in the part before, or belong to its last letter, as an accent
+        // does. They are parted again below if need be.
         if before == 0
             && let Some(at) = first.start.checked_sub(1)
         {
             let part = self.find(at);
-            if !part.ends && part.text.len().saturating_add(rest) <= LONGEST {
+            if !part.ends {
                 text.push_str(part.text);
                 from = part.at;
             }
@@ -508,6 +508,18 @@ mod tests {
         text.replace(LONGEST..11_000, "");
         text.replace(5000..LONGEST, "");
         assert_eq!(text.blocks[0].pieces.len(), 1);
+    }
+
+    #[test]
+    fn an_accent_at_a_seam_joins_its_letter() {
+        let mut text = Text::new(&"x".repeat(12_000), GUESS);
+        assert_eq!(text.find(LONGEST).start, LONGEST);
+        text.replace(LONGEST..LONGEST, "\u{301}");
+        assert_eq!(text.step(LONGEST - 1, true), LONGEST + 2);
+        // So it does when what was between them is deleted.
+        let mut text = Text::new(&["x".repeat(LONGEST), "y\u{301}".repeat(1000)].concat(), GUESS);
+        text.replace(LONGEST..LONGEST + 1, "");
+        assert_eq!(text.step(LONGEST - 1, true), LONGEST + 2);
     }
 
     #[test]

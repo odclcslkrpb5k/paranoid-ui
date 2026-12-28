@@ -24,7 +24,9 @@ struct Before {
     selection: Range<usize>,
     position: (i64, i64),
     size: (usize, i64),
-    place: Option<Rect>,
+    lines: usize,
+    /// Where the caret is seen, and the piece that it is in.
+    place: Option<(Rect, Rect)>,
     is_long: (bool, bool),
 }
 
@@ -118,7 +120,8 @@ impl<M: 'static> Editor<M> {
             selection: self.selection(),
             position: (self.position, self.aside),
             size: (self.text.len(), self.text.height()),
-            place: self.caret_rect(self.caret),
+            lines: self.text.lines(),
+            place: self.caret_rect(self.caret).zip(Some(self.piece_rect(self.caret.byte))),
             is_long: (is_long(self.scroll()), is_long(self.scroll_aside())),
         }
     }
@@ -132,7 +135,10 @@ impl<M: 'static> Editor<M> {
             // A scrollbar comes or goes.
             response = response.layout();
         }
-        let is_still = now.position == before.position && now.size.1 == before.size.1;
+        // Another line gives those below it other numbers, even if they stay where they are.
+        let is_still = now.position == before.position
+            && now.size.1 == before.size.1
+            && now.lines == before.lines;
         let places = before.place.zip(now.place);
         response = match places {
             Some((from, to))
@@ -140,9 +146,8 @@ impl<M: 'static> Editor<M> {
             {
                 // A letter typed, or the caret moved: the pieces that it is in, and was in.
                 let is_same = now.size.0 == before.size.0;
-                let of = |place: Rect, byte| if is_same { place } else { self.piece_rect(byte) };
-                let from = of(from, before.caret.byte.min(self.text.len()));
-                response.redraw_only(from).redraw_only(of(to, now.caret.byte))
+                let of = |(caret, piece): (Rect, Rect)| if is_same { caret } else { piece };
+                response.redraw_only(of(from)).redraw_only(of(to))
             }
             _ => response.redraw(),
         };

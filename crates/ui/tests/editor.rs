@@ -1,8 +1,10 @@
 //! An editor, driven without a window.
 
+use paranoid_ui::theme::CLASSIC;
 use paranoid_ui::{
-    Canvas, ClipboardAsk, Color, Editor, Event, Family, FontFiles, Fonts, Got, Id, Key, Modifiers,
-    MouseButton, Point, Rect, Response, Selection, Size, TextSize, Ui, View as _,
+    Canvas, ClipboardAsk, Color, Column, Editor, Event, Family, Find, FindBar, Finding, FontFiles,
+    Fonts, Got, Id, Key, Mark, Modifiers, MouseButton, Point, Rect, Response, Selection, Size,
+    TextSize, Ui, View as _,
 };
 use proptest::prelude::*;
 use unicode_segmentation::UnicodeSegmentation;
@@ -24,6 +26,7 @@ enum Message {
     Changed,
     Moved,
     Key(Key),
+    Find(Finding),
 }
 use Message::{Changed, Moved};
 
@@ -478,6 +481,199 @@ fn code_keeps_its_indent_and_scrolls_to_the_side() {
 }
 
 #[test]
+fn it_finds_on_and_back_and_around_the_ends() {
+    let mut desk = Desk::with("one two\nTwo\ntwofold");
+    let find = |text: &str| Some(Find::new(text));
+    desk.change(|editor| editor.look_for(find("two")));
+    assert_eq!(desk.view().found(), (None, 3));
+    let mut seen = Vec::new();
+    for is_forward in [true, true, true, true, false, false] {
+        assert_eq!(desk.change(|editor| editor.find_next(is_forward)), [Moved; 0]);
+        seen.push((desk.view().selection().start, desk.view().found().0));
+    }
+    let (first, second, third) = ((4, Some(0)), (8, Some(1)), (12, Some(2)));
+    assert_eq!(seen, [first, second, third, first, third, second]);
+    assert!(!desk.ui.take_bell());
+    // From a caret within one it is the next, and back the one before it.
+    desk.change(|editor| editor.select(9..9));
+    desk.change(|editor| editor.find_next(false));
+    assert_eq!(desk.view().selection(), 4..7);
+    desk.change(|editor| editor.look_for(find("nowhere")));
+    desk.change(|editor| editor.find_next(true));
+    assert!(desk.ui.take_bell());
+    assert_eq!((desk.view().selection(), desk.view().found()), (4..7, (None, 0)));
+}
+
+#[test]
+fn what_is_found_is_replaced_one_by_one_or_all_at_once() {
+    let mut desk = Desk::with("a b a\nA c");
+    desk.change(|editor| editor.look_for(Some(Find::new("a"))));
+    // Nothing found is selected yet: that comes first.
+    assert_eq!(desk.change(|editor| editor.replace_found("xa")), [Moved; 0]);
+    assert_eq!(desk.marked(), "[a] b a\nA c");
+    assert_eq!(desk.change(|editor| editor.replace_found("xa")), [Changed]);
+    assert_eq!(desk.marked(), "xa b [a]\nA c", "and not what was just put there");
+    assert_eq!(desk.change(|editor| editor.replace_all("")), [Changed]);
+    assert_eq!(desk.text(), "x b \n c");
+    desk.held(Key::Char('z'), CTRL);
+    assert_eq!(desk.text(), "xa b a\nA c", "in one step");
+    desk.change(|editor| editor.look_for(Some(Find::new("c"))));
+    desk.change(|editor| editor.find_next(true));
+    desk.change(|editor| editor.replace_found("d"));
+    assert!(!desk.ui.take_bell(), "the last one is no failure");
+    let mut desk = Desk::new(Editor::new().with_text("aaaa").max_bytes(10));
+    desk.change(|editor| editor.look_for(Some(Find::new("a"))));
+    assert_eq!(desk.change(|editor| editor.replace_all("123")), [Moved; 0]);
+    assert!(desk.ui.take_bell());
+    assert_eq!(desk.text(), "aaaa", "half of it would be worse than nothing");
+}
+
+#[test]
+fn the_bar_finds_as_one_types() {
+    let mut desk = Desk::with("one two\nTwo\ntwofold");
+    let column = desk.ui.add(desk.ui.root(), Column::new()).unwrap();
+    let bar = FindBar::add(&mut desk.ui, column, Message::Find).unwrap();
+    let wide = Size::new(600, 300);
+    let run = |desk: &mut Desk, key: Key| {
+        desk.ui.layout(wide);
+        for message in desk.key(key) {
+            if let Message::Find(what) = message {
+                bar.act(&mut desk.ui, desk.editor, what).unwrap();
+            }
+        }
+        desk.marked()
+    };
+    desk.change(|editor| editor.select(5..5));
+    bar.open(&mut desk.ui, desk.editor).unwrap();
+    assert_eq!(run(&mut desk, Key::Char('t')), "one two\n[T]wo\ntwofold", "from the caret on");
+    run(&mut desk, Key::Char('w'));
+    assert_eq!(run(&mut desk, Key::Char('o')), "one two\n[Two]\ntwofold");
+    assert_eq!(run(&mut desk, Key::Enter), "one two\nTwo\n[two]fold");
+    assert_eq!(desk.view().found(), (Some(2), 3));
+    // The boxes are behind the two buttons.
+    for _ in 0..3 {
+        run(&mut desk, Key::Tab);
+    }
+    run(&mut desk, Key::Char(' '));
+    assert_eq!(desk.view().found(), (Some(1), 2), "Match case");
+    run(&mut desk, Key::Tab);
+    assert_eq!(run(&mut desk, Key::Char(' ')), "one [two]\nTwo\ntwofold", "Whole words");
+    assert_eq!(desk.view().found(), (Some(0), 1));
+    run(&mut desk, Key::Tab);
+    run(&mut desk, Key::Tab);
+    run(&mut desk, Key::Char('2'));
+    assert_eq!(run(&mut desk, Key::Enter), "one 2|\nTwo\ntwofold");
+    bar.close(&mut desk.ui, desk.editor).unwrap();
+    assert_eq!(desk.view().found(), (None, 0));
+    desk.type_text("!");
+    assert_eq!(desk.text(), "one 2!\nTwo\ntwofold", "the keyboard is back");
+    // What is selected is looked for, unless it is of several lines.
+    desk.change(|editor| editor.select(7..10));
+    bar.open(&mut desk.ui, desk.editor).unwrap();
+    assert_eq!(desk.view().found(), (Some(0), 1), "with the boxes as they were");
+}
+
+#[test]
+fn what_is_found_is_lit_and_so_is_what_the_application_says() {
+    let count = |desk: &mut Desk, color: Color| {
+        desk.event(Event::Exposed(Rect::of(SCREEN)));
+        desk.paint();
+        let places = (0..SCREEN.h()).flat_map(|y| (0..SCREEN.w()).map(move |x| (x, y)));
+        places.filter(|&(x, y)| desk.canvas.pixel(x, y) == Some(color)).count()
+    };
+    let mut desk = Desk::with("one two two");
+    let lit = CLASSIC.active;
+    assert_eq!(count(&mut desk, lit), 0);
+    desk.change(|editor| editor.look_for(Some(Find::new("two"))));
+    let both = count(&mut desk, lit);
+    assert!(both > 100, "{both}");
+    // The one that is selected looks as what is selected does.
+    desk.change(|editor| editor.find_next(true));
+    assert!((both / 3..both * 2 / 3).contains(&count(&mut desk, lit)));
+
+    let red = Color::rgb(255, 0, 0);
+    let style = move |line: &str| {
+        let words = line.match_indices("two");
+        words.map(|(at, word)| (at..at + word.len(), Mark::Behind(red))).collect()
+    };
+    let mut desk = Desk::new(Editor::new().with_text("one tw").style(style));
+    assert_eq!(count(&mut desk, red), 0);
+    desk.held(Key::End, CTRL);
+    desk.type_text("o");
+    assert!(count(&mut desk, red) > 100, "a line that has changed is asked for again");
+}
+
+#[test]
+fn lines_have_numbers_beside_them() {
+    let text = "a line that is so long that it is broken in this view\nx\n\n";
+    let mut plain = Desk::with(text);
+    let mut desk = Desk::new(Editor::new().with_text(text).line_numbers());
+    let ink = |desk: &mut Desk, x: std::ops::Range<i32>, y: std::ops::Range<i32>| {
+        desk.event(Event::Exposed(Rect::of(SCREEN)));
+        desk.paint();
+        let paper = Some(CLASSIC.view);
+        y.flat_map(|y| x.clone().map(move |x| (x, y)))
+            .any(|(x, y)| desk.canvas.pixel(x, y) != paper)
+    };
+    // The text begins behind three digits, and a line of them is a line of the text.
+    let line = desk.line();
+    let gutter = 3 * 7 + 8;
+    let rows = |at: i32| 5 + at * line + 2..5 + (at + 1) * line - 1;
+    let numbered: Vec<bool> = (0..6).map(|at| ink(&mut desk, 2..gutter - 2, rows(at))).collect();
+    let first = numbered.iter().skip(1).position(|&is_there| is_there).unwrap() + 1;
+    assert!(first >= 2 && numbered[0], "the parts of a broken line have none: {numbered:?}");
+    assert_eq!(numbered[first..first + 3], [true, true, true], "the last line is empty, and one");
+    // A click goes to the letter under it all the same.
+    let place = Point::new(1 + gutter + 4 + 20, 10);
+    desk.press(place, PLAIN, 0);
+    let own = plain.at(0, 20);
+    plain.press(own, PLAIN, 0);
+    assert_eq!(desk.view().selection(), plain.view().selection());
+}
+
+#[test]
+fn a_line_ended_where_it_was_broken_numbers_those_below_anew() {
+    let text = ["word ".repeat(9).trim_end(), "\nx\ny"].concat();
+    let mut desk = Desk::new(Editor::new().with_text(&text).line_numbers());
+    desk.key(Key::End);
+    let end = desk.view().selection().start;
+    assert!(end < 40, "it is broken: {end}");
+    desk.paint();
+    // All is as high as before, and in the same place.
+    desk.key(Key::Enter);
+    let parts = desk.paint();
+    let whole = desk.picture();
+    assert!(parts.eq(&whole), "a part is not as the whole");
+}
+
+#[test]
+fn undoing_elsewhere_leaves_no_second_caret() {
+    let mut desk = Desk::with("\u{e9}a\n");
+    desk.key(Key::Delete);
+    desk.key(Key::Down);
+    desk.paint();
+    desk.held(Key::Char('z'), CTRL);
+    assert_eq!(desk.marked(), "|\u{e9}a\n");
+    let parts = desk.paint();
+    let whole = desk.picture();
+    assert!(parts.eq(&whole), "a part is not as the whole");
+}
+
+#[test]
+fn a_large_text_is_looked_through_in_no_time() {
+    let line = "Forty megabytes of this are no reason to wait, are they?\n";
+    let mut desk = Desk::with(&line.repeat(100_000));
+    let start = std::time::Instant::now();
+    desk.change(|editor| editor.look_for(Some(Find::new("nowhere"))));
+    for is_forward in [true, false] {
+        desk.change(|editor| editor.find_next(is_forward));
+    }
+    assert_eq!(desk.view().found(), (None, 0));
+    // Under a second, built for debugging.
+    assert!(start.elapsed().as_secs() < 8, "{:?}", start.elapsed());
+}
+
+#[test]
 fn a_large_text_is_as_quick_to_type_in_as_a_small_one() {
     let line = "Forty megabytes of this are no reason to wait, are they?\n";
     let mut desk = Desk::with(&line.repeat(200_000));
@@ -570,10 +766,15 @@ proptest! {
     fn it_keeps_its_word_whatever_is_done(
         start in "([a-e \u{5d0}\u{e9}\u{4e2d}]|\n){0,300}",
         wraps in any::<bool>(),
+        (has_numbers, finds) in any::<(bool, bool)>(),
         acts in prop::collection::vec(act(), 1..40),
     ) {
         let editor = Editor::new().with_text(&start);
-        let mut desk = Desk::new(if wraps { editor } else { editor.without_wrapping() });
+        let editor = if wraps { editor } else { editor.without_wrapping() };
+        let mut desk = Desk::new(if has_numbers { editor.line_numbers() } else { editor });
+        if finds {
+            desk.change(|editor| editor.look_for(Some(Find::new("a"))));
+        }
         let mut time = 0_u32;
         for act in acts {
             match act {

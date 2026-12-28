@@ -1,5 +1,7 @@
 //! An editor for text of many lines.
 
+mod find;
+mod find_bar;
 mod history;
 mod input;
 mod text;
@@ -10,8 +12,10 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use paranoid_ui_base::{Point, Pointer, Rect, Size};
-use paranoid_ui_text::{Family, Layout, RichText, TextFace};
+use paranoid_ui_text::{Family, Layout, Mark, RichText, TextFace};
 
+pub use self::find::Find;
+pub use self::find_bar::{FindBar, Finding};
 use self::history::{History, Kind, Step};
 use self::text::{Guess, Text};
 use crate::view::{Context, Measure, Painter, Response, Scroll, View, ViewEvent};
@@ -37,6 +41,10 @@ struct Shown {
     top: i64,
     ends: bool,
     layout: Arc<Layout>,
+    /// The number of the line that begins there, if one does.
+    number: Option<usize>,
+    /// What is looked for and is here, in bytes of the piece.
+    found: Vec<Range<usize>>,
 }
 
 /// Where the caret is, or was when a selection was begun.
@@ -60,6 +68,9 @@ enum By {
     Words,
     Lines,
 }
+
+/// What the parts of a line look like.
+type Marks = Box<dyn Fn(&str) -> Vec<(Range<usize>, Mark)>>;
 
 /// An editor for text of many lines: notes, mail, settings, code. It is a `View`: add it with `Ui::add_view`, and change it with
 /// `Ui::update_view`.
@@ -105,6 +116,12 @@ pub struct Editor<M> {
     takes_tab: bool,
     keeps_indent: bool,
     max: usize,
+    /// What is looked for.
+    find: Option<Find>,
+    /// The room for the numbers of lines: none if there are to be none.
+    has_numbers: bool,
+    gutter: i32,
+    marks: Option<Marks>,
     on_change: Option<Box<dyn Fn() -> M>>,
     on_move: Option<Box<dyn Fn() -> M>>,
 }
@@ -153,6 +170,10 @@ impl<M> Editor<M> {
             takes_tab: true,
             keeps_indent: false,
             max: MAX_BYTES,
+            find: None,
+            has_numbers: false,
+            gutter: 0,
+            marks: None,
             on_change: None,
             on_move: None,
         }
@@ -190,6 +211,22 @@ impl<M> Editor<M> {
     #[must_use]
     pub const fn tab_leaves(mut self) -> Self {
         self.takes_tab = false;
+        self
+    }
+
+    /// Numbers the lines, on the left.
+    #[must_use]
+    pub const fn line_numbers(mut self) -> Self {
+        self.has_numbers = true;
+        self
+    }
+
+    /// Says what the parts of a line look like: colours for code, or bold for what a filter has found. It is asked once for each line that
+    /// comes in sight, and again when that has changed. All it is told is the line, or a part of one that is over 8 KiB long; if it goes by
+    /// anything else, call `restyle` when that is another.
+    #[must_use]
+    pub fn style(mut self, marks: impl Fn(&str) -> Vec<(Range<usize>, Mark)> + 'static) -> Self {
+        self.marks = Some(Box::new(marks));
         self
     }
 
@@ -320,6 +357,13 @@ impl<M> Editor<M> {
         Response::none().layout()
     }
 
+    /// Asks `style` again for all that is in sight.
+    pub fn restyle(&mut self) -> Response<M> {
+        self.made_for = None;
+        self.is_stale = true;
+        Response::none().layout()
+    }
+
     /// Selects these bytes, or puts the caret there if there are none, and brings the end in sight.
     pub fn select(&mut self, bytes: Range<usize>) -> Response<M> {
         self.anchor = self.text.stop_at(bytes.start);
@@ -413,13 +457,18 @@ impl<M> Editor<M> {
         Scroll { position: scroll.clamp(self.position), ..scroll }
     }
 
+    /// The width that the text has.
+    fn across(&self) -> i32 {
+        self.room.w().saturating_sub(self.gutter).max(0)
+    }
+
     fn scroll_across(&self) -> Scroll {
         if self.wraps {
             return Scroll::default();
         }
         // With room for a caret after the longest.
         let length = i64::from(self.widest).saturating_add(i64::from(GAP).saturating_mul(2));
-        let page = self.room.w().into();
+        let page = self.across().into();
         let step = i64::from(self.line).saturating_mul(2);
         let scroll = Scroll { length: length.saturating_add(1), page, step, ..Scroll::default() };
         Scroll { position: scroll.clamp(self.aside), ..scroll }
@@ -428,7 +477,14 @@ impl<M> Editor<M> {
     /// Throws away what was laid out for another room or look.
     fn check_room(&mut self, cx: &Context<'_>, measure: &mut Measure<'_>) {
         self.room = cx.size;
-        let room = self.wraps.then(|| self.room.w().saturating_sub(GAP.saturating_mul(2)).max(1));
+        if self.has_numbers {
+            // For one more than there are, at three digits at least: a line more is no reason to move the text.
+            let digits = self.text.lines().to_string().len().max(3);
+            let width = measure.lay_out(&self.styled(&"0".repeat(digits), cx, measure), None);
+            self.gutter = width.size().w().saturating_add(GAP.saturating_mul(2));
+        }
+        let beside = self.gutter.saturating_add(GAP.saturating_mul(2));
+        let room = self.wraps.then(|| self.room.w().saturating_sub(beside).max(1));
         let made_for = Some((room, measure.generation()));
         if self.made_for == made_for {
             return;
@@ -458,7 +514,10 @@ impl<M> Editor<M> {
     fn styled(&self, text: &str, cx: &Context<'_>, measure: &Measure<'_>) -> RichText {
         let size = measure.typefaces().size();
         let face = TextFace { family: self.family, bold: false, italic: false, size };
-        RichText::new(text, face, cx.theme.text_on_view)
+        let marks = self.marks.iter().flat_map(|marks| marks(text));
+        marks.fold(RichText::new(text, face, cx.theme.text_on_view), |text, (bytes, mark)| {
+            text.mark(bytes, mark)
+        })
     }
 
     /// The layout of a piece that starts at a byte, and notes how high it is.
@@ -482,7 +541,7 @@ impl<M> Editor<M> {
         };
         self.widest = self.widest.max(layout.size().w());
         self.text.set_height(at, layout.size().h());
-        Shown { start, top, ends, layout }
+        Shown { start, top, ends, layout, number: None, found: Vec::new() }
     }
 
     /// Lays out what is in sight, and brings the caret there first if that is wanted.
@@ -510,8 +569,15 @@ impl<M> Editor<M> {
         self.shown.clear();
         let bottom = self.position.saturating_add(self.room.h().into());
         let mut start = self.text.find_down(self.position.saturating_sub(GAP.into())).start;
+        let mut number = self.text.line(start);
+        let mut is_first = self.text.line_start(number) == start;
         loop {
-            let shown = self.lay_out(start, cx, measure);
+            let mut shown = self.lay_out(start, cx, measure);
+            shown.number = is_first.then_some(number);
+            (is_first, number) = (shown.ends, number.saturating_add(shown.ends.into()));
+            if let Some(find) = &self.find {
+                shown.found = find.in_line(shown.layout.text());
+            }
             let end = shown.top.saturating_add(shown.layout.size().h().into());
             self.shown.push(shown);
             let next = self.text.next(&self.text.find(start)).map(|next| next.start);
@@ -537,7 +603,7 @@ impl<M> Editor<M> {
             let beside = i64::from(self.line).saturating_mul(2);
             let x = i64::from(caret.x());
             let end = x.saturating_add(i64::from(GAP).saturating_mul(2)).saturating_add(1);
-            let page = i64::from(self.room.w());
+            let page = i64::from(self.across());
             if end > self.aside.saturating_add(page) {
                 self.aside = end.saturating_add(beside).saturating_sub(page);
             } else if x < self.aside {
@@ -551,7 +617,8 @@ impl<M> Editor<M> {
         let most = i64::from(i32::MAX);
         let small = |n: i64| i32::try_from(n.clamp(most.saturating_neg(), most)).unwrap_or(0);
         let y = shown.top.saturating_sub(self.position);
-        Point::new(GAP.saturating_sub(small(self.aside)), small(y).saturating_add(GAP))
+        let x = GAP.saturating_add(self.gutter).saturating_sub(small(self.aside));
+        Point::new(x, small(y).saturating_add(GAP))
     }
 
     /// The piece in sight that a byte is in.
@@ -649,7 +716,52 @@ impl<M: 'static> View<M> for Editor<M> {
 
     fn paint(&self, cx: &Context<'_>, painter: &mut Painter<'_>) {
         let selection = self.selection();
-        let behind = if cx.focused { cx.theme.selected } else { cx.theme.selected_inactive };
+        // While something is looked for, what is selected is what was found last, wherever the keyboard is.
+        let is_lit = cx.focused || self.find.is_some();
+        let behind = if is_lit { cx.theme.selected } else { cx.theme.selected_inactive };
+        self.paint_numbers(cx, painter);
+        let beside = Rect::of(self.room).skip_left(self.gutter);
+        painter.clipped(beside, |painter| self.paint_text(cx, painter, &selection, behind));
+        if cx.focused
+            && selection.is_empty()
+            && let Some(caret) = self.caret_rect(self.caret)
+        {
+            painter.clipped(beside, |painter| painter.fill(caret, cx.theme.text_on_view));
+        }
+    }
+}
+
+impl<M> Editor<M> {
+    /// The numbers of the lines that begin in sight, at the right of their room.
+    fn paint_numbers(&self, cx: &Context<'_>, painter: &mut Painter<'_>) {
+        if !self.has_numbers {
+            return;
+        }
+        let edge = Rect::new(self.gutter.saturating_sub(1), 0, 1, self.room.h());
+        painter.fill(edge, cx.theme.selected_inactive);
+        let ink = cx.theme.text_on_view.over(cx.theme.view, 0xa0);
+        for shown in &self.shown {
+            let y = self.corner(shown).y;
+            let is_seen = y < painter.exposed().bottom()
+                && y.saturating_add(self.line) > painter.exposed().y();
+            if let Some(number) = shown.number.filter(|_| is_seen) {
+                let text = number.saturating_add(1).to_string();
+                let size = painter.measure().typefaces().size();
+                let face = TextFace { family: self.family, bold: false, italic: false, size };
+                let layout = painter.measure().lay_out(&RichText::new(text, face, ink), None);
+                let x = self.gutter.saturating_sub(GAP).saturating_sub(layout.size().w());
+                painter.layout(Point::new(x, y), &layout);
+            }
+        }
+    }
+
+    fn paint_text(
+        &self,
+        cx: &Context<'_>,
+        painter: &mut Painter<'_>,
+        selection: &Range<usize>,
+        behind: paranoid_ui_base::Color,
+    ) {
         for shown in &self.shown {
             let corner = self.corner(shown);
             let place = Rect::new(corner.x, corner.y, self.room.w(), shown.layout.size().h());
@@ -657,6 +769,15 @@ impl<M: 'static> View<M> for Editor<M> {
                 continue;
             }
             painter.layout(corner, &shown.layout);
+            for found in &shown.found {
+                for rect in shown.layout.rects(found) {
+                    let rect = rect.moved(corner.x, corner.y);
+                    painter.fill(rect, cx.theme.active);
+                    painter.clipped(rect, |painter| {
+                        painter.layout_in(corner, &shown.layout, cx.theme.text_on_active);
+                    });
+                }
+            }
             let length = shown.layout.text().len();
             let own = |byte: usize| byte.saturating_sub(shown.start).min(length);
             let bytes = own(selection.start)..own(selection.end);
@@ -674,12 +795,6 @@ impl<M: 'static> View<M> for Editor<M> {
                     painter.layout_in(corner, &shown.layout, cx.theme.text_on_selected);
                 });
             }
-        }
-        if cx.focused
-            && selection.is_empty()
-            && let Some(caret) = self.caret_rect(self.caret)
-        {
-            painter.fill(caret, cx.theme.text_on_view);
         }
     }
 }

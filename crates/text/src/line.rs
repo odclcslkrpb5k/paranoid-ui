@@ -195,6 +195,12 @@ impl Source<'_> {
     }
 }
 
+/// Whether a character is part of the one before it, as an accent is.
+#[must_use]
+pub fn is_joined(c: char) -> bool {
+    is_mark(c) || c == '\u{200d}' || matches!(c, '\u{fe00}'..='\u{fe0f}')
+}
+
 /// What has no place in a line: control characters, and those that turn its direction.
 fn is_dropped(c: char) -> bool {
     c.is_control() || is_silent(c) && !JOINERS.contains(&c)
