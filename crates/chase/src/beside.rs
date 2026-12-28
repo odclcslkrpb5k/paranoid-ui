@@ -101,6 +101,7 @@ impl Beside {
 /// Whether this begins as a PNG, JPEG, GIF or SVG does. No more is looked at: this program is not locked in, and the forme, which
 /// is, reads the picture itself.
 fn is_picture(bytes: &[u8]) -> bool {
+    /// What the formats say their files begin with.
     const BEGINNINGS: [&[u8]; 4] = [b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff", b"GIF87a", b"GIF89a"];
     BEGINNINGS.iter().any(|beginning| bytes.starts_with(beginning)) || is_svg(bytes)
 }

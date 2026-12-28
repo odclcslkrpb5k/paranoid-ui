@@ -354,6 +354,7 @@ fn line(text: &str) -> String {
 /// tells whose it is, so a long one loses its beginning. An address without a server is shown from its start.
 #[must_use]
 pub fn server(address: &str) -> String {
+    /// As many characters as a menu shows without becoming very wide.
     const SHOWN: usize = 60;
     let Some((_, rest)) = address.split_once("://") else {
         return Text::<SHOWN>::cut(&line(address)).as_str().to_owned();
