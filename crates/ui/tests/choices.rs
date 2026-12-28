@@ -714,3 +714,62 @@ proptest! {
         }
     }
 }
+
+/// "Subtitles off" was cut in the font that the owner has (Capstan, 2026-12-28).
+#[test]
+fn a_fitting_one_is_as_wide_as_its_widest_choice() {
+    let width = |desk: &mut Desk<Dropdown<Message>>| {
+        desk.ui.layout(SCREEN);
+        desk.ui.rect(desk.id).unwrap().w()
+    };
+    // Given no more than it needs.
+    let desk = |dropdown: Dropdown<Message>, pixels: u16| {
+        let mut ui = Ui::new(Fonts::from_files(FILES, TextSize::pixels(pixels)).unwrap()).unwrap();
+        ui.set_margin(0);
+        let row = ui.add(ui.root(), paranoid_ui::Row::new()).unwrap();
+        let id = ui.add_view(row, dropdown, Size::new(60, 0)).unwrap();
+        ui.limit_width(id, 0).unwrap();
+        ui.layout(SCREEN);
+        Desk { ui, id }
+    };
+    // Its tip would say what is cut.
+    let is_whole = |desk: &mut Desk<Dropdown<Message>>| {
+        let place = desk.ui.rect(desk.id).unwrap();
+        desk.ui.event(Event::PointerMoved(Point::new(place.x() + 10, place.y() + 8)));
+        desk.ui.advance(Duration::from_secs(2));
+        desk.ui.popups().is_empty()
+    };
+    let texts = ["Off", "Subtitles off", "English"];
+    let one = || dropdown(&texts).choose(&[1]);
+    assert_eq!(width(&mut desk(one(), 13)), 60, "only when it is asked for");
+    assert!(!is_whole(&mut desk(one(), 13)));
+    let mut small = desk(one().fitting(250), 13);
+    let mut large = desk(one().fitting(250), 20);
+    assert!(is_whole(&mut small) && is_whole(&mut large));
+    let (narrow, wide) = (width(&mut small), width(&mut large));
+    assert!(60 < narrow && narrow < wide && wide < 250, "{narrow} {wide}");
+    // Not a pixel more than it needs.
+    assert!(!is_whole(&mut desk(one().fitting(narrow - 1), 13)));
+    assert!(is_whole(&mut desk(one().fitting(narrow), 13)));
+    // What is chosen does not change it, other choices do, and no stranger's text makes it wider than it may be.
+    small.ui.update_view(small.id, |view| view.set_chosen(vec![Choice::new(0, "Off")])).unwrap();
+    assert_eq!(width(&mut small), narrow);
+    let more = |text: &str| Choice::numbered(["Off", text]);
+    small.ui.update_view(small.id, |view| view.set_choices(more("English for all"))).unwrap();
+    assert!((narrow + 1..250).contains(&width(&mut small)));
+    small.ui.update_view(small.id, |view| view.set_choices(more(&"W".repeat(5000)))).unwrap();
+    assert_eq!(width(&mut small), 250);
+    small.ui.update_view(small.id, |view| view.set_choices(more("On"))).unwrap();
+    assert_eq!(width(&mut small), 60, "the least it was told");
+}
+
+#[test]
+fn a_fitting_one_has_room_for_its_widest_chip() {
+    let mut desk =
+        Desk::<Dropdown<Message>>::new(dropdown(&LANDS).several().choose(&[11]).fitting(280));
+    let place = desk.ui.rect(desk.id).unwrap();
+    assert!(place.w() > 100);
+    desk.ui.event(Event::PointerMoved(Point::new(place.x() + 12, place.y() + 10)));
+    desk.ui.advance(Duration::from_secs(2));
+    assert!(desk.ui.popups().is_empty(), "nothing is cut");
+}

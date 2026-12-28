@@ -74,6 +74,10 @@ pub struct Dropdown<M> {
     more: Option<(usize, Rect)>,
     /// The height that all of it needs.
     height: i32,
+    /// The most that it takes to show the widest text whole.
+    fitting: Option<i32>,
+    /// What that text takes with what is around it, and with which fonts it was measured.
+    widest: Option<(u64, i32)>,
     /// The chip that the keyboard is at.
     lit: Option<usize>,
     /// The cross that the button went down on, and whether the pointer is still there.
@@ -104,6 +108,8 @@ impl<M: 'static> Dropdown<M> {
             chips: Vec::new(),
             more: None,
             height: 0,
+            fitting: None,
+            widest: None,
             lit: None,
             held: None,
         }
@@ -142,6 +148,15 @@ impl<M: 'static> Dropdown<M> {
     #[must_use]
     pub fn lines(mut self, lines: usize) -> Self {
         self.lines = lines.max(1);
+        self
+    }
+
+    /// Makes it as wide as its widest choice needs, in whatever font the user has, but no wider than `most` pixels: a text may come from
+    /// a stranger, and must not push the rest out of the window. What `add_view` was told is the least all the same. Choices that are
+    /// fetched do not count until they are chosen, as it would change its width while the user reads them.
+    #[must_use]
+    pub const fn fitting(mut self, most: i32) -> Self {
+        self.fitting = Some(most);
         self
     }
 
@@ -188,7 +203,9 @@ impl<M: 'static> Dropdown<M> {
     /// Gives other choices to choose from. What is chosen stays so.
     pub fn set_choices(&mut self, choices: Vec<Choice>) -> Response<M> {
         self.source.replace(choices);
-        Response::none().list(ListAsk::Refresh)
+        self.widest = None;
+        let response = Response::none().list(ListAsk::Refresh);
+        if self.fitting.is_some() { response.layout() } else { response }
     }
 
     /// Answers the message of `on_want`, and says whether there are more than these. An answer to an older question is dropped.
@@ -220,7 +237,12 @@ impl<M: 'static> Dropdown<M> {
         if !self.is_several {
             self.chosen.truncate(1);
         }
-        (self.lit, self.held) = (None, None);
+        (self.lit, self.held, self.widest) = (None, None, None);
+    }
+
+    /// Its list is gone, so it may take another size.
+    pub(super) const fn closed(&mut self) {
+        (self.is_open, self.widest) = (false, None);
     }
 
     pub(super) const fn is_several(&self) -> bool {
@@ -262,6 +284,9 @@ impl<M: 'static> Dropdown<M> {
             return Response::none();
         }
         self.chosen.remove(at);
+        if !self.is_open {
+            self.widest = None;
+        }
         self.lit = self.lit.and_then(|_| self.chosen.len().checked_sub(1)).map(|last| at.min(last));
         self.changed().list(ListAsk::Refresh)
     }
@@ -276,6 +301,27 @@ impl<M: 'static> Dropdown<M> {
             }
             None => response,
         }
+    }
+
+    /// The width of the widest text with what is around it, or `most` as soon as that is reached.
+    fn measure_widest(&self, text: &mut Measure<'_>, most: i32) -> i32 {
+        let regular = TextStyle::Regular;
+        let around = PADDING.saturating_mul(2);
+        // A chip has its cross, and room around it.
+        let chip = text.line_height(regular).saturating_add(2 + PADDING + APART * 2);
+        let around_choice = if self.is_several { chip } else { around };
+        let mut widest = text.width(regular, &self.hint).saturating_add(around);
+        let here: &[Choice] = if self.source.is_fetched() { &[] } else { &self.source.all };
+        for choice in here.iter().chain(&self.chosen) {
+            if widest >= most {
+                return most;
+            }
+            let picture = choice.picture.as_ref().filter(|_| !self.is_several);
+            let picture = picture.map_or(0, |picture| picture.size().w().saturating_add(GAP));
+            let w = text.width(regular, &choice.text).saturating_add(picture);
+            widest = widest.max(w.saturating_add(around_choice));
+        }
+        widest.min(most)
     }
 
     /// The room for what is chosen, beside the arrow.
@@ -431,6 +477,20 @@ impl<M: 'static> View<M> for Dropdown<M> {
         let padding = i32::from(theme.padding).saturating_mul(2);
         let line = text.line_height(TextStyle::Regular).max(text.line_height(TextStyle::Bold));
         self.height.max(line.saturating_add(padding)).saturating_add(edges)
+    }
+
+    fn width(&mut self, theme: &Theme, text: &mut Measure<'_>) -> i32 {
+        let Some(most) = self.fitting else {
+            return 0;
+        };
+        let generation = text.generation();
+        let widest = match self.widest {
+            Some((of, widest)) if of == generation => widest,
+            Some(_) | None => self.measure_widest(text, most),
+        };
+        self.widest = Some((generation, widest));
+        let edges = i32::from(theme.bevel).saturating_mul(2);
+        widest.saturating_add(theme.scrollbar.into()).saturating_add(edges).min(most)
     }
 
     fn layout(&mut self, cx: &Context<'_>, text: &mut Measure<'_>) -> Response<M> {

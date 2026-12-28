@@ -32,6 +32,12 @@ pub trait View<M>: Any {
         0
     }
 
+    /// The least width of the whole view, with its edge, if that follows from what it shows. It is asked for often, so what takes
+    /// long to measure should be kept. As with `height`, the larger counts.
+    fn width(&mut self, _theme: &Theme, _text: &mut Measure<'_>) -> i32 {
+        0
+    }
+
     /// What the scrollbar shows. Asked after each call to `layout` and `event`.
     fn scroll(&self) -> Scroll {
         Scroll::default()

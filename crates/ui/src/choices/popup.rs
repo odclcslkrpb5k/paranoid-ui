@@ -355,8 +355,8 @@ impl<M: Clone + 'static> Ui<M> {
             return;
         };
         if let Some(dropdown) = self.dropdown(open.owner) {
-            dropdown.is_open = false;
-            // It may need more or fewer lines now.
+            dropdown.closed();
+            // It may need more or fewer lines now, or be wider.
             self.with_view(open.owner, |_, _, _| Response::none().layout());
         }
         self.redraw(open.owner);

@@ -86,6 +86,8 @@ A `Choice` has a key of the application's own, a text, and perhaps a picture and
   again. An entry is answered through `ui.supply_choices` and `ui.refuse_choices`. An answer that comes after something else was typed
   is dropped, so the application need not keep them in order. Letters typed quickly are one question. The next ones are
   asked for before the user comes to the end. **Do the search yourself:** what is supplied is shown as it comes.
+- **As wide as its text:** `.fitting(200)` gives it the width of its widest choice in whatever font the user has, and never more than that. A film's or
+  a device's names come from strangers, and one of 500 letters must not push the rest out of the window.
 - **What was chosen** need not be among the choices that are here: `chosen` and `set_chosen` take whole `Choice`s, for a setting
   that was kept when the list was not yet fetched.
 - **Chips** take up to 3 lines (`lines`), and then "and 12 more" stands at the end, which names them when the pointer rests on it.
