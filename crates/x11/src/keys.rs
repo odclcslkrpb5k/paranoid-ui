@@ -79,15 +79,30 @@ impl Keymap {
         state & ALL & !(SHIFT | LOCK | CONTROL | MOD1 | MOD4 | self.num_lock) != 0
     }
 
+    /// A key for somebody else, to whom Caps Lock makes another symbol.
+    pub(crate) fn raw(&self, code: u8, state: u16, way: KeyWay) -> RawKey {
+        let pressed = self.press(code, state);
+        let symbol = pressed.map_or(0, |pressed| match pressed.key {
+            // The symbols of these are their characters.
+            Some(Key::Char(c @ ('a'..='z' | 'A'..='Z'))) => u32::from(c),
+            Some(_) | None => pressed.symbol,
+        });
+        RawKey { symbol, code, state, way }
+    }
+
+    /// The same back again.
+    pub(crate) fn pressed(&self, key: RawKey) -> Option<Pressed> {
+        if key.code != 0 {
+            return self.press(key.code, key.state);
+        }
+        let held = held(key.state);
+        Some(Pressed { symbol: key.symbol, key: meaning(key.symbol), held })
+    }
+
     /// The same with the keysym, which there is also for keys that mean nothing by themselves. `None` for a
     /// key without any.
     pub(crate) fn press(&self, code: u8, state: u16) -> Option<Pressed> {
-        let modifiers = Modifiers {
-            shift: state & SHIFT != 0,
-            ctrl: state & CONTROL != 0,
-            alt: state & MOD1 != 0,
-            logo: state & MOD4 != 0,
-        };
+        let modifiers = held(state);
         // Each row holds pairs, plain and shifted: group 1, group 2, then group 1 with AltGr and
         // group 2 with AltGr (XKB protocol, "Core Keyboard Mapping to XKB").
         let row = self.row(code);
@@ -112,12 +127,62 @@ impl Keymap {
     }
 }
 
+/// What a key did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KeyWay {
+    Down,
+    /// It is held, and types again.
+    Repeats,
+    Up,
+}
+
+impl KeyWay {
+    pub(crate) const fn down(is_repeat: bool) -> Self {
+        if is_repeat { Self::Repeats } else { Self::Down }
+    }
+}
+
+/// A key as the X server knows it, for whoever has to pass it on.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct RawKey {
+    /// The keysym, with Shift and Caps Lock applied.
+    pub symbol: u32,
+    /// The server's number for the key, or 0 for one that was not pressed on a keyboard.
+    pub code: u8,
+    /// What was held before it: the server's bits.
+    pub state: u16,
+    pub way: KeyWay,
+}
+
+impl RawKey {
+    #[must_use]
+    pub fn is_up(&self) -> bool {
+        self.way == KeyWay::Up
+    }
+}
+
+impl std::fmt::Debug for RawKey {
+    /// Without what was typed, which may be a secret.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RawKey").field("way", &self.way).finish_non_exhaustive()
+    }
+}
+
 /// A key that was pressed.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Pressed {
     pub(crate) symbol: u32,
     pub(crate) key: Option<Key>,
     pub(crate) held: Modifiers,
+}
+
+const fn held(state: u16) -> Modifiers {
+    Modifiers {
+        shift: state & SHIFT != 0,
+        ctrl: state & CONTROL != 0,
+        alt: state & MOD1 != 0,
+        logo: state & MOD4 != 0,
+    }
 }
 
 /// Caps Lock turns letters over: capital without Shift, small with it.

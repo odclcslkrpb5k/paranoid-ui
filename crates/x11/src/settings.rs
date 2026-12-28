@@ -111,6 +111,7 @@ fn from_values(values: &BTreeMap<String, Value>) -> Desktop {
         double_click_time: number("Net/DoubleClickTime"),
         double_click_distance: number("Net/DoubleClickDistance"),
         drag_threshold: number("Net/DndDragThreshold"),
+        input_method: text("Gtk/IMModule"),
     }
 }
 
@@ -237,6 +238,7 @@ mod tests {
             ("Xft/DPI", Value::Number(96 * 1024)),
             ("Net/DoubleClickTime", Value::Number(250)),
             ("Net/DndDragThreshold", Value::Number(-3)),
+            ("Gtk/IMModule", Value::Text("ibus".into())),
             // Last, for a cut to fall within it.
             ("Gtk/FontName", Value::Text("Inclusive Sans 10".into())),
         ]
@@ -249,6 +251,7 @@ mod tests {
             assert_eq!(desktop.font.as_deref(), Some("Inclusive Sans 10"));
             assert_eq!((desktop.dpi, desktop.double_click_time), (Some(98_304), Some(250)));
             assert_eq!(desktop.drag_threshold, None, "a negative distance is none");
+            assert_eq!(desktop.input_method.as_deref(), Some("ibus"));
         }
     }
 

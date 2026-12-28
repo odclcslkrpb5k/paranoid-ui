@@ -115,6 +115,9 @@ pub struct Ui<M> {
     pub(crate) look: u64,
     pub(crate) size: Size,
     pub(crate) focus: Option<Raw>,
+    /// The widget that shows a text in the making, and whether the user put an end to one.
+    pub(crate) composing: Option<Raw>,
+    pub(crate) is_composing_ended: bool,
     /// The widget the left button went down on, until it comes up.
     pub(crate) pressed: Option<Raw>,
     /// The widget last drawn as held down.
@@ -229,6 +232,8 @@ impl<M: Clone + 'static> Ui<M> {
             look: 0,
             size: Size::default(),
             focus: None,
+            composing: None,
+            is_composing_ended: false,
             pressed: None,
             drawn_held: None,
             pointer: Point::new(-1, -1),
@@ -860,6 +865,9 @@ impl<M: Clone + 'static> Ui<M> {
             Event::Pressed(..) | Event::Key(..) | Event::Wheel(..) | Event::WheelAside(..)
         ) {
             self.hide_tip();
+        }
+        if matches!(event, Event::Pressed(..) | Event::Key(..) | Event::Active(false)) {
+            self.end_composing();
         }
         if self.has_popup() && self.event_beside_popup(event) {
             return;
@@ -1586,6 +1594,7 @@ impl<M: Clone + 'static> Ui<M> {
     fn move_focus(&mut self, to: Option<Raw>) {
         if self.focus != to && !to.is_some_and(|raw| self.tree.has_no_keyboard(raw)) {
             self.stop_recording();
+            self.end_composing();
             let from = std::mem::replace(&mut self.focus, to);
             if let Some(raw) = from {
                 self.hide_secret(raw);

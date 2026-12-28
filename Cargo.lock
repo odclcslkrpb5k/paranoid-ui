@@ -199,6 +199,7 @@ dependencies = [
 name = "paranoid-ui-gallery"
 version = "0.1.0"
 dependencies = [
+ "paranoid-dbus",
  "paranoid-ui",
  "x11rb",
 ]

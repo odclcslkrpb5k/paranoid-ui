@@ -100,7 +100,7 @@ impl<M: Clone + 'static> Ui<M> {
     }
 
     /// Replaces the selection of an entry, as typing does.
-    fn insert(&mut self, raw: Raw, text: &str) {
+    pub(crate) fn insert(&mut self, raw: Raw, text: &str) {
         if !self.tree.usable(raw) {
             return;
         }

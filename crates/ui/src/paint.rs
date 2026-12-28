@@ -395,6 +395,10 @@ fn field<M>(
     let clip = Rect::new(inside.x(), inside.y(), inside.w().saturating_add(1), inside.h());
     canvas.clipped(clip, |canvas| {
         let text = entry.line.text();
+        if let Some(drawn) = entry.drawn().filter(|_| look.focused) {
+            drawn.paint(canvas, (font, theme), Point::new(left, y), ink);
+            return;
+        }
         let shown = entry.shown(text);
         font.draw(canvas, left, y, &shown, ink);
         if text.is_empty() {
@@ -464,9 +468,13 @@ fn bar(canvas: &mut Canvas, theme: &Theme, rect: Rect, progress: Progress, phase
 
 /// Keeps the caret of a field in sight: how far its text is to be scrolled.
 pub(crate) fn scroll<M>(font: &mut Font, theme: &Theme, entry: &Entry<M>, rect: Rect) -> i32 {
-    let text = entry.line.text();
-    let caret = entry.x_of(font, entry.line.caret());
+    let (caret, width) = if let Some(drawn) = entry.drawn() {
+        (font.width_to(&drawn.text, drawn.caret), font.width(&drawn.text))
+    } else {
+        let caret = entry.x_of(font, entry.line.caret());
+        (caret, font.width(&entry.shown(entry.line.text())))
+    };
     let room = field_inside(theme, rect, entry.beside(theme)).w();
-    let most = font.width(&entry.shown(text)).saturating_sub(room).max(0);
+    let most = width.saturating_sub(room).max(0);
     entry.scroll.min(caret).max(caret.saturating_sub(room)).clamp(0, most)
 }

@@ -1,5 +1,8 @@
 //! The gallery in a real window: Xvfb is the X server, and XTEST the mouse and keyboard.
 
+#[path = "../../ui/src/input_method/fake.rs"]
+mod fake;
+
 use std::ffi::OsStr;
 use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
@@ -136,6 +139,8 @@ impl Screen {
             .env_remove("XDG_CONFIG_HOME")
             .env_remove("XDG_DATA_HOME")
             .env_remove("XDG_STATE_HOME")
+            .env_remove("GTK_IM_MODULE")
+            .env_remove("XMODIFIERS")
             .envs(variables.iter().copied())
             .env("DESKTOP_STARTUP_ID", "test_TIME1")
             .spawn()
@@ -208,6 +213,54 @@ fn keys_reach_the_widget_with_the_keyboard() {
     let before = screen.pixels();
     screen.key(0x78);
     wait_for("the letter", || (screen.pixels() != before).then_some(()));
+}
+
+/// The program that makes Chinese of the keys sees them first, and is told where the caret is.
+#[test]
+fn an_input_method_has_the_first_claim_on_a_key() {
+    let mut method = fake::Fake::new();
+    method.start();
+    let variables = [
+        ("DBUS_SESSION_BUS_ADDRESS", OsStr::new(method.address_text())),
+        ("GTK_IM_MODULE", OsStr::new("ibus")),
+    ];
+    let screen = Screen::start_with(&[], &variables);
+    method.asked("SetCapabilities");
+    screen.key(0xff09);
+    method.asked("FocusIn");
+    // Two at once: the second waits for the first.
+    screen.key(0x78);
+    screen.key(0x79);
+    let mut x = method.key();
+    if x.symbol == 0xff09 {
+        // Tab was pressed for nobody else, and let go in the entry.
+        x.answer(false);
+        x = method.key();
+    }
+    let before = method.place.clone();
+    assert!(before[3] > 10, "as high as a line: {before:?}");
+    assert_eq!((x.symbol, x.state), (0x78, 0));
+    let is_lit = |screen: &Screen| screen.pixels().chunks(4).any(|p| p[..3] == AMBER);
+    wait_for("an amber entry", || is_lit(&screen).then_some(()));
+    let empty = screen.pixels();
+    sleep(Duration::from_millis(200));
+    assert!(screen.pixels() == empty, "it is not typed yet");
+    let made = vec![fake::text("\u{e4}", None), 1_u32.into(), true.into()];
+    method.say("UpdatePreeditText", made);
+    x.answer(true);
+    let mut up = method.key();
+    assert_eq!((up.symbol, up.state >> 30), (0x78, 1));
+    up.answer(false);
+    let y = method.key();
+    assert_eq!(y.symbol, 0x79);
+    // It knows where the caret went to before it is asked about another key, and what was made is there to be seen.
+    wait_for("what was made", || (screen.pixels() != empty).then_some(()));
+    method.say("CommitText", vec![fake::text("\u{e4}\u{f6}", None)]);
+    y.answer(true);
+    up = method.key();
+    up.answer(false);
+    let after = method.place.clone();
+    assert!(after[0] > before[0] + 5 && after[1] == before[1], "{before:?} {after:?}");
 }
 
 #[test]

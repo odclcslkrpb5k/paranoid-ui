@@ -223,6 +223,12 @@ typing_waits_for_the_screen|tests|FAIL .*what_is_no_film_waits_for_no_refresh
 outline_cut_off_below|tests|FAIL .*the_outline_goes_all_around
 strangers_name_widens_the_window|tests|FAIL .*a_fitting_one_is_as_wide
 other_choices_are_cut|tests|FAIL .*a_fitting_one_is_as_wide
+later_input_overtakes_a_key|tests|FAIL .*nothing_overtakes_a_key
+anybody_types_for_the_user|tests|FAIL .*nobody_else_can_type_for_the_user
+secret_goes_to_an_input_method|tests|FAIL .*no_secret_and_no_number_is_written_so
+keys_go_there_unasked|tests|FAIL .*only_who_has_set_one_up_has_one
+what_is_made_is_lost|tests|FAIL .*whoever_turns_to_something_else
+old_words_go_to_a_new_place|tests|FAIL .*what_was_said_of_another_place_is_dropped
 popup_keys_go_astray|tests|FAIL .*a_popup_window_is_typed_in
 window_stays_too_small|tests|FAIL .*a_window_grows_when_its_widgets_need
 number_past_its_range|tests|FAIL .*(arrows_and_keys_step_a_number|no_typing_leads_out)

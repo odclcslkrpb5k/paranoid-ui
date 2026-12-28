@@ -145,7 +145,8 @@ In this order (owner, 2026-12-27; Chase put next on 2026-12-28). What a project 
 2. ~~An editor for text of many lines.~~ Done (2026-12-28), with finding and replacing, line numbers and colours: [editor.md](editor.md).
 3. **Chase:** a part of one application, a *forme*, in the window of another, drawn by a process of its own: [chase.md](chase.md), approved by the owner. The
    contract waits for a run on a real screen (its step 5), and Quoin's and Mainsheet's sessions read it before anything is built on it.
-4. **Input methods,** for Chinese and Japanese, in an `Entry` and in an `Editor`.
+4. ~~Input methods, for Chinese and Japanese, in an `Entry` and in an `Editor`.~~ Done (2026-12-28), and in the search field of lists:
+   [input-methods.md](input-methods.md). Somebody who writes them every day has yet to try it.
 5. **The spreadsheet's next parts:** selecting cells and ranges, then editing.
 6. **Charts,** and before them slanted lines with smooth edges.
 
@@ -182,7 +183,7 @@ Everything is drawn in the pixels of the screen, for some 100 to the inch. The o
 - What a program copied is gone when it ends, unless a clipboard manager keeps it.
 - Xvfb has no device that scrolls in fractions of a step. Quoin's session tried a touchpad on the
   owner's desktop (2026-12-22): no step counted twice. A mouse wheel with fine steps is untried.
-- No input methods, as Chinese and Japanese need. What a dead key has begun is not shown.
+- What a dead key has begun is not shown.
 - What is left of text in other scripts is in [text.md](text.md), "Not there".
 - The desktop's choices for smoothing and hinting text are not followed: letters are drawn as their font has them, without hints. With light
   hinting, GTK's usual, they are a little sharper there.

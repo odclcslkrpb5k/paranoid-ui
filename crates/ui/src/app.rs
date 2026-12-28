@@ -15,6 +15,7 @@ use paranoid_ui_x11::{
 use crate::clipboard::ClipboardAsk;
 use crate::drag::DragPlan;
 use crate::fonts::{FontChoice, Fonts, FontsError};
+use crate::input_method::typing::{Next, Typing};
 use crate::launch::{Launch, VARIABLES};
 use crate::menu::PopupId;
 use crate::program::{App, Moment, Opening, Order, Program, WindowId};
@@ -128,6 +129,7 @@ struct Screen {
     /// Set by the thread that checks the fonts, when they are others now.
     fonts_changed: Arc<AtomicBool>,
     tokens: Vec<(u64, String)>,
+    typing: Typing,
 }
 
 impl Screen {
@@ -197,6 +199,29 @@ impl Screen {
             Order::NotLaunched(id) => self.display.not_launched(&id)?,
         }
         Ok(())
+    }
+
+    /// What there is to see to next, once the keys have been to the input method.
+    fn next<M: Clone + 'static>(
+        &mut self,
+        program: &mut Program<M>,
+    ) -> Result<Option<Next>, RunError> {
+        let Self { display, typing, frames, .. } = self;
+        // Nearly nobody has one, and then nobody asks.
+        let (spot, is_ended) = if typing.is_ready() { program.write_spot() } else { (None, false) };
+        typing.aim(spot, is_ended, |(id, spot)| {
+            let frame = frames.get(id);
+            let shown = frame.and_then(|frame| match spot.popup() {
+                Some(popup) => frame.popups.shown(popup),
+                None => Some(frame.shown),
+            });
+            shown.map_or(Ok(None), |shown| display.on_screen(shown, spot.caret()))
+        })?;
+        let frame = spot.and_then(|(id, _)| frames.get(&id));
+        let is_its = |window: Shown| {
+            frame.is_some_and(|frame| frame.shown == window || frame.popups.has(window))
+        };
+        Ok(typing.next(display, is_its)?)
     }
 
     /// Draws what follows the pointer.
@@ -424,6 +449,14 @@ impl Screen {
 }
 
 impl Popups {
+    fn shown(&self, id: PopupId) -> Option<Shown> {
+        self.0.iter().find(|popup| popup.0 == id).map(|popup| popup.1)
+    }
+
+    fn has(&self, shown: Shown) -> bool {
+        self.0.iter().any(|popup| popup.1 == shown)
+    }
+
     fn close(self, display: &mut Display) -> Result<(), RunError> {
         for (_, popup, _) in self.0.into_iter().rev() {
             display.close(popup)?;
@@ -519,6 +552,7 @@ pub fn run<A: App>(
         dragged: None,
         fonts_changed: Arc::default(),
         tokens: Vec::new(),
+        typing: Typing::start(&desktop, program.waker()),
     };
     let mut app = start(&mut program)?;
     program.settle(&mut app, None)?;
@@ -563,7 +597,8 @@ pub fn run<A: App>(
         let came = take_events(&mut screen, &mut app, &mut program)?;
         let is_done = !was_told && !screen.was_read() && !messages_left && !program.has_orders();
         if came == 0 && is_done && program.is_held() && !program.quitting() {
-            screen.display.wait(program.woken(), program.next_due())?;
+            let due = program.next_due().into_iter().chain(screen.typing.due(Instant::now()));
+            screen.display.wait(program.woken(), due.min())?;
         }
     }
 }
@@ -580,21 +615,34 @@ fn take_events<A: App>(
         if program.quitting() {
             return Ok(count);
         }
-        match screen.display.next_incoming()? {
+        let incoming = match screen.next(program)? {
             None => return Ok(count),
-            Some(Incoming::Desktop(desktop)) => screen.follow(program, &desktop),
-            Some(Incoming::Film(shown, news)) => {
+            Some(Next::Written(what)) => {
+                program.write(app, Some(what))?;
+                continue;
+            }
+            Some(Next::Ended) => {
+                program.write(app, None)?;
+                continue;
+            }
+            Some(Next::Incoming(incoming)) => incoming,
+        };
+        match incoming {
+            // Those are asked about one at a time.
+            Incoming::Key(..) => {}
+            Incoming::Desktop(desktop) => screen.follow(program, &desktop),
+            Incoming::Film(shown, news) => {
                 if let Some(id) = screen.window(shown) {
                     program.film_news(app, id, news)?;
                 }
             }
-            Some(Incoming::Drag(news)) => screen.drag_news(app, program, news)?,
-            Some(Incoming::Read(number, got)) => {
+            Incoming::Drag(news) => screen.drag_news(app, program, news)?,
+            Incoming::Read(number, got) => {
                 if let Some((id, number)) = screen.reads.remove(&number) {
                     program.clipboard_answer(app, id, number, got)?;
                 }
             }
-            Some(Incoming::Window(shown, event)) => {
+            Incoming::Window(shown, event) => {
                 if let Some((panel, _, is_stale)) = &mut screen.dragged
                     && *panel == shown
                 {

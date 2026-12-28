@@ -23,6 +23,7 @@ use crate::theme::Theme;
 use crate::tray::{Hung, Tray, TrayPlan};
 use crate::tree::UiError;
 use crate::ui::{Habits, Ui};
+use crate::writing::{WriteSpot, Written};
 use paranoid_ui_x11::FilmNews;
 
 /// Messages of other threads handled between two frames, so that a flood of them cannot keep the
@@ -50,6 +51,13 @@ pub trait App {
 /// Names a window. No two windows of a program ever have the same.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct WindowId(u64);
+
+#[cfg(test)]
+impl WindowId {
+    pub(crate) const fn for_tests(number: u64) -> Self {
+        Self(number)
+    }
+}
 
 /// Something the user did, for the window system to tell a window they are waiting for from one that
 /// pushes itself forward.
@@ -535,6 +543,34 @@ impl<M: Clone + 'static> Program<M> {
     /// The widgets of a window, or `None` once it is closed.
     pub fn window(&mut self, id: WindowId) -> Option<&mut Ui<M>> {
         self.windows.iter_mut().find(|entry| entry.id == id).map(|entry| &mut entry.ui)
+    }
+
+    /// Where the user writes, and whether they have put an end to a text that an input method was making.
+    pub(crate) fn write_spot(&mut self) -> (Option<(WindowId, WriteSpot)>, bool) {
+        let mut is_ended = false;
+        for entry in &mut self.windows {
+            is_ended |= entry.ui.take_composing_ended();
+        }
+        // The icon in the tray has menus, and they have the keyboard.
+        let is_elsewhere = self.tray.as_ref().is_some_and(|tray| tray.ui.has_popup());
+        let spot = |entry: &Entry<M>| Some((entry.id, entry.ui.write_spot()?));
+        (self.windows.iter().filter(|_| !is_elsewhere).find_map(spot), is_ended)
+    }
+
+    /// Hands what an input method has made to whatever is written in. With `None` it makes nothing more of what it began.
+    pub(crate) fn write<A: App<Message = M>>(
+        &mut self,
+        app: &mut A,
+        what: Option<Written>,
+    ) -> Result<(), UiError> {
+        let id = self.write_spot().0.map(|spot| spot.0);
+        if let Some(ui) = id.and_then(|id| self.window(id)) {
+            match what {
+                Some(what) => ui.write(what),
+                None => ui.end_composing(),
+            }
+        }
+        self.settle(app, None)
     }
 
     #[must_use]

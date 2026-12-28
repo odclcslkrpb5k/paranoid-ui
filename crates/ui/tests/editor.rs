@@ -5,9 +5,9 @@ use std::rc::Rc;
 
 use paranoid_ui::theme::CLASSIC;
 use paranoid_ui::{
-    Canvas, ClipboardAsk, Color, Column, Editor, Edits, Event, Family, Find, FindBar, Finding,
-    FontFiles, Fonts, Got, Id, Key, LinePart, LinePoint, Mark, Modifiers, MouseButton, Point, Rect,
-    Response, Selection, Size, TextSize, Ui, View as _,
+    Canvas, ClipboardAsk, Color, Column, Composed, Editor, Edits, Event, Family, Find, FindBar,
+    Finding, FontFiles, Fonts, Got, Id, Key, LinePart, LinePoint, Mark, Modifiers, MouseButton,
+    Point, Rect, Response, Selection, Size, TextSize, Ui, View as _, Written,
 };
 use proptest::prelude::*;
 use unicode_segmentation::UnicodeSegmentation;
@@ -862,6 +862,8 @@ enum Act {
     Press(i32, i32, Modifiers, u32),
     Drag(i32, i32),
     Wheel(i32),
+    Compose(String, usize, bool),
+    Write(String),
     Paint,
 }
 
@@ -893,6 +895,9 @@ fn act() -> impl Strategy<Value = Act> {
             .prop_map(|(x, y, held, time)| Act::Press(x, y, held, time)),
         1 => (-50..250_i32, -50..170_i32).prop_map(|(x, y)| Act::Drag(x, y)),
         1 => (-600..600_i32).prop_map(Act::Wheel),
+        2 => ("[a-c \u{4e2d}\u{5d0}\u{301}]{0,40}", 0..42_usize, any::<bool>())
+            .prop_map(|(text, caret, is_kept)| Act::Compose(text, caret, is_kept)),
+        1 => "[a-c \u{4e2d}\u{301}]{0,4}".prop_map(Act::Write),
         3 => Just(Act::Paint),
     ]
 }
@@ -932,6 +937,11 @@ proptest! {
                     desk.event(Event::Released(Point::new(x, y), MouseButton::Left));
                 }
                 Act::Wheel(amount) => drop(desk.event(Event::Wheel(Point::new(50, 50), amount, PLAIN))),
+                Act::Compose(text, caret, is_kept) => {
+                    let made = Composed::new(&text, caret, 1..caret, is_kept);
+                    desk.ui.write(Written::Composing(made));
+                }
+                Act::Write(text) => desk.ui.write(Written::Text(text)),
                 Act::Paint => {
                     let parts = desk.paint();
                     prop_assert!(parts == desk.picture(), "a part of a picture is not that of the whole");

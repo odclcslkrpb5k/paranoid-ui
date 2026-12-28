@@ -72,4 +72,4 @@ It takes 64 MiB, or what `max_bytes` says. What goes over that is left out, with
 
 ## Not there yet
 
-Input methods, and dragging what is selected elsewhere.
+Dragging what is selected elsewhere.

@@ -19,7 +19,7 @@ const WHEEL: i64 = 40;
 
 /// How the text was before an event, to say what is another now.
 #[derive(Debug)]
-struct Before {
+pub(super) struct Before {
     caret: Place,
     selection: Range<usize>,
     position: (i64, i64),
@@ -33,6 +33,12 @@ struct Before {
 /// Whether there is more than has room, and so a scrollbar.
 fn is_long(scroll: Scroll) -> bool {
     scroll.length > scroll.page
+}
+
+/// A text from elsewhere with line ends as they are here. Nothing that is not seen comes in unseen.
+pub(super) fn without_unseen(new: &str) -> String {
+    let new = new.replace("\r\n", "\n").replace('\r', "\n");
+    new.chars().filter(|c| !c.is_control() || matches!(c, '\n' | '\t')).collect()
 }
 
 impl<M: 'static> Editor<M> {
@@ -110,7 +116,7 @@ impl<M: 'static> Editor<M> {
         Response::none().redraw()
     }
 
-    fn before(&self) -> Before {
+    pub(super) fn before(&self) -> Before {
         Before {
             caret: self.caret,
             selection: self.selection(),
@@ -123,7 +129,12 @@ impl<M: 'static> Editor<M> {
     }
 
     /// Brings the caret in sight, and says what is to be drawn again and told.
-    fn moved(&mut self, cx: &Context<'_>, before: &Before, text: &mut Measure<'_>) -> Response<M> {
+    pub(super) fn moved(
+        &mut self,
+        cx: &Context<'_>,
+        before: &Before,
+        text: &mut Measure<'_>,
+    ) -> Response<M> {
         self.settle(true, cx, text);
         let mut response = Response::none();
         let now = self.before();
@@ -412,7 +423,7 @@ impl<M: 'static> Editor<M> {
     }
 
     /// Puts text in the place of what is selected.
-    fn typed(
+    pub(super) fn typed(
         &mut self,
         cx: &Context<'_>,
         new: &str,
@@ -443,11 +454,7 @@ impl<M: 'static> Editor<M> {
         new: &str,
         text: &mut Measure<'_>,
     ) -> Response<M> {
-        let new = new.replace("\r\n", "\n").replace('\r', "\n");
-        // Nothing that is not seen comes in unseen.
-        let is_kept = |c: &char| !c.is_control() || matches!(c, '\n' | '\t');
-        let new: String = new.chars().filter(is_kept).collect();
-        self.typed(cx, &new, Kind::Other, text)
+        self.typed(cx, &without_unseen(new), Kind::Other, text)
     }
 }
 

@@ -19,4 +19,6 @@ pub struct Desktop {
     pub double_click_distance: Option<u32>,
     /// How far the pointer moves, in pixels, before a press is a drag.
     pub drag_threshold: Option<u32>,
+    /// The input method that programs should use, as GTK calls it: `ibus`. Often several, with `:` between them.
+    pub input_method: Option<String>,
 }

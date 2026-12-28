@@ -18,6 +18,7 @@ use crate::icons::Icon;
 use crate::menu::Menu;
 use crate::scrollbar::arrow;
 use crate::theme::Theme;
+use crate::writing::{Composed, Written};
 
 /// What an application draws itself. It is given all it may use, so a test needs no display.
 pub trait View<M>: Any {
@@ -36,6 +37,21 @@ pub trait View<M>: Any {
     /// long to measure should be kept. As with `height`, the larger counts.
     fn width(&mut self, _theme: &Theme, _text: &mut Measure<'_>) -> i32 {
         0
+    }
+
+    /// Where text is typed into it now, in the view: for one that takes text from an input method, with `write`. None while it takes none.
+    fn writes_at(&self) -> Option<Rect> {
+        None
+    }
+
+    /// Takes what an input method has made. A text in the making is shown at the caret until another comes in its place.
+    fn write(&mut self, _cx: &Context<'_>, _what: Written, _text: &mut Measure<'_>) -> Response<M> {
+        Response::unused()
+    }
+
+    /// The text in the making that it shows.
+    fn composed(&self) -> Option<Composed> {
+        None
     }
 
     /// What the scrollbar shows. Asked after each call to `layout` and `event`.

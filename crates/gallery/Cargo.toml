@@ -11,6 +11,7 @@ publish.workspace = true
 paranoid-ui.workspace = true
 
 [dev-dependencies]
+paranoid-dbus.workspace = true
 x11rb.workspace = true
 
 [lints]

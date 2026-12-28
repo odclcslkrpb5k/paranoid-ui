@@ -1,5 +1,6 @@
 //! An editor for text of many lines.
 
+mod compose;
 mod find;
 mod find_bar;
 mod follow;
@@ -15,6 +16,7 @@ use std::sync::Arc;
 use paranoid_ui_base::{Point, Pointer, Rect, Size};
 use paranoid_ui_text::{Family, Layout, Mark, RichText, TextFace};
 
+use self::compose::{Within, with_composed};
 pub use self::find::Find;
 pub use self::find_bar::{FindBar, Finding};
 use self::follow::Log;
@@ -23,6 +25,7 @@ pub use self::history::Version;
 use self::history::{History, Kind, Step};
 use self::text::{Guess, Text};
 use crate::view::{Context, Measure, Painter, Response, Scroll, View, ViewEvent};
+use crate::writing::{Composed, Written};
 
 /// The room beside the text, and above and below it.
 const GAP: i32 = 4;
@@ -49,6 +52,8 @@ struct Shown {
     number: Option<usize>,
     /// What is looked for and is here, in bytes of the piece.
     found: Vec<Range<usize>>,
+    /// What an input method is making there.
+    within: Option<Within>,
 }
 
 /// Where the caret is, or was when a selection was begun.
@@ -110,6 +115,8 @@ pub struct Editor<M> {
     goal: Option<i32>,
     /// What the left button selects by while it is down, and the first of it.
     drag: Option<(By, Range<usize>)>,
+    /// What an input method is making, at the caret.
+    composed: Option<Composed>,
     position: i64,
     aside: i64,
     room: Size,
@@ -174,6 +181,7 @@ impl<M> Editor<M> {
             history: History::default(),
             goal: None,
             drag: None,
+            composed: None,
             position: 0,
             aside: 0,
             room: Size::default(),
@@ -572,10 +580,18 @@ impl<M> Editor<M> {
         let line = if self.marks.is_some() { self.text.line(start) } else { 0 };
         let within =
             if self.marks.is_some() { start.saturating_sub(self.text.line_start(line)) } else { 0 };
+        let made = self.made_in(start);
         let text: Arc<str> = found.text.into();
         let key = (line, within, Arc::clone(&text));
-        let layout = if let Some(kept) = self.kept.get(&key) {
+        let layout = if let Some(kept) = self.kept.get(&key).filter(|_| made.is_none()) {
             Arc::clone(kept)
+        } else if let Some(made) = &made {
+            let room = self.made_for.and_then(|made_for| made_for.0);
+            let part = LinePart { line, start: within, text: &text };
+            let marks = self.marks.iter().flat_map(|marks| marks(part)).collect();
+            let styled = |text: &str| self.styled(text, cx, measure);
+            let all = with_composed(made, &text, marks, (styled, cx.theme));
+            Arc::new(measure.lay_out(&all, room))
         } else {
             let room = self.made_for.and_then(|made_for| made_for.0);
             let part = LinePart { line, start: within, text: &text };
@@ -593,7 +609,8 @@ impl<M> Editor<M> {
         };
         self.widest = self.widest.max(layout.size().w());
         self.text.set_height(at, layout.size().h());
-        Shown { start, top, ends, layout, number: None, found: Vec::new() }
+        let within = made.map(|made| made.0);
+        Shown { start, top, ends, layout, number: None, found: Vec::new(), within }
     }
 
     /// Lays out what is in sight, and brings the caret there first if that is wanted.
@@ -656,7 +673,7 @@ impl<M> Editor<M> {
     fn reveal(&mut self, cx: &Context<'_>, measure: &mut Measure<'_>) {
         let place = self.caret;
         let shown = self.lay_out(self.text.find(place.byte).start, cx, measure);
-        let caret = shown.layout.caret(place.byte.saturating_sub(shown.start), place.is_end);
+        let caret = shown.layout.caret(shown.own(place.byte), place.is_end);
         let top = shown.top.saturating_add(caret.y().into());
         let bottom =
             top.saturating_add(caret.h().into()).saturating_add(i64::from(GAP).saturating_mul(2));
@@ -689,15 +706,14 @@ impl<M> Editor<M> {
     fn shown_at(&self, byte: usize) -> Option<&Shown> {
         let after = self.shown.partition_point(|shown| shown.start <= byte);
         let shown = self.shown.get(after.checked_sub(1)?)?;
-        let end = shown.start.saturating_add(shown.layout.text().len());
-        (byte <= end).then_some(shown)
+        (byte <= shown.end()).then_some(shown)
     }
 
     /// Where a caret is in the view, if that is in a piece in sight.
     fn caret_rect(&self, place: Place) -> Option<Rect> {
         let shown = self.shown_at(place.byte)?;
         let corner = self.corner(shown);
-        let caret = shown.layout.caret(place.byte.saturating_sub(shown.start), place.is_end);
+        let caret = shown.layout.caret(shown.own(place.byte), place.is_end);
         Some(caret.moved(corner.x, corner.y))
     }
 
@@ -779,6 +795,21 @@ impl<M: 'static> View<M> for Editor<M> {
         }
     }
 
+    fn writes_at(&self) -> Option<Rect> {
+        self.written_at()
+    }
+
+    fn write(&mut self, cx: &Context<'_>, what: Written, text: &mut Measure<'_>) -> Response<M> {
+        self.catch_up(cx, text);
+        let before = self.sight();
+        let response = self.written(cx, what, text);
+        self.tell_sight(before, response)
+    }
+
+    fn composed(&self) -> Option<Composed> {
+        self.composed.clone()
+    }
+
     fn takes_tab(&self) -> bool {
         self.takes_tab && !self.is_read_only
     }
@@ -852,10 +883,10 @@ impl<M> Editor<M> {
                 }
             }
             let length = shown.layout.text().len();
-            let own = |byte: usize| byte.saturating_sub(shown.start).min(length);
+            let own = |byte: usize| shown.own(byte).min(length);
             let bytes = own(selection.start)..own(selection.end);
             let mut rects = shown.layout.rects(&bytes);
-            let end = shown.start.saturating_add(length);
+            let end = shown.end();
             if shown.ends && selection.contains(&end) {
                 // The end of a line is something, too.
                 let last = shown.layout.caret(length, true);

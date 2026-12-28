@@ -16,6 +16,7 @@ use crate::tree::{Id, Node, Raw, UiError};
 use crate::ui::Ui;
 use crate::view::{Measure, Response, TextStyle, View as _};
 use crate::widget::{Entry, Kind};
+use crate::writing::{WriteSpot, Written};
 
 /// How many rows are in sight, if there are as many.
 const ROWS: usize = 10;
@@ -376,6 +377,32 @@ impl<M: Clone + 'static> Ui<M> {
             self.messages.push(message);
             self.refresh_list();
         }
+    }
+
+    /// Whether a list is open that has the keyboard, and not the entry that it belongs to.
+    pub(crate) fn list_has_keyboard(&self) -> bool {
+        self.list.as_ref().is_some_and(|open| !open.is_free)
+    }
+
+    /// Where the user writes in the popup.
+    pub(crate) fn list_write_spot(&self) -> Option<WriteSpot> {
+        let open = self.list.as_ref()?;
+        let spot = open.ui.write_spot()?;
+        Some(WriteSpot { popup: Some(open.plan.id), ..spot })
+    }
+
+    pub(crate) fn list_composing_ended(&mut self) -> bool {
+        self.list.as_mut().is_some_and(|open| open.ui.take_composing_ended())
+    }
+
+    /// Hands it what an input method has made. False if there is none.
+    pub(crate) fn write_in_list(&mut self, what: &Written) -> bool {
+        let Some(open) = self.list.as_mut().filter(|open| !open.is_free) else {
+            return false;
+        };
+        open.ui.write(what.clone());
+        self.harvest();
+        true
     }
 
     /// Lists what there is now, for what is typed now.

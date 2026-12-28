@@ -19,6 +19,7 @@ use crate::view::{
     Axis, Buttons, Clip, Context, Measure, Painter, Redraw, Response, Scroll, View, ViewEvent,
 };
 use crate::widget::{Container, Kind};
+use crate::writing::Composed;
 
 /// Holding an arrow or the trough scrolls again after this long, and then this often.
 const REPEAT_AFTER: Duration = Duration::from_millis(400);
@@ -114,6 +115,16 @@ impl<M: 'static> Host<M> {
         let height = self.view.height(theme, &mut Measure { fonts });
         self.needs = Size::new(self.view.width(theme, &mut Measure { fonts }), height);
         Size::new(self.min.w().max(self.needs.w()), self.min.h().max(height))
+    }
+
+    /// Where text is typed into the view, in the window.
+    pub(crate) fn writes_at(&self) -> Option<Rect> {
+        let caret = self.view.writes_at()?.moved(self.inside.x(), self.inside.y());
+        Some(caret.intersect(self.inside))
+    }
+
+    pub(crate) fn composed(&self) -> Option<Composed> {
+        self.view.composed()
     }
 
     /// Where the pointer is in a view that wants to know.

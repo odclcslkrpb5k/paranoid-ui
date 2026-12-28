@@ -38,7 +38,7 @@ use crate::compose::{Compose, Fed};
 use crate::drag::{Out, Place};
 use crate::drags::{DragNews, Drags};
 use crate::film::{Buffer, Buffers, Film, FilmNews, Room, Support, Time};
-use crate::keys::{Keymap, Pressed};
+use crate::keys::{KeyWay, Keymap, Pressed, RawKey};
 use crate::place::{Side, near, place};
 use crate::selection::Selections;
 use crate::settings::Settings;
@@ -128,6 +128,8 @@ pub struct WindowId(pub(crate) u32);
 #[derive(Debug)]
 pub enum Incoming {
     Window(WindowId, Event),
+    /// A key as the server tells of it, once `hand_over_keys` was called.
+    Key(WindowId, RawKey),
     /// The answer to `read` with this token.
     Read(u64, Got),
     /// The user changed the desktop's settings.
@@ -204,6 +206,8 @@ pub struct Display {
     ready: VecDeque<Incoming>,
     /// The key that went up last, and when.
     key_up: Option<(u8, Timestamp)>,
+    /// Somebody wants to see each key before it means anything.
+    hands_keys_over: bool,
     films: BTreeMap<u32, Film>,
     /// Whether the server can show films, once it was asked.
     film_support: OnceCell<Option<Support>>,
@@ -266,6 +270,7 @@ impl Display {
             input: CURRENT_TIME,
             ready: VecDeque::new(),
             key_up: None,
+            hands_keys_over: false,
             films: BTreeMap::new(),
             film_support: OnceCell::new(),
         })
@@ -532,6 +537,15 @@ impl Display {
             (!options.resizable).then_some(options.size.max(options.min_size)),
         )?;
         self.set_title(id, &options.title)
+    }
+
+    /// Where a part of a window is on the screen, or `None` if the window is gone.
+    ///
+    /// # Errors
+    /// When the server is lost.
+    pub fn on_screen(&self, id: WindowId, part: Rect) -> Result<Option<Rect>, Error> {
+        let origin = self.connection.translate_coordinates(id.0, self.root, 0, 0)?.reply();
+        Ok(origin.ok().map(|origin| part.moved(origin.dst_x.into(), origin.dst_y.into())))
     }
 
     /// Shows a popup by its anchor, as near to the size asked for as the monitor allows, and gives
@@ -1358,34 +1372,60 @@ impl Display {
     }
 
     /// Which key went down. What it types follows.
-    fn key_down(&mut self, window: u32, code: u8, state: u16, is_repeat: bool) -> Event {
-        // Of several characters some may be waiting already: this is before them.
-        if let Some(first) = self.key_pressed(window, code, state) {
-            self.ready.push_front(Incoming::Window(WindowId(window), first));
+    fn key_down(&mut self, window: u32, code: u8, state: u16, is_repeat: bool) -> Option<Event> {
+        if self.hands_keys_over {
+            let key = self.keymap.raw(code, state, KeyWay::down(is_repeat));
+            self.ready.push_back(Incoming::Key(WindowId(window), key));
+            return None;
         }
+        let pressed = self.keymap.press(code, state);
+        for typed in self.typed_by(pressed) {
+            self.ready.push_back(Incoming::Window(WindowId(window), typed));
+        }
+        Some(self.went_down(pressed, state, is_repeat))
+    }
+
+    fn went_down(&self, pressed: Option<Pressed>, state: u16, is_repeat: bool) -> Event {
         if is_repeat {
             return Event::KeyRepeats;
         }
-        let pressed = self.keymap.press(code, state).filter(|_| !self.keymap.holds_others(state));
+        let pressed = pressed.filter(|_| !self.keymap.holds_others(state));
         Event::KeyDown(pressed.and_then(|key| Hotkey::pressed(key.symbol, key.held)))
     }
 
+    /// From now on keys come as `Incoming::Key`, or no longer do. What each means is then asked with `meaning_of`: an input method has
+    /// the first claim on it.
+    pub const fn hand_over_keys(&mut self, does: bool) {
+        self.hands_keys_over = does;
+    }
+
+    /// What a key means that nobody else had a use for: the events that would have come in its place.
+    pub fn meaning_of(&mut self, key: RawKey) -> Vec<Event> {
+        let is_repeat = match key.way {
+            KeyWay::Up => return Vec::new(),
+            KeyWay::Down => false,
+            KeyWay::Repeats => true,
+        };
+        let pressed = self.keymap.pressed(key);
+        let down = self.went_down(pressed, key.state, is_repeat);
+        std::iter::once(down).chain(self.typed_by(pressed)).collect()
+    }
+
     /// What a key types, alone or with those before it.
-    fn key_pressed(&mut self, window: u32, code: u8, state: u16) -> Option<Event> {
-        let Pressed { symbol, key, held } = self.keymap.press(code, state)?;
+    fn typed_by(&mut self, pressed: Option<Pressed>) -> Vec<Event> {
+        let Some(Pressed { symbol, key, held }) = pressed else {
+            return Vec::new();
+        };
         let fed = self.compose.feed(symbol, key, held);
         let key = key.map(|key| Event::Key(key, held));
         let (text, key) = match fed {
-            Fed::Key => return key,
-            Fed::Nothing => return None,
+            Fed::Key => return key.into_iter().collect(),
+            Fed::Nothing => return Vec::new(),
             Fed::Text(text) => (text, None),
             Fed::TextAndKey(text) => (text, key),
         };
         let typed = text.chars().map(|c| Event::Key(Key::Char(c), Modifiers::default()));
-        let mut events = typed.chain(key);
-        let first = events.next();
-        self.ready.extend(events.map(|event| Incoming::Window(WindowId(window), event)));
-        first
+        typed.chain(key).collect()
     }
 
     /// The events of the keyboard and the pointer, in the core protocol and in `XInput` 2.
@@ -1403,10 +1443,14 @@ impl Display {
                 self.used(e.event, e.time)?;
                 // While a key is held, the server says that it went up and down at the same moment.
                 let is_repeat = self.key_up.take() == Some((e.detail, e.time));
-                (e.event, Some(self.key_down(e.event, e.detail, e.state.into(), is_repeat)))
+                (e.event, self.key_down(e.event, e.detail, e.state.into(), is_repeat))
             }
             X::KeyRelease(e) => {
                 self.key_up = Some((e.detail, e.time));
+                if self.hands_keys_over {
+                    let key = self.keymap.raw(e.detail, e.state.into(), KeyWay::Up);
+                    self.ready.push_back(Incoming::Key(WindowId(e.event), key));
+                }
                 return Ok(None);
             }
             X::MotionNotify(e) => (e.event, Some(Event::PointerMoved(at(e.event_x, e.event_y)))),

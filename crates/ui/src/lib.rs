@@ -12,6 +12,7 @@ mod files;
 mod fonts;
 mod host;
 mod icons;
+mod input_method;
 mod launch;
 mod layout;
 mod list;
@@ -39,6 +40,7 @@ mod tree;
 mod ui;
 mod view;
 mod widget;
+mod writing;
 
 pub use app::{Options, RunError, run};
 pub use choices::{Choice, ChoiceQuery, Dropdown};
@@ -87,3 +89,4 @@ pub use widget::{
     Button, Column, Container, Entry, Grid, Label, Panel, Picture, Pictured, Progress, Row, Text,
     Toggle, Widget,
 };
+pub use writing::{Composed, WriteSpot, Written};

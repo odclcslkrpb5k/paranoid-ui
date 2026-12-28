@@ -18,6 +18,7 @@ use crate::split::Split;
 use crate::surface::Surface;
 use crate::tabs::TabBar;
 use crate::tree::Raw;
+use crate::writing::Composed;
 
 type OnToggle<M> = Box<dyn Fn(bool) -> M>;
 type OnEdit<M> = Box<dyn Fn(&str) -> M>;
@@ -311,6 +312,8 @@ pub struct Entry<M> {
     pub(crate) number: Option<Number<M>>,
     /// What it suggests.
     pub(crate) choices: Option<Box<Source<M>>>,
+    /// What an input method is making, at the caret.
+    pub(crate) composed: Option<Composed>,
 }
 
 impl<M> Default for Entry<M> {
@@ -334,6 +337,7 @@ impl<M> Entry<M> {
             hint: String::new(),
             number: None,
             choices: None,
+            composed: None,
         }
     }
 

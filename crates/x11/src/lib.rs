@@ -25,6 +25,7 @@ pub use display::{Asked, Display, Incoming, Options, Popup, WindowId};
 pub use drags::DragNews;
 pub use error::Error;
 pub use film::{Buffer, Buffers, FilmNews, Letters, Room, Time};
+pub use keys::{KeyWay, RawKey};
 pub use place::Side;
 pub use startup::Starting;
 pub use tray::TrayLook;

@@ -93,6 +93,7 @@ fn pump<T>(
                     Some(
                         Incoming::Window(..)
                         | Incoming::Film(..)
+                        | Incoming::Key(..)
                         | Incoming::Desktop(_)
                         | Incoming::Drag(_),
                     )
