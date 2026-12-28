@@ -146,9 +146,10 @@ Any number of these, in any order, and then exactly one `Done`. **The host keeps
 - **Each picture is shown at once.** A time to show it at, and word of when it was shown, are for films and come with them (*Galley* needs neither).
 - **A long piece of work is done in slices.** A forme that needs 200 ms for a page answers after some 10 with what it has, and with a `wake` that has passed. What the user does meanwhile comes first. There are no threads
   under this lock, so this takes their place. What cannot be cut into slices is done as one step, and nothing the user does is answered meanwhile: parsing, an image, the colours of a code block (*Galley*).
-- **The clock for slices** is `Instant::now`. `now` stands still during a request (*Galley*). It makes no system call where the kernel's clock is the processor's own (`tsc`, and the like in virtual machines), and is then allowed. **On other machines it does make one,
-  which ends the forme.** So our crate for the forme's side looks at the kernel's clock before the lock, and without a good one it says that every slice is over after a fixed amount of work. If the kernel changes its clock later, the forme ends and is started anew.
-  *For Mainsheet's session to say:* could the filter allow `clock_gettime`? It gives nothing away that the processor does not.
+- **A forme has no clock, and asks for none** (*Mainsheet*). `now` stands still during a request, and the kernel's own call for the time is not allowed: it can also tell how much processor time another program has used, by which keystrokes could be timed. `Instant::now` often makes no
+  call, and on some machines it does, which ends the forme. So **a slice is cut by the amount of work.** The forme counts what it has done, sees at the next request how much time went by, and so knows how much to do in 10 ms; it begins with little. The time that the host took counts as
+  the forme's, which errs towards shorter slices. Our crate for the forme's side does this, and has one question for whoever writes a forme: is this slice over?
+- **One unit of work that takes for ever** is not caught by that, such as a line that a grammar for colours chokes on. The deadline ends the forme then, and the next one must not try the same again: the state may say so (*Galley* to decide how).
 - **Wakes come at most once a refresh.** A forme that wants them again and again without a new picture gets them ever more rarely: after 2 seconds at most ten a second, after 20 one a second. `Working` keeps them up, within its
   limit. Otherwise a forme could keep a processor busy for ever, and no deadline would see it (*Mainsheet*).
 - **A forme keeps count of what is in each place.** It draws what has changed since that place was last written. No other forme ever wrote there.
@@ -215,7 +216,7 @@ A deadline is a point in time and not a time for each read.
 |---|---|---|
 | `paranoid-ui-forme` | The bytes: messages to and from them, limits, the checks. For both sides, and for programs without this toolkit | nothing |
 | in `paranoid-ui` | `Chase`, a widget: starts a forme, asks, shows, menus and tips, deadlines, starting again | `paranoid-ui-forme` |
-| `paranoid-ui-forme-program` | For the forme's side: a `Ui` as a forme, its clock, and what shortens texts. The only one that needs `paranoid-sandbox` and draws into one canvas made once | both, and the lock |
+| `paranoid-ui-forme-program` | For the forme's side: a `Ui` as a forme, the slices, and what shortens texts. The only one that needs `paranoid-sandbox` and draws into one canvas made once | both, and the lock |
 
 In the toolkit itself: `Buffers` in one memory file of a fixed length; `Fonts` from given files with families, and with a font added later; the host's part of finding fonts, reading them once for all formes.
 
