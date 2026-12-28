@@ -1,6 +1,6 @@
 # One planted bug per check, and what must catch it: `name|gate step|reason` (TS-5). A new check in
 # the gate gets a line here and a function in tools/plants.sh.
-ceiling-seconds: 900
+ceiling-seconds: 1800
 uncounted: Cargo.lock
 quick-step: format > *.rs rustfmt.toml > cargo fmt --all --check
 named-in: tests > *.rs

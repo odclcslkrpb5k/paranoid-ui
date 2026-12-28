@@ -61,7 +61,8 @@ jobs:
           docker compose run --rm supply-chain
 
   # Each planted bug is a build of its own: one after another they take hours. Fourteen jobs took 32 to 42 minutes for 290
-  # (2026-12-28), and one ran into a limit of 45. Add to the list of numbers when they come near the limit; 20 jobs run at once.
+  # (2026-12-28), and one ran into a limit of 45. The whole gate, which each runs first, takes 14 to 16 of them: `ceiling-seconds` in
+  # tools/plants.txt ends it. Add to the list of numbers when they come near the limit; 20 jobs run at once.
   plants:
     needs: image
     runs-on: ubuntu-24.04
