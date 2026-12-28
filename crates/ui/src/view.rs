@@ -605,6 +605,14 @@ impl Painter<'_> {
         }
     }
 
+    /// A line through these places, so many pixels wide, with smooth edges and round corners. The view's first pixel goes from 0 to 1 both ways.
+    /// Where a place is not a number the line has a gap.
+    pub fn line(&mut self, places: &[(f64, f64)], width: f64, color: Color) {
+        let (x, y) = (f64::from(self.origin.x), f64::from(self.origin.y));
+        let places: Vec<_> = places.iter().map(|place| (place.0 + x, place.1 + y)).collect();
+        self.canvas.line(&places, width, color);
+    }
+
     /// The bevel of a part.
     pub(crate) fn edge(&mut self, rect: Rect, edges: Edges, width: u8) {
         self.canvas.thick_bevel(self.placed(rect), edges, width);

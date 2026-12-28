@@ -234,6 +234,10 @@ pasted_cells_fall_off_the_sheet|tests|FAIL .*what_cannot_be_edited_is_not
 kept_rows_scroll_away|tests|FAIL .*the_first_rows_and_columns_stay_in_sight
 typed_text_is_dropped|tests|FAIL .*whoever_turns_to_something_else_means
 paste_has_no_end|tests|FAIL .*what_a_stranger_gives_is_taken_for_text
+peak_is_lost|tests|FAIL .*a_peak_is_never_lost
+old_points_are_kept|tests|FAIL .*points_are_kept_in_order_and_old_ones_go
+bars_do_not_stand_on_zero|tests|FAIL .*bars_stand_on_zero_and_hang_below_it
+line_has_dark_corners|tests|FAIL .*every_line_is_where_it_should_be
 popup_keys_go_astray|tests|FAIL .*a_popup_window_is_typed_in
 window_stays_too_small|tests|FAIL .*a_window_grows_when_its_widgets_need
 number_past_its_range|tests|FAIL .*(arrows_and_keys_step_a_number|no_typing_leads_out)

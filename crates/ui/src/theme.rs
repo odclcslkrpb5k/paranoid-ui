@@ -67,6 +67,8 @@ pub struct Theme {
     pub text_on_tip: Color,
     /// The part of a scrollbar that its shuttle moves in.
     pub trough: Color,
+    /// The lines and bars of a chart, on `view`, in this order.
+    pub series: [Color; 6],
     /// The width of a bevel. 0 is a flat design, which was a mistake.
     pub bevel: u8,
     /// Between a control's bevel and its text.
@@ -142,6 +144,16 @@ pub const CLASSIC: Theme = Theme {
     tip: Color::rgb(0xc6, 0xb2, 0xa8),
     text_on_tip: Color::rgb(0x00, 0x00, 0x00),
     trough: Color::rgb(0xa8, 0x97, 0x8f),
+    // Not in the style's description. Found by a search (2026-12-28): each is dark enough to stand out on `view`, and any two can be told apart, also by
+    // those who see no red or no green.
+    series: [
+        Color::rgb(0x11, 0x66, 0x99),
+        Color::rgb(0xbb, 0x11, 0x00),
+        Color::rgb(0x11, 0x66, 0x33),
+        Color::rgb(0x66, 0x00, 0xbb),
+        Color::rgb(0x77, 0x33, 0x66),
+        Color::rgb(0x11, 0x22, 0xff),
+    ],
     bevel: 1,
     padding: 5,
     panel_padding: 10,

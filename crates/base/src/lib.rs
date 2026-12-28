@@ -10,6 +10,7 @@ mod hotkey;
 mod image;
 mod input;
 pub mod keysym;
+mod lines;
 
 pub use canvas::{Canvas, CanvasError, Color, Edges, MAX_SIDE, Mask};
 pub use clipboard::{Got, Offer, Selection, TEXT, Want};

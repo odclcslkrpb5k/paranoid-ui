@@ -39,6 +39,9 @@ sees as characters (`unicode-segmentation`), joining strings, and sorting pairs 
 With the editor (2026-12-28) 344 entries came and 154 went, of the kinds above: splitting into characters and words, the standard library's
 searching and replacing in a text, its maps, and the fonts that all windows share, borrowed for one call at a time.
 
+Input methods (the same day) brought 613 entries, nearly all of `paranoid-dbus` and the standard library's channels, which the file dialog's drives have had since
+2026-12-26. `Sheet` and `Chart` came after them, with entries of the kinds above. No new kind.
+
 ## What was found
 
 No line of ours was found that outside data can make panic. By kind:

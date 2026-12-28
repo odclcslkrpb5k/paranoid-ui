@@ -149,7 +149,7 @@ In this order (owner, 2026-12-27; Chase put next on 2026-12-28). What a project 
    [input-methods.md](input-methods.md). Somebody who writes them every day has yet to try it.
 5. ~~The spreadsheet's next parts: selecting cells and ranges, then editing.~~ Done (2026-12-28): [sheet.md](sheet.md). Formulas, files and undo are an
    application's.
-6. **Charts,** and before them slanted lines with smooth edges.
+6. ~~Charts, and before them slanted lines with smooth edges.~~ Done (2026-12-28): [chart.md](chart.md).
 
 Without a place in it yet: **a crate for documents** beside the toolkit's (owner, 2026-12-28, by Galley's session): opening, encodings, saving in one step,
 watching and recovery. The editor does none of that. The owner says when.

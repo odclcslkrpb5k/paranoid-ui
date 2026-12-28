@@ -317,7 +317,7 @@ fn blend(target: &mut Pixel, color: Color, alpha: u8) {
     clippy::cast_sign_loss,
     reason = "clamped to 0..=255 first; NaN becomes 0"
 )]
-fn coverage(share: f64) -> u8 {
+pub(crate) fn coverage(share: f64) -> u8 {
     (share.clamp(0.0, 1.0) * 255.0).round() as u8
 }
 

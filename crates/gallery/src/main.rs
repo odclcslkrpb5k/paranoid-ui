@@ -1,6 +1,7 @@
 //! Every widget in every state, for looking at on a real screen, and an example of an application.
 
 mod choices;
+mod costs;
 mod rows;
 mod table;
 mod text;
@@ -13,8 +14,8 @@ use paranoid_ui::{
     Accept, Action, App, Button, ChoiceQuery, Column, Dialog, DragEnd, Dropdown, Editor, Entry,
     FileAnswer, FileDialog, FileEvent, FileRequest, Got, Grid, Icon, Id, Image, KeepAlive, Key,
     Label, Launch, LaunchToken, List, ListRow, Menu, MenuItem, Offer, Options, Pager, Panel,
-    Program, Progress, Rect, Row, Shuttle, Shuttling, Size, Split, Stills, TEXT, TabBar, TabId,
-    Toggle, Tray, Ui, UiError, Want, Window, WindowId, run,
+    Program, Progress, Rect, Row, SheetEdit, Shuttle, Shuttling, Size, Split, Stills, TEXT, TabBar,
+    TabId, Toggle, Tray, Ui, UiError, Want, Window, WindowId, run,
 };
 
 use choices::{add_choices, answer};
@@ -53,6 +54,8 @@ enum Message {
     Shuttle(Shuttling),
     Stills(Stills),
     Fullscreen,
+    /// Numbers were typed or pasted.
+    Costs(SheetEdit),
     /// Turn a page of the table, or a column of it on or off.
     Table(Wanted),
     /// Start this program once more, and then with the token for it.
@@ -92,6 +95,7 @@ struct Handles {
     table: (Id<PlanetTable>, Pager<Message>),
     fetched: Id<Dropdown<Message>>,
     tree: Id<GalleryTree>,
+    costs: costs::Handles,
 }
 
 /// What happens to the popup window, which has colours to search in and choose from.
@@ -289,6 +293,7 @@ impl App for Gallery {
             Message::Chosen(what) => ui.set_text(status, &what),
             Message::Want(query) => answer(ui, handles.fetched, &query),
             Message::Below(row) => tree::answer(ui, handles.tree, row),
+            Message::Costs(edit) => costs::edited(ui, handles.costs, &edit),
             Message::Selected(text) => {
                 ui.offer_selected_text(text);
                 Ok(())
@@ -523,6 +528,7 @@ fn build(ui: &mut Ui<Message>) -> Result<Handles, UiError> {
     let table = add_table(ui, tabs)?;
     let fetched = add_choices(ui, tabs)?;
     let tree = add_tree(ui, tabs)?;
+    let costs = costs::add_costs(ui, tabs)?;
     add_editor(ui, tabs)?;
     let row = ui.add(root, Row::new())?;
     let status = ui.add_expanding(row, Label::new("Ready.").shortened(150).selectable())?;
@@ -533,7 +539,7 @@ fn build(ui: &mut Ui<Message>) -> Result<Handles, UiError> {
     ui.set_tip(greet, "Says hello to whoever is named above (Enter)")?;
     ui.accept_drops(greet, accept, |got| Message::Dropped(String::from("Greet"), got))?;
     ui.add(row, Button::new("Quit", Message::Quit))?;
-    Ok(Handles { name, greet, status, details, list, tabs, shuttle, table, fetched, tree })
+    Ok(Handles { name, greet, status, details, list, tabs, shuttle, table, fetched, tree, costs })
 }
 
 fn add_editor(ui: &mut Ui<Message>, tabs: Id<TabBar<Message>>) -> Result<(), UiError> {

@@ -241,6 +241,10 @@ plant_pasted_cells_fall_off_the_sheet() { sed -i 's/row < rows \&\& column < col
 plant_kept_rows_scroll_away() { sed -i 's/let up = if row < kept { 0 }/let up = if row > kept { 0 }/' crates/ui/src/table/sheet.rs; }
 plant_typed_text_is_dropped() { sed -i 's/if self.data.text(row, column) != \*new =>/if self.data.text(row, column) == *new =>/' crates/ui/src/table/sheet/edit.rs; }
 plant_paste_has_no_end() { sed -i 's/if count > MOST_CELLS {/if count > MOST_BYTES {/' crates/ui/src/table/sheet/exchange.rs; }
+plant_peak_is_lost() { sed -i 's/if point.1 > few.high.1.1 {/if point.1 > few.high.1.1 \&\& few.count < 9 {/' crates/ui/src/chart/data.rs; }
+plant_old_points_are_kept() { sed -i 's/self.points.drain(..old.max(over).min(self.points.len()));/self.points.drain(..over.min(old).min(self.points.len()));/' crates/ui/src/chart/data.rs; }
+plant_bars_do_not_stand_on_zero() { sed -i 's/let zero = (self.has_zero || self.is_bars()).then_some/let zero = (self.has_zero \&\& self.is_bars()).then_some/' crates/ui/src/chart.rs; }
+plant_line_has_dark_corners() { sed -i 's/\*dark = (\*dark).max(coverage(reach + 0.5 - away));/*dark = dark.saturating_add(coverage(reach + 0.5 - away));/' crates/base/src/lines.rs; }
 plant_popup_keys_go_astray() { sed -i 's/let is_held = self.grab(id, Shared { mouse: true, keys: false })?;/let is_held = self.grab(id, Shared { mouse: true, keys: true })?;/' "$window"; }
 plant_window_stays_too_small() { sed -i 's/fixed.unwrap_or_else(|| now.max(min))/fixed.unwrap_or_else(|| now.max(now))/' "$window"; }
 plant_number_past_its_range() { sed -i 's/number.value = to.clamp(number.least, number.most);/number.value = to.clamp(number.least, number.most.max(9999));/' crates/ui/src/number.rs; }
