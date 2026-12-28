@@ -253,6 +253,7 @@ saved_text_leaves_a_copy|tests|FAIL .*a_saved_text_leaves_no_copy
 other_end_of_utf16|tests|FAIL .*each_encoding_is_known_by_its_mark
 line_ends_come_twice|tests|FAIL .*a_text_has_the_line_ends_it_came_with
 stray_line_end_is_seen|tests|FAIL .*a_line_end_that_only_some_lines_have_is_not_seen
+emptied_file_is_told_at_once|tests|FAIL .*a_file_that_is_empty_for_a_moment_is_not_told
 popup_keys_go_astray|tests|FAIL .*a_popup_window_is_typed_in
 window_stays_too_small|tests|FAIL .*a_window_grows_when_its_widgets_need
 number_past_its_range|tests|FAIL .*(arrows_and_keys_step_a_number|no_typing_leads_out)

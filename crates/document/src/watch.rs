@@ -15,7 +15,7 @@ use rustix::event::{EventfdFlags, PollFd, PollFlags, Timespec, eventfd, poll};
 use rustix::fs::inotify::{self, CreateFlags, ReadFlags, WatchFlags};
 use rustix::io::Errno;
 
-use crate::{Document, FileText, ReadError, place};
+use crate::{Document, FileText, Look, ReadError, place};
 
 /// Room for a few hundred events at once.
 const BUFFER: usize = 16 << 10;
@@ -109,6 +109,15 @@ fn places(path: &Path) -> Result<Places, Errno> {
     Ok(Places { events, names })
 }
 
+/// Whether this may be a save half done: a program that empties a file before it fills it, or removes it first.
+fn is_doubtful(news: &News) -> bool {
+    match news {
+        News::Changed(text) => text.text.is_empty(),
+        News::Gone => true,
+        News::Unreadable(_) => false,
+    }
+}
+
 /// What a change means.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Change {
@@ -171,14 +180,14 @@ impl<F: FnMut(News)> Watcher<F> {
 
     /// Tells what has changed; nothing when it is to stop.
     fn look(&mut self) -> Option<()> {
-        let is_doubtful = match place::open(self.document.path()).and_then(|file| file.metadata()) {
-            Ok(state) => state.is_file() && state.len() == 0,
-            Err(_) => true,
-        };
-        if is_doubtful && self.is_stopped_within(CONFIRM) {
-            return None;
+        let mut seen = self.document.look_unless(is_doubtful);
+        if matches!(seen, Look::Doubtful) {
+            if self.is_stopped_within(CONFIRM) {
+                return None;
+            }
+            seen = self.document.look_unless(|_| false);
         }
-        if let Some(news) = self.document.look() {
+        if let Look::News(news) = seen {
             (self.tell)(news);
         }
         Some(())
@@ -263,6 +272,31 @@ fn changes(places: &Places) -> Result<Option<Change>, Errno> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The watch waits for a save of ours to end, and reads just when somebody has emptied the file to fill it again.
+    #[test]
+    fn a_file_that_is_empty_for_a_moment_is_not_told() {
+        let path = std::env::temp_dir().join(format!("paranoid-empty-{}", std::process::id()));
+        std::fs::write(&path, "text").unwrap();
+        let (document, _) = Document::open(&path, 100).unwrap();
+        let (sender, news) = std::sync::mpsc::channel();
+        let _watch = document.watch(move |new| drop(sender.send(new))).unwrap();
+        thread::sleep(SETTLE);
+        let held = document.known();
+        std::fs::write(&path, "text").unwrap();
+        // By now it wants to read.
+        thread::sleep(SETTLE * 2);
+        std::fs::write(&path, "").unwrap();
+        drop(held);
+        thread::sleep(CONFIRM / 4);
+        std::fs::write(&path, "text").unwrap();
+        assert!(news.recv_timeout(CONFIRM * 3).is_err());
+        // One that stays empty is told.
+        std::fs::write(&path, "").unwrap();
+        let new = news.recv_timeout(Duration::from_secs(20));
+        assert!(matches!(new, Ok(News::Changed(text)) if text.text.is_empty()));
+        std::fs::remove_file(&path).unwrap();
+    }
 
     #[test]
     fn a_save_is_read_soon_a_write_later_and_neither_waits_long() {

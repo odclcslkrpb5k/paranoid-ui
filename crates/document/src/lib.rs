@@ -89,6 +89,14 @@ enum Seen {
     Is(FileVersion),
 }
 
+/// What came of a look at a file.
+#[derive(Debug)]
+enum Look {
+    Same,
+    News(News),
+    Doubtful,
+}
+
 /// What this program knows of a file.
 #[derive(Clone, Copy, Debug)]
 struct Known {
@@ -167,6 +175,14 @@ impl Document {
     /// A text that does not say its encoding is read in the one that the user chose, or that it was saved in.
     #[must_use]
     pub fn look(&self) -> Option<News> {
+        match self.look_unless(|_| false) {
+            Look::News(news) => Some(news),
+            Look::Same | Look::Doubtful => None,
+        }
+    }
+
+    /// The same, but news that is doubtful is not taken for known: it is to be looked at again.
+    fn look_unless(&self, is_doubtful: impl Fn(&News) -> bool) -> Look {
         let mut known = self.known();
         let read = read(&self.path, self.most, None);
         let said = match &read {
@@ -182,10 +198,13 @@ impl Document {
             Err(why) => (Seen::Unreadable, News::Unreadable(why)),
         };
         if known.seen == now {
-            return None;
+            return Look::Same;
+        }
+        if is_doubtful(&news) {
+            return Look::Doubtful;
         }
         known.seen = now;
-        Some(news)
+        Look::News(news)
     }
 
     fn known(&self) -> MutexGuard<'_, Known> {
