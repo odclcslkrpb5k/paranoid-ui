@@ -148,8 +148,9 @@ Any number of these, in any order, and then exactly one `Done`. **The host keeps
   under this lock, so this takes their place. What cannot be cut into slices is done as one step, and nothing the user does is answered meanwhile: parsing, an image, the colours of a code block (*Galley*).
 - **A forme has no clock, and asks for none** (*Mainsheet*). `now` stands still during a request, and the kernel's own call for the time is not allowed: it can also tell how much processor time another program has used, by which keystrokes could be timed. `Instant::now` often makes no
   call, and on some machines it does, which ends the forme. So **a slice is cut by the amount of work.** The forme counts what it has done, sees at the next request how much time went by, and so knows how much to do in 10 ms; it begins with little. The time that the host took counts as
-  the forme's, which errs towards shorter slices. Our crate for the forme's side does this, and has one question for whoever writes a forme: is this slice over?
-- **One unit of work that takes for ever** is not caught by that, such as a line that a grammar for colours chokes on. The deadline ends the forme then, and the next one must not try the same again: the state may say so (*Galley* to decide how).
+  the forme's, which errs towards shorter slices. Our crate for the forme's side does this, and has one question for whoever writes a forme: is this slice over? It is told the kind of each unit, and learns for each kind by itself: a coloured line costs a hundred times what a row of an image does (*Galley*).
+- **One unit of work that takes for ever** is not caught by that, such as a line that a grammar for colours chokes on. The deadline ends the forme then, and the next one must not try the same again. So a forme says **before** a doubtful step what it is about
+  to do, in a `State` of the answer before it, and takes that back in the answer after (*Galley*). Two promises make this work, and each gets a test: the host keeps the last `State` of an answer that ended with `Done`, and a `State` without `jumped` is no entry for Back.
 - **Wakes come at most once a refresh.** A forme that wants them again and again without a new picture gets them ever more rarely: after 2 seconds at most ten a second, after 20 one a second. `Working` keeps them up, within its
   limit. Otherwise a forme could keep a processor busy for ever, and no deadline would see it (*Mainsheet*).
 - **A forme keeps count of what is in each place.** It draws what has changed since that place was last written. No other forme ever wrote there.
@@ -206,7 +207,7 @@ A deadline is a point in time and not a time for each read.
 
 - **The host is done:** it closes the line, and the forme exits. Nothing can be unsaved in this version.
 - **The forme exits, says nonsense or misses its deadline:** the host ends it, waits for that on a thread, and says which of the three it was. It starts a new one with `Look`, `Room` and `File` with the last state.
-  If that ends too, the next gets no state: it is the forme's own bytes, and may be what ended it. The request that failed is not repeated if it was a press, release, action, paste or key: a click would count twice (*Mainsheet*). Four ends in a row without a frame in between, and the host leaves it at a notice with a button to try again.
+  If that one ends before its first `Done` after `File`, the next gets no state: it is the forme's own bytes, and may be what ended it. The request that failed is not repeated if it was a press, release, action, paste or key: a click would count twice (*Mainsheet*). Four ends in a row without a frame in between, and the host leaves it at a notice with a button to try again.
 - **A forme that has used up its processor time** (signal 24), or whose heap is full, is started anew too, and that is not one of the four.
 - **The last picture stays** until the new forme has one.
 
