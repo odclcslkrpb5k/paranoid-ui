@@ -227,6 +227,7 @@ plant_saved_though_never_written() { sed -i 's/        self.saved = version;/   
 plant_saved_for_another_text() { sed -i 's/        if version < self.first {/        if version < Version(0) {/' crates/ui/src/editor/history.rs; }
 plant_style_of_another_line() { sed -i 's/let line = if self.marks.is_some() {/let line = if self.marks.is_none() {/' crates/ui/src/editor.rs; }
 plant_typing_waits_for_the_screen() { sed -i 's/{ How::COPY | How::ASYNC } else/{ How::COPY } else/' crates/x11/src/film.rs; }
+plant_outline_cut_off_below() { sed -i 's/let rim = thick.saturating_add(SOFT);/let rim = thick.saturating_add(SOFT).min(0);/' crates/ui/src/subtitles.rs; }
 plant_popup_keys_go_astray() { sed -i 's/let is_held = self.grab(id, Shared { mouse: true, keys: false })?;/let is_held = self.grab(id, Shared { mouse: true, keys: true })?;/' "$window"; }
 plant_window_stays_too_small() { sed -i 's/fixed.unwrap_or_else(|| now.max(min))/fixed.unwrap_or_else(|| now.max(now))/' "$window"; }
 plant_number_past_its_range() { sed -i 's/number.value = to.clamp(number.least, number.most);/number.value = to.clamp(number.least, number.most.max(9999));/' crates/ui/src/number.rs; }

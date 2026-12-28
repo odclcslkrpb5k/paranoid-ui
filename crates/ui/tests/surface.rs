@@ -238,6 +238,27 @@ fn letters_are_light_with_a_dark_outline_and_nothing_around() {
     assert_eq!(desk.room().letters, []);
 }
 
+/// It was cut off below the lowest line, under every "g" (Capstan, 2026-12-28).
+#[test]
+fn the_outline_goes_all_around_the_lowest_letter() {
+    for size in [Size::new(1834, 1032), Size::new(640, 360), SCREEN] {
+        let mut desk = Desk::new();
+        for (top, bottom) in [(&[][..], &["g"][..]), (&[], &["g", "g"]), (&["g"], &[])] {
+            desk.say(top, bottom);
+            let all = desk.letters(size);
+            let light = desk.seen().into_iter().filter(|(.., p)| p[1] > 100);
+            let light =
+                light.fold(Rect::default(), |all, (x, y, _)| all.union(Rect::new(x, y, 1, 1)));
+            let (left, above) = (light.x() - all.x(), light.y() - all.y());
+            let (right, below) = (all.right() - light.right(), all.bottom() - light.bottom());
+            assert!(left >= 2, "{all:?} {light:?}");
+            for side in [above, right, below] {
+                assert!(side.abs_diff(left) <= 1, "{left} {above} {right} {below} at {size:?}");
+            }
+        }
+    }
+}
+
 #[test]
 fn subtitles_make_room_for_the_controls() {
     let mut desk = Desk::new();

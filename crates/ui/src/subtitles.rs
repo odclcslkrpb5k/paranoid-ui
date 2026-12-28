@@ -36,6 +36,9 @@ const LARGEST: i32 = 200;
 const OF_LETTERS: i32 = 16;
 const THINNEST: i32 = 2;
 
+/// How far the soft rim of the outline goes beyond it.
+const SOFT: i32 = 1;
+
 /// Nearly white, and nearly black: pure ones look as if they were lamps on most screens.
 const LETTERS: Color = Color::rgb(0xf4, 0xf4, 0xf0);
 const DARK: u8 = 0x08;
@@ -150,7 +153,8 @@ impl Subtitles {
         }
         let thick = (self.place.letters() / OF_LETTERS).max(THINNEST);
         let sides = [top, bottom];
-        self.letters = sides.iter().filter_map(|side| draw(side, thick, fonts)).collect();
+        let draw = |side| draw(side, thick, free, fonts);
+        self.letters = sides.iter().map(Vec::as_slice).filter_map(draw).collect();
     }
 }
 
@@ -180,9 +184,13 @@ fn block(layout: Layout, y: i32, end: i32, place: Place) -> Block {
 /// Pixels of blue, green, red and how opaque they are, by which the others are weakened already.
 type Clear = [u8; 4];
 
-/// Draws texts with their outline into one picture. None if there is nothing to be seen, or no memory for it.
-fn draw(blocks: &[Block], thick: i32, fonts: &mut Fonts) -> Option<Letters> {
-    let place = blocks.iter().fold(Rect::default(), |all, block| all.union(block.around));
+/// Draws texts with their outline into one picture, within the free part of the film. None if there is nothing to be seen, or no memory for it.
+fn draw(blocks: &[Block], thick: i32, free: Rect, fonts: &mut Fonts) -> Option<Letters> {
+    let texts = blocks.iter().fold(Rect::default(), |all, block| all.union(block.around));
+    // The lowest line ends where its letters do, and their outline with its soft rim goes on.
+    let rim = thick.saturating_add(SOFT);
+    let place =
+        if texts.is_empty() { texts } else { texts.inset(rim.saturating_neg()).intersect(free) };
     // On black there is only the letters' light, and on white what they cover is missing.
     let mut on = |ground: Color| {
         let mut canvas = Canvas::new(place.size()).ok().filter(|_| !place.is_empty())?;
@@ -423,7 +431,7 @@ impl<M: Clone + 'static> Ui<M> {
     /// above the controls that lie over the film, and move when these come and go.
     ///
     /// The text may be anything. Of more than eight at the top or the bottom the rest is left out, and so is what has no
-    /// room. Letters go from left to right, as everywhere here: Arabic and Hebrew cannot be read.
+    /// room.
     ///
     /// # Errors
     /// When the surface was removed.

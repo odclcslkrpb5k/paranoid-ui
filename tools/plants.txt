@@ -220,6 +220,7 @@ saved_though_never_written|tests|FAIL .*what_is_typed_while_it_is_saved
 saved_for_another_text|tests|FAIL .*what_was_written_meanwhile
 style_of_another_line|tests|FAIL .*a_line_can_look_as_its_number_says
 typing_waits_for_the_screen|tests|FAIL .*what_is_no_film_waits_for_no_refresh
+outline_cut_off_below|tests|FAIL .*the_outline_goes_all_around
 popup_keys_go_astray|tests|FAIL .*a_popup_window_is_typed_in
 window_stays_too_small|tests|FAIL .*a_window_grows_when_its_widgets_need
 number_past_its_range|tests|FAIL .*(arrows_and_keys_step_a_number|no_typing_leads_out)
