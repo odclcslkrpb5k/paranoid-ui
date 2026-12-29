@@ -197,7 +197,7 @@ about it.
 
 ### 4.4 Finding formes
 
-What is installed names a program to be started, so it is a way in (*Mainsheet*). One fixed folder has a small file for each program that can be a forme: which types it
+What is installed names a program to be started, so it is a way in (*Mainsheet*). Built (2026-12-29): [forme.md](forme.md) has the rules. One fixed folder has a small file for each program that can be a forme: which types it
 shows, how it is started, and which kind it is (section 6). It is never looked for in `PATH`. If there are several for a type, the user's default application decides
 (*Quoin*). The host finds out the type itself, from the first bytes; for text, such as Markdown, only the name can tell.
 

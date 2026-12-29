@@ -60,10 +60,14 @@ impl Beside {
         let how = ResolveFlags::BENEATH | ResolveFlags::NO_SYMLINKS | ResolveFlags::NO_MAGICLINKS;
         let file = rustix::fs::openat2(&*self.folder, path, flags, Mode::empty(), how).ok()?;
         let file = std::fs::File::from(file);
-        if !file.metadata().ok()?.is_file() {
+        let limit = u64::try_from(most).ok()?;
+        let about = file.metadata().ok()?;
+        // One that is too long is not read at all: a forme could ask for it again and again, and keep the disk busy.
+        if !about.is_file() || about.len() > limit {
             return None;
         }
-        let limit = u64::try_from(most).ok()?.saturating_add(1);
+        // It may grow meanwhile.
+        let limit = limit.saturating_add(1);
         let mut bytes = Vec::new();
         file.take(limit).read_to_end(&mut bytes).ok()?;
         // By what was read, and not by another look at the file.

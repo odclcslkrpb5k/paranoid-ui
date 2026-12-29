@@ -51,7 +51,7 @@ impl Desk {
             fonts: 0,
             stop: Arc::default(),
         });
-        chase.program = Some(Program { name: "Forme".into(), path: "/none".into() });
+        chase.program = Some(Program::new("Forme", "/none"));
         chase.file = Some(Shown {
             name: "a".into(),
             media: String::new(),

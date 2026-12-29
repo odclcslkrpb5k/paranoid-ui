@@ -93,12 +93,22 @@ impl Formes {
     }
 }
 
-/// A program that can be a forme: what an entry in the folder of formes says.
+/// A program that can be a forme. `AllInstalled` has those that are installed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Program {
     /// What the user knows it by. It stands above its menus.
     pub name: String,
     pub path: PathBuf,
+    /// The root of the system in which it is installed. Then it is checked again before each start.
+    pub(crate) installed: Option<PathBuf>,
+}
+
+impl Program {
+    /// One that the user or the developer names, and that nobody checks.
+    #[must_use]
+    pub fn new(name: impl Into<String>, path: impl Into<PathBuf>) -> Self {
+        Self { name: name.into(), path: path.into(), installed: None }
+    }
 }
 
 /// A file to show.
@@ -346,7 +356,7 @@ fn plain(text: &str) -> String {
 }
 
 /// The same for what is shown in one line.
-fn line(text: &str) -> String {
+pub(crate) fn line(text: &str) -> String {
     plain(text).replace('\n', "\u{fffd}")
 }
 
@@ -639,7 +649,7 @@ impl<M: Send + 'static> Chase<M> {
         self.number = self.number.saturating_add(1);
         self.finder.set_current(self.number);
         let start = Start {
-            program: program.path.clone(),
+            program: program.clone(),
             fonts: Arc::clone(&formes.fonts),
             picture: formes.picture,
             heap: HEAP,

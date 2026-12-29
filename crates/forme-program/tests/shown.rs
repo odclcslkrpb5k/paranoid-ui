@@ -71,7 +71,7 @@ impl Desk {
         ui.focus(chase).unwrap();
         ui.layout(ROOM);
         let formes = Formes::new(&[font()], ROOM).unwrap();
-        let program = Program { name: "Plain".into(), path: path.as_ref().to_owned() };
+        let program = Program::new("Plain", path.as_ref());
         Self { ui, chase, news, formes, program, told: Vec::new() }
     }
 
@@ -384,4 +384,23 @@ fn a_view_that_is_closed_ends_its_process_at_once() {
         std::thread::sleep(Duration::from_millis(10));
     }
     std::fs::remove_dir_all(&folder).unwrap();
+}
+
+/// Installed ones are started by a descriptor, and `10` in a list of processes tells nobody what it is.
+#[test]
+fn it_has_its_own_name_in_a_list_of_processes() {
+    use std::os::unix::process::CommandExt as _;
+    let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_plain"));
+    // Without all that a host gives it ends at once, and what is left of it keeps the name until somebody asks how it ended.
+    let null = std::process::Stdio::null;
+    command.arg0("/some/where/viewer").stdin(null()).stdout(null()).stderr(null());
+    let mut child = command.spawn().unwrap();
+    let read = |name| std::fs::read_to_string(format!("/proc/{}/{name}", child.id())).unwrap();
+    let begun = Instant::now();
+    while !read("stat").contains(") Z ") {
+        assert!(begun.elapsed() < Duration::from_secs(20), "it waits");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(read("comm"), "viewer\n");
+    assert!(!child.wait().unwrap().success());
 }

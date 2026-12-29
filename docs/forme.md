@@ -282,11 +282,31 @@ screen readers, printing, finding from the host's box. Each is a new kind of mes
 
 ## Finding formes
 
-*Quoin's* proposal, to be agreed: `~/.local/share/paranoid/formes/`, and `/usr/share/paranoid/formes/` for packages, with the user's own first. One small file for each program, named by its application's id, with the program's absolute path and the types that it shows.
+An installer leaves one small file for each program, in `~/.local/share/paranoid/formes/`, or for packages in `/usr/share/paranoid/formes/` (*Quoin's* proposal). Its name is the
+application's id with `.forme`, such as `org.example.Viewer.forme`:
 
-- These two folders are fixed, and no variable of the environment changes them.
-- An entry, and the program, counts only if it is a plain file of the user's or root's that nobody else may write to, and the same holds for every folder above it, or it could be exchanged (*Mainsheet*). If its program is gone it is passed over without a word.
-- An installer writes one only for the usual place. A build for trying out writes none, or two programs would claim one type.
+```text
+paranoid-forme 1
+name=Viewer
+program=/home/me/.local/bin/viewer-forme
+type=text/markdown
+type=text/plain
+```
+
+- `name` and `program` stand there once, `type` once or more. The path is absolute, and there are never arguments. An empty line and one that begins with `#` say nothing. Anything
+  else, and a name with signs that nobody sees, refuses the entry.
+- The two folders are fixed, and no variable of the environment changes them. Not even `HOME`: the home folder is the one that `/etc/passwd` has. A user who is not in that file, but in
+  one on a network, has only the formes of packages.
+- An entry, its program, every folder above them and every link on the way must belong to the user or root, and nobody else may write to them, or it could be exchanged (*Mainsheet*).
+  The one exception: the user's own group may write, if it has the user's name, nobody else is in it, and the file has no list of further people. Ubuntu makes all new files so. All that is judged by
+  `/etc/passwd` and `/etc/group`: somebody whom only a directory on a network puts in that group is not seen. Whoever has such a directory installs to `/usr/share`.
+- An entry whose program is gone is passed over without a word. What else does not count is told to the host with its reason, and with the folder, link or file that is at fault, for a log.
+- A program is checked again before each start, as much may have changed since the host began. It is started by the descriptor that was checked, so it can be no script.
+- The user's own come first, and replace those of packages with the same id. If several show one type, the host takes the one whose id the desktop has as the usual program for it, or else
+  the first.
+- An installer writes an entry only for the usual place. A build for trying out writes none, or two programs would claim one type. It writes to a name with a dot in front, and renames that.
+
+`AllInstalled::read` of `paranoid-ui-chase` does all this. The host finds a file's type itself.
 
 ## Questions
 

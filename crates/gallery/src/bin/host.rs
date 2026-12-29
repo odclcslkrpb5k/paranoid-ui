@@ -1,4 +1,4 @@
-//! Shows a file by a program that is a forme: `host FORME FILE`. The title, the status and the link under the mouse are
+//! Shows a file by a program that is a forme: `host FORME FILE`, or `host FILE` by the first one that is installed for text. The title, the status and the link under the mouse are
 //! this program's; the page is the forme's, which runs locked in, in a process of its own. `plain` of `paranoid-ui-forme-program` is
 //! one for text.
 //!
@@ -10,7 +10,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use paranoid_ui::{App, Id, Label, Options, Program, Size, UiError, Window, WindowId, run};
-use paranoid_ui_chase::{Beside, Chase, ChaseNews, Formes, Program as Forme, Shown, Told, server};
+use paranoid_ui_chase::{
+    AllInstalled, Beside, Chase, ChaseNews, Formes, Program as Forme, Shown, Told, server,
+};
 use paranoid_ui_document::{Document, News, Watch};
 
 /// The most bytes of a file.
@@ -128,7 +130,7 @@ impl App for Host {
     }
 }
 
-fn start(program: &mut Program<Message>, forme: PathBuf, path: PathBuf) -> Result<Host, UiError> {
+fn start(program: &mut Program<Message>, forme: Forme, path: PathBuf) -> Result<Host, UiError> {
     let contents = Arc::new(std::fs::read(&path).unwrap_or_default());
     let (news, saved, ready) = (program.proxy(), program.proxy(), program.proxy());
     let window = Window::new("Host").size(Size::new(700, 500));
@@ -149,21 +151,36 @@ fn start(program: &mut Program<Message>, forme: PathBuf, path: PathBuf) -> Resul
     let tell = move |news| drop(saved.send(Message::Saved(Arc::new(news))));
     let document = Document::open(&path, MOST).ok().map(|(document, _)| document);
     let watch = document.and_then(|document| document.watch(tell).ok());
-    let name = forme.file_name().unwrap_or_default().to_string_lossy().into_owned();
-    let forme = Forme { name, path: forme };
     let beside = Beside::new(&path, None).ok();
     Ok(Host { window, chase, status, forme, path, contents, beside, _watch: watch })
 }
 
+#[expect(clippy::print_stderr, reason = "a program says how it is used")]
+fn say(text: &str) -> ExitCode {
+    eprintln!("{text}");
+    ExitCode::FAILURE
+}
+
+/// The first that is installed for text. Says which do not count.
+fn installed() -> Option<Forme> {
+    let all = AllInstalled::read();
+    for (path, why) in &all.refused {
+        say(&format!("{}: {why:?}", path.display()));
+    }
+    all.for_media("text/plain").next().map(|forme| forme.program.clone())
+}
+
 fn main() -> ExitCode {
     let mut arguments = std::env::args_os().skip(1).map(PathBuf::from);
-    let (Some(forme), Some(path)) = (arguments.next(), arguments.next()) else {
-        #[expect(clippy::print_stderr, reason = "a program says how it is used")]
-        {
-            eprintln!("host FORME FILE");
+    let (forme, path) = match (arguments.next(), arguments.next()) {
+        (Some(forme), Some(path)) => {
+            let name = forme.file_name().unwrap_or_default().to_string_lossy().into_owned();
+            (Some(Forme::new(name, forme)), path)
         }
-        return ExitCode::FAILURE;
+        (Some(path), None) => (installed(), path),
+        (None, _) => return say("host FORME FILE, or host FILE"),
     };
+    let Some(forme) = forme else { return say("No forme for text is installed") };
     let path = std::path::absolute(&path).unwrap_or(path);
     match run(Options::new("paranoid-ui-host"), |program| start(program, forme, path)) {
         Ok(()) => ExitCode::SUCCESS,

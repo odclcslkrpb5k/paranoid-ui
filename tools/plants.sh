@@ -295,6 +295,13 @@ plant_host_reads_without_end() { sed -i 's/find(allowance.left())/find(allowance
 plant_login_name_looks_like_a_server() { sed -i 's/server.rsplit(.@.).next()/server.split(\x27@\x27).next()/' crates/chase/src/chase.rs; }
 plant_state_gone_to_is_of_today() { sed -i 's/self.wants.is_late |= !self.states.iter().any(|said| said == state);/self.wants.is_late |= self.states.iter().any(|said| said == state);/' crates/chase/src/chase.rs; }
 plant_marking_text_opens_a_link() { sed -i 's/filter(|_| !is_right \&\& far <= STILL)/filter(|_| !is_right || far <= STILL)/' crates/chase/src/chase.rs; }
+plant_a_strangers_forme_counts() { sed -i 's/stat.st_uid != 0 \&\& stat.st_uid != self.user {/stat.st_uid != 0 \&\& stat.st_uid == self.user {/' crates/chase/src/installed.rs; }
+plant_a_forme_that_others_can_write() { sed -i 's/mode.contains(Mode::WOTH) ||/mode.is_empty() ||/' crates/chase/src/installed.rs; }
+plant_group_of_two_may_write() { sed -i 's/|all| all.is_empty() || all == name/|all| !all.is_empty() || all == name/' crates/chase/src/installed.rs; }
+plant_start_by_the_path() { sed -i 's/Command::new(format!("\/proc\/self\/fd\/{}", checked.as_raw_fd()))/Command::new(\&program.path)/' crates/chase/src/installed.rs; }
+plant_called_by_a_number() { sed -i 's/args_os().next().map/args_os().nth(1).map/' crates/forme-program/src/serve.rs; }
+plant_link_leads_out_of_the_check() { sed -i 's/Some(Component::RootDir) => way.truncate(1),/Some(Component::RootDir) => way.truncate(2),/' crates/chase/src/installed.rs; }
+plant_entry_with_arguments() { sed -i 's/^            _ => false,/            _ => true,/' crates/chase/src/installed.rs; }
 plant_popup_keys_go_astray() { sed -i 's/let is_held = self.grab(id, Shared { mouse: true, keys: false })?;/let is_held = self.grab(id, Shared { mouse: true, keys: true })?;/' "$window"; }
 plant_window_stays_too_small() { sed -i 's/fixed.unwrap_or_else(|| now.max(min))/fixed.unwrap_or_else(|| now.max(now))/' "$window"; }
 plant_number_past_its_range() { sed -i 's/number.value = to.clamp(number.least, number.most);/number.value = to.clamp(number.least, number.most.max(9999));/' crates/ui/src/number.rs; }

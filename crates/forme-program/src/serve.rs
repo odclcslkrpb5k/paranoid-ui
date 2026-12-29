@@ -1,6 +1,7 @@
 //! The program around a stage: the lock, and the line to the host.
 
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 
 use paranoid_sandbox::confined::{self, Breach, Confined};
 use paranoid_sandbox::{Arena, sys};
@@ -16,7 +17,18 @@ pub fn start<P: Page>(arena: &'static Arena) -> ! {
     // counts 60,000 words is what holds this.
     let keys: HashMap<u8, u8> = HashMap::new();
     drop(std::hint::black_box(keys));
+    name_it();
     confined::start(arena, serve::<P>)
+}
+
+/// Takes the program's own name for lists of processes. An installed one is started by the number of a descriptor, and would be
+/// called by that.
+fn name_it() {
+    let own = std::env::args_os().next().map(PathBuf::from);
+    if let Some(name) = own.as_deref().and_then(Path::file_name) {
+        // Without it nothing is wrong but the name.
+        drop(std::fs::write("/proc/self/comm", name.as_encoded_bytes()));
+    }
 }
 
 fn serve<P: Page>(confined: &mut Confined) -> Result<(), Breach> {

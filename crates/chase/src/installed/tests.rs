@@ -1,0 +1,308 @@
+use std::fs;
+use std::os::unix::fs::{PermissionsExt as _, chown, symlink};
+
+use super::*;
+
+const GOOD: &str = "paranoid-forme 1\nname=Viewer\nprogram=/opt/viewer\ntype=text/markdown\n";
+const HERE: &str = "home/me/.local/share/paranoid/formes";
+const THERE: &str = "usr/share/paranoid/formes";
+/// A group of a number that no system uses for its own.
+const GROUP: u32 = 54321;
+
+/// A small system in a folder, with a user and a program.
+struct System(PathBuf);
+
+impl System {
+    fn new(name: &str) -> Self {
+        let root = std::env::temp_dir().join(format!("paranoid-{name}-{}", std::process::id()));
+        let system = Self(root);
+        for folder in [HERE, THERE, "opt", "etc"] {
+            fs::create_dir_all(system.0.join(folder)).unwrap();
+        }
+        // Whatever umask this runs with.
+        let mut all = vec![system.0.clone()];
+        while let Some(folder) = all.pop() {
+            fs::set_permissions(&folder, fs::Permissions::from_mode(0o755)).unwrap();
+            all.extend(fs::read_dir(&folder).unwrap().map(|entry| entry.unwrap().path()));
+        }
+        system.write(
+            "etc/passwd",
+            &format!("other:x:4:4::/:\nme:x:{}:{GROUP}:Me:/home/me:/bin/sh\n", user()),
+        );
+        system.write("etc/group", &format!("me:x:{GROUP}:\n"));
+        system.write("opt/viewer", "");
+        system.allow("opt/viewer", 0o755);
+        system
+    }
+
+    fn write(&self, name: &str, text: &str) {
+        fs::write(self.0.join(name), text).unwrap();
+        self.allow(name, 0o644);
+    }
+
+    fn allow(&self, name: &str, mode: u32) {
+        fs::set_permissions(self.0.join(name), fs::Permissions::from_mode(mode)).unwrap();
+    }
+
+    fn read(&self) -> AllInstalled {
+        AllInstalled::below(&self.0, user())
+    }
+
+    /// The ids of what counts, and why the rest does not.
+    fn says(&self) -> (Vec<String>, Vec<Refused>) {
+        let all = self.read();
+        let ids = all.formes.into_iter().map(|forme| forme.id).collect();
+        (ids, all.refused.into_iter().map(|refused| refused.1).collect())
+    }
+}
+
+impl Drop for System {
+    fn drop(&mut self) {
+        drop(fs::remove_dir_all(&self.0));
+    }
+}
+
+fn user() -> u32 {
+    rustix::process::geteuid().as_raw()
+}
+
+fn one(id: &str) -> (Vec<String>, Vec<Refused>) {
+    (vec![id.to_owned()], vec![])
+}
+
+fn writable(path: &str) -> (Vec<String>, Vec<Refused>) {
+    refused(Refused::Writable(Path::new("/").join(path)))
+}
+
+fn refused(why: Refused) -> (Vec<String>, Vec<Refused>) {
+    (vec![], vec![why])
+}
+
+#[test]
+fn the_users_own_come_first_and_replace_those_of_packages() {
+    let system = System::new("both");
+    assert_eq!(system.read(), AllInstalled::default());
+    let other = GOOD.replace("Viewer", "Packaged").replace("text/markdown", "image/png");
+    system.write(&format!("{THERE}/org.a.forme"), &other);
+    system.write(&format!("{THERE}/org.b.forme"), &format!("{other}type=text/markdown\n"));
+    system.write(&format!("{HERE}/org.b.forme"), GOOD);
+    system.write(&format!("{HERE}/org.c.forme"), GOOD);
+    // These are no entries.
+    system.write(&format!("{HERE}/.org.d.forme"), GOOD);
+    system.write(&format!("{HERE}/org.e.forme~"), GOOD);
+    let all = system.read();
+    let ids = |media: &str| all.for_media(media).map(|forme| forme.id.clone()).collect::<Vec<_>>();
+    assert_eq!(
+        (ids("text/markdown"), ids("image/png")),
+        (vec!["org.b".into(), "org.c".into()], vec!["org.a".into()])
+    );
+    assert_eq!(all.refused, []);
+    let program = &all.formes[0].program;
+    assert_eq!(
+        (program.name.as_str(), program.path.as_path()),
+        ("Viewer", Path::new("/opt/viewer"))
+    );
+    // It will be checked before each start.
+    assert_eq!(program.installed.as_ref(), Some(&system.0));
+}
+
+#[test]
+fn what_somebody_else_may_write_to_does_not_count() {
+    let system = System::new("writable");
+    let entry = format!("{HERE}/org.a.forme");
+    system.write(&entry, GOOD);
+    assert_eq!(system.says(), one("org.a"));
+    // The entry, its program, and every folder above them.
+    for (name, mode) in [
+        (entry.as_str(), 0o644),
+        ("opt/viewer", 0o755),
+        ("opt", 0o755),
+        (HERE, 0o755),
+        ("home/me/.local", 0o755),
+        ("home/me", 0o755),
+        ("home", 0o755),
+    ] {
+        for more in [0o002, 0o020] {
+            system.allow(name, mode | more);
+            assert_eq!(system.says(), writable(name), "{name} {more:o}");
+        }
+        system.allow(name, mode);
+    }
+    // Of the system's own root as well. Then not even the users are believed.
+    system.allow("", 0o777);
+    assert_eq!(system.says(), writable(""));
+    system.allow("", 0o755);
+    assert_eq!(system.says(), one("org.a"));
+}
+
+#[test]
+fn what_belongs_to_somebody_else_does_not_count() {
+    let system = System::new("stranger");
+    let entry = format!("{THERE}/org.a.forme");
+    system.write(&entry, GOOD);
+    if user() == 0 {
+        for name in [entry.as_str(), "opt/viewer", "opt", "usr"] {
+            chown(system.0.join(name), Some(4), None).unwrap();
+            assert_eq!(
+                system.says(),
+                refused(Refused::Stranger(Path::new("/").join(name))),
+                "{name}"
+            );
+            chown(system.0.join(name), Some(0), None).unwrap();
+        }
+        assert_eq!(system.says(), one("org.a"));
+    } else {
+        // All of it is somebody else's for another user.
+        let all = AllInstalled::below(&system.0, user() + 1);
+        assert_eq!(all.refused, [(Path::new("/").join(THERE), Refused::Stranger("/".into()))]);
+        assert_eq!(all.formes, []);
+    }
+}
+
+/// Some systems give each user a group, which may write to all that the user makes.
+#[test]
+fn the_group_may_write_only_if_the_user_is_alone_in_it() {
+    let system = System::new("group");
+    let entry = format!("{HERE}/org.a.forme");
+    system.write(&entry, GOOD);
+    system.allow(&entry, 0o664);
+    let group = fs::metadata(system.0.join(&entry)).unwrap();
+    let group = std::os::unix::fs::MetadataExt::gid(&group);
+    let me = |group: u32| format!("me:x:{}:{group}:Me:/home/me:/bin/sh\n", user());
+    let users = [
+        me(group),
+        format!("{}other:x:4:{group}::/:\n", me(group)),
+        me(group + 1),
+        me(group) + &me(group + 1).replace("me:", "you:"),
+        format!("{}me:x:4:4::/:\n", me(group)),
+        me(group).replace(":/bin/sh", ""),
+    ];
+    let groups = |name: &str, all: &str| format!("{name}:x:{group}:{all}\n");
+    for (users, groups, is_alone) in [
+        (&users[0], groups("me", ""), true),
+        (&users[0], groups("me", "me"), true),
+        (&users[0], groups("me", "me,other"), false),
+        (&users[0], groups("me", "other"), false),
+        (&users[0], groups("staff", ""), false),
+        (&users[0], String::new(), false),
+        (&users[1], groups("me", ""), false),
+        (&users[2], groups("me", ""), false),
+        // Something twice, or cut.
+        (&users[3], groups("me", ""), false),
+        (&users[4], groups("me", ""), false),
+        (&users[5], groups("me", ""), false),
+        (&users[0], groups("me", "") + &groups("me", "other"), false),
+        (&users[0], groups("me", "") + &groups("other", ""), false),
+        (&users[0], format!("{}me:x:{}:\n", groups("me", ""), group + 1), false),
+        (&users[0], format!("me:x:{group}"), false),
+    ] {
+        system.write("etc/passwd", users);
+        system.write("etc/group", &groups);
+        let wanted = if is_alone { one("org.a") } else { writable(&entry) };
+        assert_eq!(system.says(), wanted, "{users}{groups}");
+    }
+}
+
+#[test]
+fn links_are_followed_and_checked() {
+    let system = System::new("links");
+    system.write(&format!("{HERE}/org.a.forme"), &GOOD.replace("/opt/viewer", "/usr/lib/viewer"));
+    fs::create_dir(system.0.join("usr/lib")).unwrap();
+    system.allow("usr/lib", 0o755);
+    // From this system's root on, and never out of it.
+    symlink("/usr/lib/again", system.0.join("usr/lib/viewer")).unwrap();
+    symlink("../../opt/./viewer", system.0.join("usr/lib/again")).unwrap();
+    symlink("/home", system.0.join("houses")).unwrap();
+    system.write("etc/passwd", &format!("me:x:{}:{GROUP}:Me:/houses/me:/bin/sh\n", user()));
+    assert_eq!(system.says(), one("org.a"));
+    // Somebody could exchange the link.
+    system.allow("usr/lib", 0o777);
+    assert_eq!(system.says(), writable("usr/lib"));
+    system.allow("usr/lib", 0o755);
+    // Or what it leads to.
+    system.allow("opt", 0o777);
+    assert_eq!(system.says(), writable("opt"));
+    system.allow("opt", 0o755);
+    fs::remove_file(system.0.join("usr/lib/viewer")).unwrap();
+    symlink("viewer", system.0.join("usr/lib/viewer")).unwrap();
+    assert_eq!(system.says(), refused(Refused::Unreadable));
+}
+
+#[test]
+fn a_program_that_is_gone_is_passed_over_and_one_that_is_none_is_refused() {
+    let system = System::new("program");
+    system.write(&format!("{HERE}/org.a.forme"), GOOD);
+    system.allow("opt/viewer", 0o644);
+    assert_eq!(system.says(), refused(Refused::NoProgram));
+    fs::remove_file(system.0.join("opt/viewer")).unwrap();
+    assert_eq!(system.says(), (vec![], vec![]));
+    fs::create_dir(system.0.join("opt/viewer")).unwrap();
+    system.allow("opt/viewer", 0o755);
+    assert_eq!(system.says(), refused(Refused::NoProgram));
+    // An entry that is a folder, or too long, or has no id for a name.
+    fs::remove_file(system.0.join(HERE).join("org.a.forme")).unwrap();
+    fs::create_dir(system.0.join(HERE).join("a.forme")).unwrap();
+    system.allow(&format!("{HERE}/a.forme"), 0o755);
+    system.write(&format!("{HERE}/b.forme"), &format!("{GOOD}#{}", " ".repeat(MOST)));
+    system.write(&format!("{HERE}/c d.forme"), GOOD);
+    assert_eq!(system.says(), (vec![], vec![Refused::NoProgram, Refused::TooMuch, Refused::Name]));
+}
+
+#[test]
+fn an_entry_has_nothing_that_is_not_known() {
+    let read = |text: &str| parse(text.as_bytes(), "a".to_owned());
+    let all = "paranoid-forme 1\n# Made by hand\n\ntype=image/svg+xml\nname=A = b\nprogram=/a b\ntype=text/x-c";
+    let good = read(all).unwrap();
+    assert_eq!(good.media, ["image/svg+xml", "text/x-c"]);
+    assert_eq!(good.program, Program::new("A = b", "/a b"));
+    for (text, wrong) in [
+        ("", 1),
+        ("paranoid-forme 2\n", 1),
+        ("paranoid-forme 1\n", 2),
+        ("paranoid-forme 1\nname=A\nprogram=/a\n", 4),
+        ("paranoid-forme 1\nname=A\ntype=a/b\n", 4),
+        ("paranoid-forme 1\nprogram=/a\ntype=a/b\n", 4),
+        ("paranoid-forme 1\nname=A\nname=B\n", 3),
+        ("paranoid-forme 1\nname=\n", 2),
+        ("paranoid-forme 1\nname=gpj.\u{202e}A\n", 2),
+        ("paranoid-forme 1\nprogram=viewer\n", 2),
+        ("paranoid-forme 1\nprogram=/a\nprogram=/b\n", 3),
+        ("paranoid-forme 1\ntype=image/*\n", 2),
+        ("paranoid-forme 1\ntype=Text/plain\n", 2),
+        ("paranoid-forme 1\ntype=text\n", 2),
+        ("paranoid-forme 1\narguments=--all\n", 2),
+        ("paranoid-forme 1\nname\n", 2),
+    ] {
+        assert_eq!(read(text), Err(wrong), "{text}");
+    }
+    assert_eq!(parse(b"paranoid-forme 1\nname=\xff\n", "a".to_owned()), Err(1));
+}
+
+/// It is checked anew, and what runs is what was checked, whatever lies at its path by then.
+#[test]
+fn what_is_started_was_checked_just_before() {
+    let system = System::new("start");
+    system.write(&format!("{HERE}/org.a.forme"), GOOD);
+    // This very program, which can list its tests.
+    fs::copy(std::env::current_exe().unwrap(), system.0.join("opt/viewer")).unwrap();
+    system.allow("opt/viewer", 0o755);
+    let program = system.read().formes.remove(0).program;
+    let (mut ready, checked) = command(&program).unwrap();
+    assert!(checked.unwrap().as_raw_fd() >= 10);
+    // That one is closed again, so nothing starts.
+    assert!(ready.arg("--list").output().is_err());
+    let (mut ready, _checked) = command(&program).unwrap();
+    fs::remove_file(system.0.join("opt/viewer")).unwrap();
+    system.write("opt/viewer", "another");
+    let said = ready.arg("--list").output().unwrap();
+    assert!(String::from_utf8_lossy(&said.stdout).contains("what_is_started_was_checked"));
+    system.allow("opt/viewer", 0o755);
+    system.allow("opt", 0o777);
+    let why = command(&program).unwrap_err();
+    assert_eq!(
+        (why.kind(), why.to_string()),
+        (io::ErrorKind::PermissionDenied, "Writable(\"/opt\")".into())
+    );
+    // One that somebody names is started as it is.
+    assert_eq!(command(&Program::new("", "/a")).unwrap().0.get_program(), "/a");
+}
