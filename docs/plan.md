@@ -157,7 +157,9 @@ In this order (owner, 2026-12-27; Chase put next on 2026-12-28). What a project 
 7. ~~A crate for documents beside the toolkit's: opening, encodings, saving in one step, watching and recovery.~~ Done (2026-12-28):
    [document.md](document.md).
 
-Not in it, and missing: an accessibility interface, which nobody has asked for and which gets harder to add with each widget.
+**Nothing new after that until the projects use what there is** (owner, 2026-12-29). What they report or miss is done at once.
+
+Not in it, and missing: an accessibility interface, which nobody has asked for and which gets harder to add with each widget. It waits as well.
 
 ## WebAssembly, a stretch goal
 
