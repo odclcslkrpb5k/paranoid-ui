@@ -21,7 +21,7 @@ fast, accurate.
   be a parser to defend, and nobody has asked for one.
 - **Input that another program made up is ignored.** X11 marks events sent with `SendEvent`. XTEST
   cannot be told from a real device; a program that can use it owns the session anyway.
-- **Images come through paranoid-codecs** (owner, 2026-12-22). It has PNG, JPEG, GIF and SVG. A format it
+- **Images come through paranoid-codecs** (owner, 2026-12-22). It has PNG, JPEG, GIF, WebP and SVG. A format it
   lacks is built there before anything here reads it. Icon themes are the first test: PNG icons
   first, with a small built-in set where a theme has none; the SVG codec later (owner, 2026-12-22).
 - **Fonts are remembered, and always checked.** Asking fontconfig takes a process, and 15 to 45 ms before

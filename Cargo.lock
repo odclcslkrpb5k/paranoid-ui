@@ -257,6 +257,7 @@ dependencies = [
  "paranoid-png",
  "paranoid-svg",
  "paranoid-ui-base",
+ "paranoid-webp",
  "proptest",
 ]
 

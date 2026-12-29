@@ -32,6 +32,8 @@ pub enum Format {
     Jpeg,
     /// The first image of an animation.
     Gif,
+    /// The first image of an animation.
+    Webp,
     Svg,
 }
 
@@ -73,6 +75,13 @@ impl<'a> ImageFile<'a> {
             let info = Frames::new(bytes, gif_limits()).map_err(ImageError::Gif)?;
             let info = info.info();
             (Format::Gif, size_of(info.width.into(), info.height.into()))
+        } else if is_webp(bytes) {
+            let info = paranoid_webp::probe(bytes, webp_limits()).map_err(ImageError::Webp)?;
+            // Some programs write it as in a JPEG, with its name in front.
+            let exif = info.exif.as_deref();
+            let exif = exif.map(|exif| exif.strip_prefix(b"Exif\0\0").unwrap_or(exif));
+            turn = exif.map_or(Turn::NONE, Turn::of_exif);
+            (Format::Webp, turn.size(size_of(info.width, info.height)))
         } else {
             let known = paranoid_svg::probe(bytes, svg_limits(), &mut 0);
             let info = known.map_err(|why| {
@@ -133,6 +142,12 @@ impl<'a> ImageFile<'a> {
             }
             Format::Jpeg => self.read_jpeg(size),
             Format::Gif => self.read_gif(size),
+            Format::Webp => {
+                let read = paranoid_webp::decode(self.bytes, webp_limits());
+                let read = read.map_err(ImageError::Webp)?;
+                let image = image_of(&read.raster)?.shrunk(self.turn.size(size));
+                Ok(ReadImage { image: self.turn.apply(image), is_whole: read.complete })
+            }
             Format::Svg => self.read_svg(size, fonts),
         }
     }
@@ -199,6 +214,11 @@ impl<'a> ImageFile<'a> {
     }
 }
 
+/// One among many things that a RIFF file can be.
+fn is_webp(bytes: &[u8]) -> bool {
+    bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP")
+}
+
 fn long(side: i32) -> u32 {
     u32::try_from(side).unwrap_or(1).max(1)
 }
@@ -233,6 +253,10 @@ const fn jpeg_limits() -> paranoid_jpeg::Limits {
 
 const fn gif_limits() -> paranoid_gif::Limits {
     paranoid_gif::Limits { max_side: MAX_SIDE, max_pixels: MAX_PIXELS, max_work: MAX_WORK }
+}
+
+const fn webp_limits() -> paranoid_webp::Limits {
+    paranoid_webp::Limits { max_side: MAX_SIDE, max_pixels: MAX_PIXELS, max_work: MAX_WORK }
 }
 
 fn svg_limits() -> paranoid_svg::Limits {

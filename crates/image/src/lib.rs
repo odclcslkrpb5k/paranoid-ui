@@ -1,4 +1,4 @@
-//! Turns image files into images a canvas can draw: PNG, JPEG, GIF and SVG. The decoding is all
+//! Turns image files into images a canvas can draw: PNG, JPEG, GIF, WebP and SVG. The decoding is all
 //! paranoid-codecs': this crate finds out what a file is, chooses the limits, and puts the samples in
 //! order.
 
@@ -30,6 +30,7 @@ pub enum ImageError {
     Png(paranoid_png::Error),
     Jpeg(paranoid_jpeg::Error),
     Gif(paranoid_gif::Error),
+    Webp(paranoid_webp::Error),
     Svg(paranoid_svg::Error),
     /// The file has no picture in it.
     Empty,
@@ -40,10 +41,11 @@ pub enum ImageError {
 impl fmt::Display for ImageError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Unknown => f.write_str("this is no PNG, JPEG, GIF or SVG"),
+            Self::Unknown => f.write_str("this is no PNG, JPEG, GIF, WebP or SVG"),
             Self::Png(why) => write!(f, "cannot read the PNG: {why}"),
             Self::Jpeg(why) => write!(f, "cannot read the JPEG: {why}"),
             Self::Gif(why) => write!(f, "cannot read the GIF: {why}"),
+            Self::Webp(why) => write!(f, "cannot read the WebP: {why}"),
             Self::Svg(why) => write!(f, "cannot read the SVG: {why}"),
             Self::Empty => f.write_str("there is no picture in the file"),
             Self::Samples => f.write_str("the image has an unknown kind of sample"),

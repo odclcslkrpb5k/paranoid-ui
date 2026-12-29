@@ -14,6 +14,8 @@ const RGBA: &[u8] = fixture!("rgba.png");
 const TURNED: &[u8] = fixture!("turned.jpg");
 const CYAN: &[u8] = fixture!("cyan.jpg");
 const PART: &[u8] = fixture!("part.gif");
+const TURNED_WEBP: &[u8] = fixture!("turned.webp");
+const MOVING: &[u8] = fixture!("moving.webp");
 const BADGE: &[u8] = fixture!("badge.svg");
 
 /// Room for any of them.
@@ -45,12 +47,14 @@ fn what_a_file_is_and_how_large_is_known_before_it_is_read() {
     assert_eq!(known(RGBA), (Format::Png, Size::new(2, 2)));
     assert_eq!(known(TURNED), (Format::Jpeg, Size::new(48, 64)), "it is stored on its side");
     assert_eq!(known(PART), (Format::Gif, Size::new(20, 10)));
+    assert_eq!(known(TURNED_WEBP), (Format::Webp, Size::new(48, 64)), "on its side as well");
+    assert_eq!(known(MOVING), (Format::Webp, Size::new(6, 4)));
     assert_eq!(known(BADGE), (Format::Svg, Size::new(90, 20)));
-    for other in [&b""[..], b"plain text", b"RIFF\0\0\0\0WEBP", b"BM", b"<html></html>"] {
+    for other in [&b""[..], b"plain text", b"RIFF\0\0\0\0WAVE", b"BM", b"<html></html>"] {
         assert!(matches!(ImageFile::new(other), Err(ImageError::Unknown)), "{other:?}");
     }
     // The first bytes of one, and nothing after them.
-    for cut in [&b"\x89PNG"[..], b"\xff\xd8\xff", b"GIF89a"] {
+    for cut in [&b"\x89PNG"[..], b"\xff\xd8\xff", b"GIF89a", b"RIFF\0\0\0\0WEBP"] {
         assert!(ImageFile::new(cut).is_err_and(|why| !matches!(why, ImageError::Unknown)));
     }
 }
@@ -59,8 +63,10 @@ fn what_a_file_is_and_how_large_is_known_before_it_is_read() {
 fn a_photograph_is_upright_and_as_large_as_asked() {
     // Stored: red and green above blue and yellow. Turned to the right that is this.
     let corners = [[30, 30, 220], [220, 30, 30], [230, 210, 40], [30, 180, 30]];
-    for room in [ROOMY, Size::new(24, 99), Size::new(99, 8)] {
-        let read = read(TURNED, room);
+    let rooms = [ROOMY, Size::new(24, 99), Size::new(99, 8)];
+    for (file, room) in [TURNED, TURNED_WEBP].iter().flat_map(|file| rooms.map(|room| (file, room)))
+    {
+        let read = read(file, room);
         assert!(read.is_whole);
         let (w, h) = (read.image.size().w(), read.image.size().h());
         let expected = [(48, 64), (24, 32), (6, 8)];
@@ -90,6 +96,15 @@ fn an_image_on_a_part_of_the_screen_stays_there() {
         .collect();
     assert_eq!(inked, [(6, 3), (7, 3), (8, 3), (9, 3), (6, 4), (7, 4), (8, 4), (9, 4)]);
     assert_eq!(pixel(&read.image, 0, 0), [0; 4]);
+}
+
+#[test]
+fn an_animation_shows_its_first_image() {
+    let read = read(MOVING, ROOMY);
+    assert_eq!((read.image.size(), read.is_whole), (Size::new(6, 4), true));
+    assert_eq!(pixel(&read.image, 1, 2), [200, 10, 10, 255]);
+    assert_eq!(pixel(&read.image, 4, 0), [10, 20, 200, 128]);
+    assert_eq!(pixel(&read.image, 0, 0)[3], 0);
 }
 
 #[test]
@@ -138,13 +153,13 @@ proptest! {
     /// Whatever is wrong with a file, there is an error or a picture of the size that was said.
     #[test]
     fn a_damaged_file_costs_itself_at_most(
-        which in 0..5_usize,
+        which in 0..7_usize,
         damage in prop::collection::vec((any::<prop::sample::Index>(), any::<u8>()), 0..8),
         keep in any::<prop::sample::Index>(),
         is_cut in any::<bool>(),
         room in (1..200_i32, 1..200_i32),
     ) {
-        let mut data = [RGBA, TURNED, CYAN, PART, BADGE][which].to_vec();
+        let mut data = [RGBA, TURNED, CYAN, PART, BADGE, TURNED_WEBP, MOVING][which].to_vec();
         for (at, value) in damage {
             let length = data.len();
             data[at.index(length)] = value;

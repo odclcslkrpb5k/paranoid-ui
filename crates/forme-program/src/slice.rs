@@ -21,6 +21,8 @@ pub struct Slice {
     done: BTreeMap<u8, u64>,
     /// What that is taken to have cost.
     spent: u64,
+    /// Whether there was work in it that says nothing of what others cost.
+    is_odd: bool,
 }
 
 impl Slice {
@@ -34,6 +36,13 @@ impl Slice {
         !self.is_over()
     }
 
+    /// Tells of work whose cost nobody could know, such as an image or the first line in a language: it was the last of this slice,
+    /// whatever it took. Nothing is learned from the slice, or the next lines would be taken to cost as much as an image.
+    pub const fn end(&mut self) {
+        self.spent = AIM;
+        self.is_odd = true;
+    }
+
     /// Whether it is time to end.
     #[must_use]
     pub const fn is_over(&self) -> bool {
@@ -43,6 +52,10 @@ impl Slice {
     /// A new slice, after the last one took so many nanoseconds.
     pub(crate) fn begin(&mut self, took: u64) {
         let guessed = std::mem::take(&mut self.spent).max(1);
+        if std::mem::take(&mut self.is_odd) {
+            self.done.clear();
+            return;
+        }
         // All its kinds get their share of the mistake: with slices of other mixtures each comes to its own.
         for kind in std::mem::take(&mut self.done).into_keys() {
             let cost = self.costs.get(&kind).copied().unwrap_or(GUESS);
@@ -102,6 +115,20 @@ mod tests {
         for took in work(&mut slice, 3, |_| (2, 2_000_000)) {
             assert!((8_000_000..15_000_000).contains(&took), "{took}");
         }
+    }
+
+    #[test]
+    fn work_without_a_measure_ends_the_slice_and_teaches_nothing() {
+        let mut slice = Slice::default();
+        work(&mut slice, 12, |_| (1, 100_000));
+        assert!(slice.go_on(1, 1));
+        slice.end();
+        assert!(slice.is_over());
+        slice.begin(1_600_000_000);
+        assert!(!slice.is_over());
+        // As many as before.
+        let took = work(&mut slice, 1, |_| (1, 100_000));
+        assert!(took.iter().all(|took| (8_000_000..15_000_000).contains(took)), "{took:?}");
     }
 
     #[test]

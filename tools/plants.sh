@@ -304,6 +304,9 @@ plant_called_by_a_number() { sed -i 's/args_os().next().map/args_os().nth(1).map
 plant_link_leads_out_of_the_check() { sed -i 's/Some(Component::RootDir) => way.truncate(1),/Some(Component::RootDir) => way.truncate(2),/' crates/chase/src/installed.rs; }
 plant_entry_with_arguments() { sed -i 's/^            _ => false,/            _ => true,/' crates/chase/src/installed.rs; }
 plant_drag_lost_in_translation() { sed -i 's/drag: self.drag.map(|drag| drag.map(translate)),/drag: self.drag.map(|drag| drag.map(translate)).filter(|_| false),/' crates/ui/src/view.rs; }
+plant_webp_lies_on_its_side() { sed -i 's/turn = exif.map_or(Turn::NONE, Turn::of_exif);/turn = exif.map_or(Turn::NONE, |_| Turn::NONE);/' crates/image/src/file.rs; }
+plant_image_spoils_the_measure() { sed -i 's/if std::mem::take(\&mut self.is_odd) {/if std::mem::take(\&mut self.is_odd) \&\& took == 0 {/' crates/forme-program/src/slice.rs; }
+plant_no_webp_beside() { sed -i 's/bytes.get(8..12) == Some(b"WEBP")/bytes.get(8..12) == Some(b"WEBQ")/' crates/chase/src/beside.rs; }
 plant_popup_keys_go_astray() { sed -i 's/let is_held = self.grab(id, Shared { mouse: true, keys: false })?;/let is_held = self.grab(id, Shared { mouse: true, keys: true })?;/' "$window"; }
 plant_window_stays_too_small() { sed -i 's/fixed.unwrap_or_else(|| now.max(min))/fixed.unwrap_or_else(|| now.max(now))/' "$window"; }
 plant_number_past_its_range() { sed -i 's/number.value = to.clamp(number.least, number.most);/number.value = to.clamp(number.least, number.most.max(9999));/' crates/ui/src/number.rs; }

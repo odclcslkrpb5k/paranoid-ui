@@ -205,8 +205,8 @@ let read = file.read(room, &fonts)?;                // on a thread
 painter.image(at, &read.image);
 ```
 
-- **PNG, JPEG, GIF and SVG,** all by paranoid-codecs. The first bytes say which it is, and not the name. Of an
-  animation it is the first image. No WebP, AVIF or HEIF.
+- **PNG, JPEG, GIF, WebP and SVG,** all by paranoid-codecs. The first bytes say which it is, and not the name. Of an
+  animation it is the first image. No AVIF or HEIF.
 - **Read on a thread.** A photograph of 12 million pixels takes some 60 ms, a badge 5, and a hostile file up
   to some seconds: work and memory are bounded. `Image` can be sent between threads.
 - **`read` makes a picture as large as the room lets it be.** Photographs are unpacked no larger than that needs

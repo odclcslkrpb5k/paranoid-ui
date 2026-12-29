@@ -9,7 +9,7 @@ paranoid-ui-document::encoding 4
 paranoid-ui-document::save 10
 paranoid-ui-document::watch 5
 paranoid-ui-forme 0
-paranoid-ui-forme-program 5
+paranoid-ui-forme-program 6
 paranoid-ui-forme-program::bin/plain 0
 paranoid-ui-forme-program::locked 8
 paranoid-ui-forme-program::shown 7
@@ -24,7 +24,7 @@ paranoid-ui-gallery::bin/notes 0
 paranoid-ui-gallery::bin/paranoid-ui-gallery 0
 paranoid-ui-gallery::window 30
 paranoid-ui-image 2
-paranoid-ui-image::files 8
+paranoid-ui-image::files 9
 paranoid-ui-image::png 3
 paranoid-ui-text 7
 paranoid-ui-text::emoji 6

@@ -102,12 +102,13 @@ impl Beside {
     }
 }
 
-/// Whether this begins as a PNG, JPEG, GIF or SVG does. No more is looked at: this program is not locked in, and the forme, which
+/// Whether this begins as a PNG, JPEG, GIF, WebP or SVG does. No more is looked at: this program is not locked in, and the forme, which
 /// is, reads the picture itself.
 fn is_picture(bytes: &[u8]) -> bool {
     /// What the formats say their files begin with.
     const BEGINNINGS: [&[u8]; 4] = [b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff", b"GIF87a", b"GIF89a"];
-    BEGINNINGS.iter().any(|beginning| bytes.starts_with(beginning)) || is_svg(bytes)
+    let is_webp = bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP");
+    BEGINNINGS.iter().any(|beginning| bytes.starts_with(beginning)) || is_webp || is_svg(bytes)
 }
 
 /// Whether the first element is `svg`, after what may come before it.
@@ -172,7 +173,8 @@ mod tests {
 
     #[test]
     fn a_picture_is_known_by_its_beginning() {
-        let good: [&[u8]; 9] = [
+        let good: [&[u8]; 10] = [
+            b"RIFF\x10\0\0\0WEBPVP8 ",
             b"\x89PNG\r\n\x1a\nrest",
             b"\xff\xd8\xff\xe0",
             b"GIF89a",
@@ -186,7 +188,9 @@ mod tests {
         for bytes in good {
             assert!(is_picture(bytes), "{}", String::from_utf8_lossy(bytes));
         }
-        let bad: [&[u8]; 10] = [
+        let bad: [&[u8]; 12] = [
+            b"RIFF\x10\0\0\0WAVE",
+            b"RIFF",
             b"",
             b"\x89PN",
             b"password <svg>",

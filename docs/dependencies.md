@@ -8,7 +8,7 @@ of the pinned version for the word; no dependency has been audited line by line.
 | --- | --- | --- |
 | `paranoid-font`, `paranoid-unicode` | Fonts: outlines, which character is which glyph, kerning, and shaping. The owner's own (2026-12-27); it does not run a font's hints | Forbidden in both |
 | `bitflags`, `gethostname` | Come with `rustix` and `x11rb` | 2 lines each |
-| `paranoid-png`, `-jpeg`, `-gif`, `-svg`, and what they need: `-inflate`, `-lzw`, `-pixels`, `-xml`, `-vector`, `-webp` | Image files, by the owner's rule; `-xml` also reads the desktop's list of recent files | Forbidden in all |
+| `paranoid-png`, `-jpeg`, `-gif`, `-webp`, `-svg`, and what they need: `-inflate`, `-lzw`, `-pixels`, `-xml`, `-vector` | Image files, by the owner's rule; `-xml` also reads the desktop's list of recent files | Forbidden in all |
 | `paranoid-dbus` | The desktop's services, by the owner's own client: drives in the file dialog | Forbidden |
 | `paranoid-sandbox` | The lock for a program that shows strangers' files in another's window, by the owner's own crate. Only in programs that are formes or show them: `crates/forme-program` and `crates/chase` | Yes: system calls and a heap, in three places, each with its reason |
 | `unicode-segmentation` | Where a caret may stand | Denied |

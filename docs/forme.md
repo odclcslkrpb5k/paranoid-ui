@@ -280,6 +280,20 @@ screen readers, printing, finding from the host's box. Each is a new kind of mes
 | A forme starts its threads before the lock | It has none |
 | Hello both ways, with actions, before the lock | A fixed line after it. Everything else is a request |
 
+## For whoever writes a forme
+
+What the first real page met, Galley's (2026-12-29), under the lock:
+
+- **A library may open a file long after the lock,** and the kernel ends the forme for it. `regex` and `fancy-regex` count the processors when the first pattern is made, and the
+  standard library reads a file for that: make one pattern before `start`. The kernel's log names the call. Who made it is found without the lock, by a library for `LD_PRELOAD` around `open64`
+  that prints from where it was called.
+- **Some work has no measure:** an image of 600 KB with 40 million pixels, a drawing of 1 KB that takes 1.6 s, the first line in a language. Do it as the last of a slice, and say so with
+  `Slice::end`: several of them in one slice would add up.
+- **A step that never ends costs the whole document:** no answer in time, a new process, the same drawing again, until the host gives up. So name in one answer's `State` what is
+  about to be read, and read it in the next. If a new process is given that state, it leaves the thing out, and shows in its place something to be clicked. The host drops a state only if a
+  forme ends before it has opened its file. The application keeps states too: a file that is closed in that moment is opened without the image another day, which is why it can be clicked.
+- **A forme is laid out before its file comes,** and empty. "Is this page laid out" is another question than "is this document laid out", and a state that is applied to the empty page is lost.
+
 ## Finding formes
 
 An installer leaves one small file for each program, in `~/.local/share/paranoid/formes/`, or for packages in `/usr/share/paranoid/formes/` (*Quoin's* proposal). Its name is the

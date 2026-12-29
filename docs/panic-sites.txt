@@ -1240,6 +1240,7 @@ paranoid-ui-forme-program: <paranoid_ui_forme_program::desk::Notes>::link -> cor
 paranoid-ui-forme-program: <paranoid_ui_forme_program::desk::Notes>::link -> core::panicking::panic (through <alloc::collections::btree::map::BTreeMap>::insert)
 paranoid-ui-forme-program: <paranoid_ui_forme_program::desk::Notes>::link -> core::slice::index::slice_index_fail (through <alloc::collections::btree::map::BTreeMap>::insert)
 paranoid-ui-forme-program: <paranoid_ui_forme_program::desk::Notes>::say::{closure#1} -> <alloc::vec::Vec<_, _>>::remove::assert_failed (through <alloc::vec::Vec>::remove)
+paranoid-ui-forme-program: <paranoid_ui_forme_program::slice::Slice>::begin -> core::option::unwrap_failed (through <alloc::collections::btree::map::BTreeMap>::clear)
 paranoid-ui-forme-program: <paranoid_ui_forme_program::slice::Slice>::begin -> core::option::unwrap_failed (through <alloc::collections::btree::map::BTreeMap>::insert)
 paranoid-ui-forme-program: <paranoid_ui_forme_program::slice::Slice>::begin -> core::option::unwrap_failed (through <alloc::collections::btree::map::IntoKeys as core::iter::traits::iterator::Iterator>::next)
 paranoid-ui-forme-program: <paranoid_ui_forme_program::slice::Slice>::begin -> core::option::unwrap_failed (through core::ptr::drop_glue)
