@@ -655,7 +655,11 @@ proptest! {
                     Response::none().layout()
                 }),
                 Step::Wait(time) => desk.ui.advance(Duration::from_millis(time.into())),
-                Step::Size(w, h) => desk.canvas = Canvas::new(Size::new(w, h)).unwrap(),
+                // A window gets an empty canvas only with a new size.
+                Step::Size(w, h) if Size::new(w, h) != desk.canvas.size() => {
+                    desk.canvas = Canvas::new(Size::new(w, h)).unwrap();
+                }
+                Step::Size(..) => {}
             }
             desk.show();
             let all = Rect::of(desk.canvas.size());

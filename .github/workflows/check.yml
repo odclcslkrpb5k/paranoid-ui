@@ -94,3 +94,5 @@ jobs:
         run: |
           df -h .
           tail -n 60 .cache/plants/full/unplanted.log
+          # What a test with random cases came down to: nobody can repeat it without this.
+          grep -m 3 -A 60 'minimal failing input' .cache/plants/full/unplanted.log || true
