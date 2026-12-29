@@ -8,6 +8,7 @@ paranoid-ui-chase: <paranoid_ui_chase::beside::Beside>::read_most -> core::optio
 paranoid-ui-chase: <paranoid_ui_chase::beside::Beside>::read_most -> core::panicking::panic_fmt (through <core::io::util::Take as alloc::io::read::Read>::read_to_end)
 paranoid-ui-chase: <paranoid_ui_chase::beside::Beside>::read_most -> core::slice::index::slice_index_fail (through <core::io::util::Take as alloc::io::read::Read>::read_to_end)
 paranoid-ui-chase: <paranoid_ui_chase::ends::Ends>::ended::{closure#0} -> core::option::expect_failed (through <core::time::Duration>::saturating_sub)
+paranoid-ui-chase: <paranoid_ui_chase::installed::Refused as alloc::string::SpecToString>::spec_to_string -> core::result::unwrap_failed (through <core::result::Result>::expect)
 paranoid-ui-chase: <paranoid_ui_chase::installed::Trust>::find::{closure#0} -> core::option::expect_failed (through rustix::fs::at::openat)
 paranoid-ui-chase: <paranoid_ui_chase::installed::Trust>::names -> core::option::expect_failed (through <rustix::backend::fs::dir::Dir>::read_from)
 paranoid-ui-chase: <paranoid_ui_chase::installed::Trust>::names -> core::panicking::panic_fmt (through <[std::ffi::os_str::OsString]>::sort)
@@ -2696,8 +2697,6 @@ paranoid-ui-gallery bin=host: <paranoid_ui_chase::finder::Finder>::find::<<paran
 paranoid-ui-gallery bin=host: <paranoid_ui_chase::finder::Finder>::find::<<paranoid_ui_chase::chase::Chase<host::Message>>::wanted::{closure#6}, <paranoid_ui_chase::chase::Chase<host::Message>>::find<<paranoid_ui_chase::chase::Chase<host::Message>>::wanted::{closure#6}>::{closure#0}>::{closure#0} -> std::process::abort (through core::mem::drop)
 paranoid-ui-gallery bin=host: <paranoid_ui_chase::finder::Finder>::find::<<paranoid_ui_chase::chase::Chase<host::Message>>::wanted::{closure#6}, <paranoid_ui_chase::chase::Chase<host::Message>>::find<<paranoid_ui_chase::chase::Chase<host::Message>>::wanted::{closure#6}>::{closure#0}>::{closure#0} -> std::sys::thread_local::destructors::list::register::{closure#0} (through <std::thread::builder::Builder>::spawn)
 paranoid-ui-gallery bin=host: <paranoid_ui_chase::finder::Finder>::find::<<paranoid_ui_chase::chase::Chase<host::Message>>::wanted::{closure#6}, <paranoid_ui_chase::chase::Chase<host::Message>>::find<<paranoid_ui_chase::chase::Chase<host::Message>>::wanted::{closure#6}>::{closure#0}>::{closure#0} -> std::sys::thread_local::key::unix::fail (through <std::thread::builder::Builder>::spawn)
-paranoid-ui-gallery bin=host: <paranoid_ui_chase::installed::Refused as core::fmt::Debug>::fmt -> core::str::slice_error_fail
-paranoid-ui-gallery bin=host: <paranoid_ui_chase::installed::Refused as core::fmt::Debug>::fmt -> core::str::slice_error_fail (through <core::fmt::Formatter>::debug_tuple_field1_finish)
 paranoid-ui-gallery bin=host: <paranoid_ui_chase::installed::Trust>::find -> alloc::raw_vec::capacity_overflow (through <alloc::vec::Vec as alloc::vec::spec_from_iter_nested::SpecFromIterNested>::from_iter)
 paranoid-ui-gallery bin=host: <paranoid_ui_chase::installed::Trust>::find -> core::panicking::panic (through <alloc::vec::Vec as alloc::vec::spec_from_iter_nested::SpecFromIterNested>::from_iter)
 paranoid-ui-gallery bin=host: <paranoid_ui_chase::installed::Trust>::find -> core::panicking::panic (through <std::path::Components as core::iter::traits::iterator::Iterator>::next)
@@ -6108,6 +6107,7 @@ paranoid-ui-gallery bin=host: paranoid_ui_chase::line::serve::<<paranoid_ui_chas
 paranoid-ui-gallery bin=host: paranoid_ui_chase::line::serve::<<paranoid_ui_chase::chase::Chase<host::Message>>::start::{closure#0}> -> core::panicking::panic_fmt (through <std::sync::mpsc::Receiver>::recv)
 paranoid-ui-gallery bin=host: paranoid_ui_chase::line::serve::<<paranoid_ui_chase::chase::Chase<host::Message>>::start::{closure#0}> -> core::panicking::panic_fmt (through core::mem::drop)
 paranoid-ui-gallery bin=host: paranoid_ui_chase::line::serve::<<paranoid_ui_chase::chase::Chase<host::Message>>::start::{closure#0}> -> core::panicking::panic_fmt (through core::ptr::drop_glue)
+paranoid-ui-gallery bin=host: paranoid_ui_chase::line::serve::<<paranoid_ui_chase::chase::Chase<host::Message>>::start::{closure#0}> -> core::result::unwrap_failed
 paranoid-ui-gallery bin=host: paranoid_ui_chase::line::serve::<<paranoid_ui_chase::chase::Chase<host::Message>>::start::{closure#0}> -> core::result::unwrap_failed (through <paranoid_ui_chase::line::Running>::end)
 paranoid-ui-gallery bin=host: paranoid_ui_chase::line::serve::<<paranoid_ui_chase::chase::Chase<host::Message>>::start::{closure#0}> -> core::result::unwrap_failed (through <paranoid_ui_chase::line::Running>::wait)
 paranoid-ui-gallery bin=host: paranoid_ui_chase::line::serve::<<paranoid_ui_chase::chase::Chase<host::Message>>::start::{closure#0}> -> core::result::unwrap_failed (through <std::sync::mpsc::Receiver>::recv)

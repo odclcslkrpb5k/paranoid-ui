@@ -165,7 +165,7 @@ fn say(text: &str) -> ExitCode {
 fn installed() -> Option<Forme> {
     let all = AllInstalled::read();
     for (path, why) in &all.refused {
-        say(&format!("{}: {why:?}", path.display()));
+        say(&format!("{}: {why}", path.display()));
     }
     all.for_media("text/plain").next().map(|forme| forme.program.clone())
 }

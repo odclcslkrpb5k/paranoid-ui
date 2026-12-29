@@ -2,6 +2,7 @@
 //! an entry counts only if nobody but the user and root could have written it, or its program, or could exchange either.
 
 use std::ffi::{OsStr, OsString};
+use std::fmt;
 use std::io::{self, Read as _};
 use std::os::fd::{AsRawFd as _, OwnedFd};
 use std::os::unix::ffi::{OsStrExt as _, OsStringExt as _};
@@ -59,12 +60,31 @@ pub enum Refused {
     Unreadable,
 }
 
+/// For somebody who wonders why a program is not found, with the remedy if there is one.
+impl fmt::Display for Refused {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Stranger(path) => write!(f, "{} belongs to another user", path.display()),
+            Self::Writable(path) => {
+                let path = path.display();
+                write!(f, "other users may write to {path}: \"chmod go-w\" takes that away")
+            }
+            Self::NoProgram => f.write_str("it or its program is no file that can be used"),
+            Self::TooMuch => f.write_str("it is too long, or there are too many"),
+            Self::Name => f.write_str("its name is not the id of an application"),
+            Self::Line(line) => write!(f, "line {line} is wrong or missing"),
+            Self::Unreadable => f.write_str("it cannot be read"),
+        }
+    }
+}
+
 /// All that is installed.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct AllInstalled {
     /// The user's own first, each folder by its ids.
     pub formes: Vec<Installed>,
-    /// What does not count, for a log.
+    /// What does not count. Show it where somebody sees it: a folder that others may write to is the usual reason for a program that is
+    /// not found. An installer finds its own entry here if it does not count.
     pub refused: Vec<(PathBuf, Refused)>,
 }
 
@@ -294,7 +314,7 @@ pub(crate) fn command(program: &Program) -> io::Result<(Command, Option<OwnedFd>
     let Some(root) = &program.installed else { return Ok((Command::new(&program.path), None)) };
     let trust = Trust::new(open_root(root)?, rustix::process::geteuid().as_raw()).0;
     let checked = trust.program(&program.path).map_err(|why| match why {
-        Some(why) => io::Error::new(io::ErrorKind::PermissionDenied, format!("{why:?}")),
+        Some(why) => io::Error::new(io::ErrorKind::PermissionDenied, why.to_string()),
         None => io::ErrorKind::NotFound.into(),
     })?;
     let checked = rustix::io::fcntl_dupfd_cloexec(&checked, FREE)?;
@@ -305,6 +325,14 @@ pub(crate) fn command(program: &Program) -> io::Result<(Command, Option<OwnedFd>
 
 /// The user's group, if it is certain that nobody else is in it. It has the user's name, as the systems do that give each user one.
 fn own_group(user: u32, users: &[Vec<&[u8]>], groups: &[Vec<&[u8]>]) -> Option<u32> {
+    // Such a line says that more come from somewhere else, as a rule from a network.
+    if users
+        .iter()
+        .chain(groups)
+        .any(|fields| fields.first().is_some_and(|name| name.starts_with(b"+")))
+    {
+        return None;
+    }
     // With a line that is cut, or anything twice, nothing is certain.
     let mut mine = users.iter().filter(|fields| number(fields, 2) == Some(user));
     let me = mine.next().filter(|fields| fields.len() == 7 && mine.next().is_none())?;

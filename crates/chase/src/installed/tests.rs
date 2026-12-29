@@ -87,6 +87,8 @@ fn the_users_own_come_first_and_replace_those_of_packages() {
     system.write(&format!("{THERE}/org.b.forme"), &format!("{other}type=text/markdown\n"));
     system.write(&format!("{HERE}/org.b.forme"), GOOD);
     system.write(&format!("{HERE}/org.c.forme"), GOOD);
+    // One of the user's that does not count hides nothing.
+    system.write(&format!("{HERE}/org.a.forme"), "nonsense");
     // These are no entries.
     system.write(&format!("{HERE}/.org.d.forme"), GOOD);
     system.write(&format!("{HERE}/org.e.forme~"), GOOD);
@@ -96,7 +98,8 @@ fn the_users_own_come_first_and_replace_those_of_packages() {
         (ids("text/markdown"), ids("image/png")),
         (vec!["org.b".into(), "org.c".into()], vec!["org.a".into()])
     );
-    assert_eq!(all.refused, []);
+    let nonsense = Path::new("/").join(HERE).join("org.a.forme");
+    assert_eq!(all.refused, [(nonsense, Refused::Line(1))]);
     let program = &all.formes[0].program;
     assert_eq!(
         (program.name.as_str(), program.path.as_path()),
@@ -176,6 +179,7 @@ fn the_group_may_write_only_if_the_user_is_alone_in_it() {
         me(group) + &me(group + 1).replace("me:", "you:"),
         format!("{}me:x:4:4::/:\n", me(group)),
         me(group).replace(":/bin/sh", ""),
+        format!("{}+::::::\n", me(group)),
     ];
     let groups = |name: &str, all: &str| format!("{name}:x:{group}:{all}\n");
     for (users, groups, is_alone) in [
@@ -195,6 +199,9 @@ fn the_group_may_write_only_if_the_user_is_alone_in_it() {
         (&users[0], groups("me", "") + &groups("other", ""), false),
         (&users[0], format!("{}me:x:{}:\n", groups("me", ""), group + 1), false),
         (&users[0], format!("me:x:{group}"), false),
+        // More come from a network.
+        (&users[0], groups("me", "") + "+\n", false),
+        (&users[6], groups("me", ""), false),
     ] {
         system.write("etc/passwd", users);
         system.write("etc/group", &groups);
@@ -301,8 +308,52 @@ fn what_is_started_was_checked_just_before() {
     let why = command(&program).unwrap_err();
     assert_eq!(
         (why.kind(), why.to_string()),
-        (io::ErrorKind::PermissionDenied, "Writable(\"/opt\")".into())
+        (
+            io::ErrorKind::PermissionDenied,
+            "other users may write to /opt: \"chmod go-w\" takes that away".into()
+        )
     );
     // One that somebody names is started as it is.
     assert_eq!(command(&Program::new("", "/a")).unwrap().0.get_program(), "/a");
+}
+
+/// With a list of further people the group's bits are the most that these may do. (Mainsheet's session)
+#[test]
+fn a_list_of_further_people_takes_the_exception_away() {
+    let system = System::new("list");
+    let entry = format!("{HERE}/org.a.forme");
+    system.write(&entry, GOOD);
+    system.allow(&entry, 0o664);
+    let group = fs::metadata(system.0.join(&entry)).unwrap();
+    let group = std::os::unix::fs::MetadataExt::gid(&group);
+    system.write("etc/passwd", &format!("me:x:{}:{group}:Me:/home/me:/bin/sh\n", user()));
+    system.write("etc/group", &format!("me:x:{group}:\n"));
+    assert_eq!(system.says(), one("org.a"));
+    // Version 2 of the kernel's form; then what each is, what it may, and who: the owner, user 4, the group, the most, others.
+    let list = |most: u16| {
+        let mut list = 2_u32.to_le_bytes().to_vec();
+        let nobody = u32::MAX;
+        for (kind, may, who) in [
+            (1_u16, 6_u16, nobody),
+            (2, 6, 4),
+            (4, 4, nobody),
+            (0x10, most, nobody),
+            (0x20, 4, nobody),
+        ] {
+            list.extend(kind.to_le_bytes());
+            list.extend(may.to_le_bytes());
+            list.extend(who.to_le_bytes());
+        }
+        list
+    };
+    let set = |most: u16| {
+        let flags = rustix::fs::XattrFlags::empty();
+        let path = system.0.join(&entry);
+        rustix::fs::setxattr(path, "system.posix_acl_access", &list(most), flags).unwrap();
+    };
+    set(6);
+    assert_eq!(system.says(), writable(&entry));
+    // The list is still there, but nobody on it may write.
+    set(4);
+    assert_eq!(system.says(), one("org.a"));
 }

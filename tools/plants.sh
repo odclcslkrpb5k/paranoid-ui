@@ -298,6 +298,7 @@ plant_marking_text_opens_a_link() { sed -i 's/filter(|_| !is_right \&\& far <= S
 plant_a_strangers_forme_counts() { sed -i 's/stat.st_uid != 0 \&\& stat.st_uid != self.user {/stat.st_uid != 0 \&\& stat.st_uid == self.user {/' crates/chase/src/installed.rs; }
 plant_a_forme_that_others_can_write() { sed -i 's/mode.contains(Mode::WOTH) ||/mode.is_empty() ||/' crates/chase/src/installed.rs; }
 plant_group_of_two_may_write() { sed -i 's/|all| all.is_empty() || all == name/|all| !all.is_empty() || all == name/' crates/chase/src/installed.rs; }
+plant_list_of_people_is_not_seen() { sed -i 's/matches!(list, Err(/matches!(list, Ok(_) | Err(/' crates/chase/src/installed.rs; }
 plant_start_by_the_path() { sed -i 's/Command::new(format!("\/proc\/self\/fd\/{}", checked.as_raw_fd()))/Command::new(\&program.path)/' crates/chase/src/installed.rs; }
 plant_called_by_a_number() { sed -i 's/args_os().next().map/args_os().nth(1).map/' crates/forme-program/src/serve.rs; }
 plant_link_leads_out_of_the_check() { sed -i 's/Some(Component::RootDir) => way.truncate(1),/Some(Component::RootDir) => way.truncate(2),/' crates/chase/src/installed.rs; }

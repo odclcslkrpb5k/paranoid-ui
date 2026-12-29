@@ -3,7 +3,7 @@
 paranoid-ui 114
 paranoid-ui-base 13
 paranoid-ui-base::canvas 16
-paranoid-ui-chase 38
+paranoid-ui-chase 39
 paranoid-ui-document 12
 paranoid-ui-document::encoding 4
 paranoid-ui-document::save 10
