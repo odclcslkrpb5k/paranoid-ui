@@ -25,6 +25,8 @@ to draw again, everything to draw again, a new layout, timers, a bell.
   `Response::none().redraw_only(cell)`: nothing is measured or laid out.
 - **`menu(part, menu)`** opens a menu by a part of the view, without a message to ask for it.
 - **`unused()`** passes a key on to the application's `on_key`.
+- **`map(translate)`** gives the same with other messages. A view that is to run in several programs, such as in a window and in a
+  [forme](forme.md), has messages of its own inside, and is a `View<M>` for every `M: From<Own>`: `self.own_event(cx, event).map(M::from)`.
 
 ## The path bar
 

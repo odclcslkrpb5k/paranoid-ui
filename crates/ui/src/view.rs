@@ -453,6 +453,31 @@ impl<M> Response<M> {
         (self.messages, response)
     }
 
+    /// The same with other messages, those of a menu and of a drag as well. For a view that is to run in several programs: inside it has
+    /// messages of its own, and translates them once, where it answers as a `View<M>` for every `M: From<Own>`.
+    pub fn map<N>(self, translate: impl Fn(M) -> N + 'static) -> Response<N>
+    where
+        M: 'static,
+        N: 'static,
+    {
+        let messages = self.messages.into_iter().map(&translate).collect();
+        let turn = |message| Some(translate(message));
+        let menu = self.menu.map(|(by, menu)| (by, menu.map(&turn)));
+        Response {
+            used: self.used,
+            messages,
+            redraw: self.redraw,
+            layout: self.layout,
+            timers: self.timers,
+            bell: self.bell,
+            menu,
+            drag: self.drag.map(|drag| drag.map(translate)),
+            list: self.list,
+            clips: self.clips,
+            edit_menu: self.edit_menu,
+        }
+    }
+
     /// Sends `ViewEvent::Timer` once, after this long. It replaces a timer with the same tag.
     pub fn timer(mut self, tag: u32, after: Duration) -> Self {
         self.timers.push((tag, Some(after)));

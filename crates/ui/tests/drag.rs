@@ -6,9 +6,9 @@ use std::time::Duration;
 use paranoid_ui::theme::CLASSIC;
 use paranoid_ui::{
     Accept, Action, App, Button, Canvas, Context, Drag, DragEnd, DragOver, DragPlan, Event,
-    FontFiles, Fonts, Got, Id, Measure, Menu, MenuItem, Modifiers, MouseButton, Order, Painter,
-    Point, Program, Response, Size, TEXT, Taking, TextSize, UiError, Verdict, View, ViewEvent,
-    Want, Wanted, Window, WindowId,
+    FontFiles, Fonts, Got, Id, Key, Measure, Menu, MenuItem, Modifiers, MouseButton, Order,
+    Painter, Point, Program, Response, Size, TEXT, Taking, TextSize, UiError, Verdict, View,
+    ViewEvent, Want, Wanted, Window, WindowId,
 };
 
 const FILES: FontFiles<'static> = FontFiles {
@@ -410,4 +410,92 @@ fn a_timer_scrolls_under_a_pointer_that_does_not_move() {
     desk.ui().drag_again();
     desk.program.advance(&mut desk.log, Duration::from_millis(40)).unwrap();
     assert_eq!(desk.ui().drag_again(), Some(Some(Action::Ask)));
+}
+
+/// What a view says in words of its own.
+enum Own {
+    Begun,
+    Wanted(Wanted),
+    Ended(DragEnd),
+    Chosen,
+}
+
+impl From<Own> for Message {
+    fn from(own: Own) -> Self {
+        match own {
+            Own::Begun => Self::Dragging,
+            Own::Wanted(wanted) => Self::Wanted(wanted),
+            Own::Ended(end) => Self::Ended(end),
+            Own::Chosen => Self::Other,
+        }
+    }
+}
+
+/// For any program that has a message for each of these.
+struct Page;
+
+impl Page {
+    fn own_event(event: ViewEvent) -> Response<Own> {
+        match event {
+            ViewEvent::Pressed { button: MouseButton::Right, .. } => {
+                let more = Menu::new().item(MenuItem::new("Copy", Own::Chosen));
+                let menu = Menu::new().item(MenuItem::submenu("More", more)).on_dismiss(Own::Begun);
+                Response::none().menu(paranoid_ui::Rect::new(0, 0, 10, 10), menu)
+            }
+            ViewEvent::Moved { .. } => {
+                let drag = Drag::new().later(URIS, Own::Wanted).on_end(Own::Ended).text("text");
+                Response::none().message(Own::Begun).message(Own::Chosen).drag(drag)
+            }
+            ViewEvent::Released { .. }
+            | ViewEvent::Cancelled
+            | ViewEvent::Key(..)
+            | ViewEvent::Focus(_)
+            | _ => Response::none(),
+        }
+    }
+}
+
+impl<M: From<Own> + 'static> View<M> for Page {
+    fn layout(&mut self, _cx: &Context<'_>, _text: &mut Measure<'_>) -> Response<M> {
+        Response::none()
+    }
+
+    fn event(&mut self, _cx: &Context<'_>, event: ViewEvent) -> Response<M> {
+        Self::own_event(event).map(M::from)
+    }
+
+    fn paint(&self, _cx: &Context<'_>, _painter: &mut Painter<'_>) {}
+}
+
+#[test]
+fn a_view_with_messages_of_its_own_has_them_translated_everywhere() {
+    let mut desk = Desk::new();
+    let build = |ui: &mut paranoid_ui::Ui<Message>| {
+        let view = ui.add_view(ui.root(), Page, Size::new(0, 100))?;
+        ui.focus(view)
+    };
+    let (id, ()) = desk.program.open(Window::new("Page"), build).unwrap().unwrap();
+    desk.program.window(id).unwrap().layout(SCREEN);
+    desk.id = id;
+    let press = |button| Event::Pressed(Point::new(20, 20), button, PLAIN, 0);
+    // By an item of a menu in a menu, and by leaving it.
+    desk.event(press(MouseButton::Right));
+    for key in [Key::Down, Key::Right, Key::Enter] {
+        desk.event(Event::Key(key, PLAIN));
+    }
+    assert_eq!(desk.heard(), [Message::Other]);
+    desk.event(press(MouseButton::Right));
+    desk.event(Event::Key(Key::Escape, PLAIN));
+    assert_eq!(desk.heard(), [Message::Dragging]);
+    let (number, plan) = desk.drag();
+    assert_eq!(plan.formats, [URIS, TEXT]);
+    assert_eq!(desk.heard(), [Message::Dragging, Message::Other], "in their order");
+    desk.wanted(number, 1, TEXT);
+    desk.wanted(number, 2, URIS);
+    assert!(
+        matches!(desk.heard().as_slice(), [Message::Wanted(wanted)] if wanted.format() == URIS)
+    );
+    assert_eq!(desk.given(), [(1, Some(b"text".to_vec())), (2, None)]);
+    desk.program.drag_ended(&mut desk.log, number, DragEnd::Lost { given: true }).unwrap();
+    assert_eq!(desk.heard(), [Message::Ended(DragEnd::Lost { given: true })]);
 }

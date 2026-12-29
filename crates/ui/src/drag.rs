@@ -133,6 +133,31 @@ impl<M> Drag<M> {
         self
     }
 
+    /// The same with other messages.
+    pub(crate) fn map<N: 'static>(self, translate: impl Fn(M) -> N + 'static) -> Drag<N>
+    where
+        M: 'static,
+    {
+        let translate = Rc::new(translate);
+        let later = |later: OnWanted<M>| -> OnWanted<N> {
+            let translate = Rc::clone(&translate);
+            Rc::new(move |wanted| translate(later(wanted)))
+        };
+        let formats = self.formats.into_iter();
+        let formats = formats.map(|(format, message)| (format, message.map(later))).collect();
+        let on_end = self.on_end.map(|on_end| -> Box<dyn FnOnce(DragEnd) -> N> {
+            Box::new(move |end| translate(on_end(end)))
+        });
+        Drag {
+            formats,
+            offer: self.offer,
+            actions: self.actions,
+            label: self.label,
+            icon: self.icon,
+            on_end,
+        }
+    }
+
     pub(crate) fn plan(&self, fonts: &mut Fonts, theme: &Theme) -> DragPlan {
         DragPlan {
             formats: self.formats.iter().map(|(format, _)| format.clone()).collect(),

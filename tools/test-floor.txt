@@ -47,7 +47,7 @@ paranoid-ui::aside 3
 paranoid-ui::buttons 9
 paranoid-ui::chart 7
 paranoid-ui::choices 21
-paranoid-ui::drag 9
+paranoid-ui::drag 10
 paranoid-ui::editor 30
 paranoid-ui::forms 18
 paranoid-ui::given 2

@@ -303,6 +303,7 @@ plant_start_by_the_path() { sed -i 's/Command::new(format!("\/proc\/self\/fd\/{}
 plant_called_by_a_number() { sed -i 's/args_os().next().map/args_os().nth(1).map/' crates/forme-program/src/serve.rs; }
 plant_link_leads_out_of_the_check() { sed -i 's/Some(Component::RootDir) => way.truncate(1),/Some(Component::RootDir) => way.truncate(2),/' crates/chase/src/installed.rs; }
 plant_entry_with_arguments() { sed -i 's/^            _ => false,/            _ => true,/' crates/chase/src/installed.rs; }
+plant_drag_lost_in_translation() { sed -i 's/drag: self.drag.map(|drag| drag.map(translate)),/drag: self.drag.map(|drag| drag.map(translate)).filter(|_| false),/' crates/ui/src/view.rs; }
 plant_popup_keys_go_astray() { sed -i 's/let is_held = self.grab(id, Shared { mouse: true, keys: false })?;/let is_held = self.grab(id, Shared { mouse: true, keys: true })?;/' "$window"; }
 plant_window_stays_too_small() { sed -i 's/fixed.unwrap_or_else(|| now.max(min))/fixed.unwrap_or_else(|| now.max(now))/' "$window"; }
 plant_number_past_its_range() { sed -i 's/number.value = to.clamp(number.least, number.most);/number.value = to.clamp(number.least, number.most.max(9999));/' crates/ui/src/number.rs; }
