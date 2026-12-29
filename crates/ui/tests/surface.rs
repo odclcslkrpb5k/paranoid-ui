@@ -3,9 +3,9 @@
 
 use paranoid_ui::theme::CLASSIC;
 use paranoid_ui::{
-    Buffer, Buffers, Button, Canvas, Color, Event, FilmNews, FontFiles, Fonts, Id, Key, Letters,
-    Modifiers, MouseButton, Point, Rect, Room, Showing, Shuttle, Size, Subtitle, Surface,
-    SurfaceLabel, TextSize, Turn, Ui, UiError,
+    Buffer, Buffers, Button, Canvas, Color, Event, FilmNews, FontFiles, Fonts, Id, Image, Key,
+    Letters, Modifiers, MouseButton, Point, Rect, Room, Showing, Shuttle, Size, Subtitle,
+    SubtitlePicture, Surface, SurfaceLabel, TextSize, Turn, Ui, UiError,
 };
 use proptest::prelude::*;
 
@@ -538,4 +538,69 @@ fn labels_are_read_on_any_picture_and_lie_below_the_subtitles() {
     // A press on it is one on the film.
     let at = Point::new(label[0].place().x() + 3, label[0].place().y() + 3);
     assert_eq!(desk.click(at), [Message::Press(MouseButton::Left, 1)]);
+}
+
+#[test]
+fn subtitles_that_are_pictures_follow_the_picture_of_the_film() {
+    let mut desk = Desk::new();
+    desk.ui.set_visible(desk.control, false).unwrap();
+    let show = |desk: &mut Desk, w, h| {
+        let showing = Showing { buffer: Buffer::ALL[0], size: Size::new(w, h), not_before: None };
+        desk.ui.show_film(desk.surface, showing).unwrap();
+    };
+    let image = |level: u8| {
+        std::sync::Arc::new(Image::new(Size::new(2, 1), vec![[level, 0, 0, 255]; 2]).unwrap())
+    };
+    let (first, second) = (image(200), image(100));
+    // A film of 192x80 out of 192x108: the second lies half on the black below it.
+    let of = Size::new(192, 80);
+    let pictures = vec![
+        SubtitlePicture::new(std::sync::Arc::clone(&first), Rect::new(0, 0, 10, 10), of),
+        SubtitlePicture::new(second, Rect::new(90, 75, 20, 10), of),
+    ];
+    let set = |desk: &mut Desk, pictures: &[SubtitlePicture]| {
+        desk.ui.set_subtitle_pictures(desk.surface, pictures.to_vec()).unwrap();
+    };
+    set(&mut desk, &pictures);
+    assert_eq!(desk.room().letters, [], "there is no film yet");
+    let places = |room: &Room| room.letters.iter().map(Letters::place).collect::<Vec<_>>();
+    show(&mut desk, 384, 160);
+    let twice = desk.room();
+    assert_eq!(places(&twice), [Rect::new(8, 70, 20, 20), Rect::new(188, 220, 40, 20)]);
+    assert_eq!(twice.letters[0].pixels().unwrap(), vec![[0, 0, 200, 255]; 400]);
+    // Nothing is made again while nothing changes, nor for the controls, nor for one that goes.
+    set(&mut desk, &pictures);
+    show(&mut desk, 384, 160);
+    desk.ui.set_visible(desk.control, true).unwrap();
+    assert_eq!(desk.room().letters, twice.letters);
+    set(&mut desk, &pictures[1..]);
+    assert_eq!(desk.room().letters, twice.letters[1..]);
+    set(&mut desk, &pictures);
+    // The window becomes higher before a film of the new size is there: they go with the old one.
+    desk.ui.layout(Size::new(400, 500));
+    let moved = desk.ui.film().unwrap().room;
+    assert_eq!(places(&moved), [Rect::new(8, 170, 20, 20), Rect::new(188, 320, 40, 20)]);
+    assert!(
+        desk.ui.take_film().len() == 2
+            && moved.letters[1] == twice.letters[1].at(Point::new(188, 320))
+    );
+    show(&mut desk, 192, 80);
+    assert_eq!(places(&desk.room()), [Rect::new(104, 110, 10, 10), Rect::new(194, 185, 20, 10)]);
+    // Text is said over them.
+    desk.ui.set_subtitles(desk.surface, vec![], vec![Subtitle::new("Subtitles off")]).unwrap();
+    let both = desk.room();
+    assert_eq!((both.letters.len(), both.letters[0].place()), (3, Rect::new(104, 110, 10, 10)));
+    // What is beyond the surface is cut, and what is too much is left out.
+    show(&mut desk, 768, 320);
+    assert_eq!(places(&desk.room())[0], Rect::new(176, 290, 80, 10), "the first is beyond it");
+    show(&mut desk, 192, 80);
+    let large = Image::new(Size::new(9000, 1), vec![[255; 4]; 9000]).unwrap();
+    let mut many = vec![SubtitlePicture::new(large, Rect::new(0, 0, 9, 9), of)];
+    many.extend(std::iter::repeat_n(pictures[0].clone(), 20));
+    set(&mut desk, &many);
+    assert_eq!(desk.room().letters.len(), 7 + 1);
+    set(&mut desk, &[]);
+    assert_eq!(desk.room().letters.len(), 1);
+    desk.ui.remove(desk.surface).unwrap();
+    assert_eq!(desk.ui.set_subtitle_pictures(desk.surface, vec![]), Err(UiError::Gone));
 }

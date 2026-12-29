@@ -63,6 +63,8 @@ its channel, and reading into a buffer. `server` and `after` look at a stranger'
 
 The finding of installed formes (2026-12-29) brought 76: starting a program, reading files and folders, sorting names, taking paths apart, and counting lines of a text of at most 4 MiB. No new kind.
 
+Subtitles that are pictures (the same day) brought 169: the threads that the outline of text has as well, and rows of a picture that are looked through and put together. All sizes are bounded first. No new kind.
+
 ## What was found
 
 No line of ours was found that outside data can make panic. By kind:

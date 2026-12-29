@@ -4,7 +4,8 @@
 //! `film SECONDS` ends after so long and says how steadily the pictures came. `film SECONDS full` does so on the whole monitor
 //! with pictures as large as that, and `film SECONDS full subtitles` with two long lines over them, which are others four times
 //! a second: the most that subtitles can ask of a display. With `still` as well they stay the same, which tells what showing them
-//! costs from what changing them does. `film SECONDS full labels` has thirty numbers over them, of which one is another four times a second.
+//! costs from what changing them does. `film SECONDS full labels` has thirty numbers over them, of which one is another four times a second,
+//! and `film SECONDS full pictures` subtitles that are pictures, as discs have them. That goes with `still` as well.
 
 use std::fs::File;
 use std::io::Write as _;
@@ -15,9 +16,9 @@ use std::thread;
 use std::time::Duration;
 
 use paranoid_ui::{
-    App, Buffer, Buffers, Button, FilmNews, Icon, Id, Key, Label, MouseButton, Options, Panel,
-    Program, Proxy, Row, Showing, Shuttle, Shuttling, Size, Subtitle, Surface, SurfaceLabel, Time,
-    UiError, Window, WindowId, run,
+    App, Buffer, Buffers, Button, FilmNews, Icon, Id, Image, Key, Label, MouseButton, Options,
+    Panel, Program, Proxy, Rect, Row, Showing, Shuttle, Shuttling, Size, Subtitle, SubtitlePicture,
+    Surface, SurfaceLabel, Time, UiError, Window, WindowId, run,
 };
 
 /// How large the pictures are: enough to see, and quickly drawn.
@@ -48,6 +49,8 @@ enum Message {
     Labels(u32),
     /// Other subtitles, by their number.
     Say(usize),
+    /// Others that are pictures.
+    Picture(usize),
     Film(FilmNews),
     Shuttle(Shuttling),
     Rest(bool),
@@ -151,6 +154,9 @@ impl App for Player {
                 ui.set_subtitles(self.surface, vec![], said.into_iter().collect())?;
             }
             Message::Labels(number) => ui.set_labels(self.surface, labels(number))?,
+            Message::Picture(number) => {
+                ui.set_subtitle_pictures(self.surface, picture(number).into_iter().collect())?;
+            }
             Message::Drawn(buffer, picture, size) => {
                 let showing = Showing { buffer, size, not_before: None };
                 ui.show_film(self.surface, showing)?;
@@ -232,6 +238,21 @@ fn labels(number: u32) -> Vec<SurfaceLabel> {
     std::iter::once(time).chain(sides).collect()
 }
 
+/// As large as two long lines on a disc: stripes with soft edges, which are other ones for each number.
+fn picture(number: usize) -> Option<SubtitlePicture> {
+    /// Where discs have them, in a picture of 1920x1080.
+    const PLACE: Rect = Rect::new(260, 860, 1400, 180);
+    let start = number % 24;
+    let pixel = |at: usize| match (at.saturating_add(start) % 24, at / 1400 % 90) {
+        (_, 70..) => [0; 4],
+        (0..6, _) => [0xf0, 0xf0, 0xf0, 0xff],
+        (6 | 23, _) => [0, 0, 0, 0x80],
+        _ => [0; 4],
+    };
+    let image = Image::new(PLACE.size(), (0..1400 * 180).map(pixel).collect())?;
+    Some(SubtitlePicture::new(image, PLACE, Size::new(1920, 1080)))
+}
+
 /// Whether the program was started with this word.
 fn has(word: &str) -> bool {
     std::env::args().skip(1).any(|given| given == word)
@@ -290,12 +311,13 @@ fn start(program: &mut Program<Message>, buffers: &Buffers) -> Result<Player, Ui
             }
         }));
     }
-    if has("subtitles") {
+    if has("subtitles") || has("pictures") {
+        let message = if has("pictures") { Message::Picture } else { Message::Say };
         let is_still = has("still");
         let (proxy, stay) = (program.proxy(), if is_full { QUICK } else { SLOW });
         drop(thread::Builder::new().spawn(move || {
             for number in 0..if is_still { 1 } else { usize::MAX } {
-                if proxy.send(Message::Say(number)).is_err() {
+                if proxy.send(message(number)).is_err() {
                     return;
                 }
                 thread::sleep(stay);

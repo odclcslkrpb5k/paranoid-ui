@@ -301,6 +301,9 @@ drag_lost_in_translation|tests|FAIL .*a_view_with_messages_of_its_own_has_them_t
 webp_lies_on_its_side|tests|FAIL .*a_photograph_is_upright_and_as_large_as_asked
 image_spoils_the_measure|tests|FAIL .*work_without_a_measure_ends_the_slice_and_teaches_nothing
 no_webp_beside|tests|FAIL .*a_picture_is_known_by_its_beginning
+clear_pixels_give_colour|tests|FAIL .*colours_stay_what_they_are
+pictures_made_at_each_layout|tests|FAIL .*subtitles_that_are_pictures_follow_the_picture_of_the_film
+colour_lost_in_rounding|tests|FAIL .*a_full_colour_stays_one_however_small_it_gets
 popup_keys_go_astray|tests|FAIL .*a_popup_window_is_typed_in
 window_stays_too_small|tests|FAIL .*a_window_grows_when_its_widgets_need
 number_past_its_range|tests|FAIL .*(arrows_and_keys_step_a_number|no_typing_leads_out)

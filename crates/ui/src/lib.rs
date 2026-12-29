@@ -31,6 +31,7 @@ mod secret;
 mod shuttle;
 mod split;
 mod store;
+mod subtitle_pictures;
 mod subtitles;
 mod surface;
 mod table;
@@ -75,6 +76,7 @@ pub use program::{
 };
 pub use shuttle::{Shuttle, Shuttling, Stills};
 pub use split::{Panes, Split};
+pub use subtitle_pictures::SubtitlePicture;
 pub use subtitles::Subtitle;
 pub use surface::{FilmPlan, Showing, Surface, Turn};
 pub use table::{

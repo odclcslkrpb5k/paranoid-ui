@@ -782,6 +782,9 @@ impl<M: Clone + 'static> Ui<M> {
         self.check_tip();
         self.settle_labels();
         self.settle_subtitles();
+        if let Some(raw) = self.surface() {
+            self.settle_subtitle_pictures(raw);
+        }
         self.tell_room();
     }
 

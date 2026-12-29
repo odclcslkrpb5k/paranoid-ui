@@ -7,6 +7,7 @@ use paranoid_ui_base::{Button as MouseButton, Modifiers, Rect, Size};
 use paranoid_ui_x11::{Buffer, Buffers, FilmNews, Room, Time};
 
 use crate::labels::Labels;
+use crate::subtitle_pictures::SubtitlePictures;
 use crate::subtitles::Subtitles;
 use crate::tree::{Id, Node, Raw, UiError};
 use crate::ui::Ui;
@@ -45,7 +46,7 @@ pub struct Turn {
 /// It holds other widgets too: they lie over its lower edge, one below the other and as wide as it is. They
 /// are not transparent. Hide them, and the picture is there.
 ///
-/// `Ui::set_subtitles` shows text over it, and `Ui::set_labels` the numbers of a scale.
+/// `Ui::set_subtitles` shows text over it, `Ui::set_subtitle_pictures` subtitles that are pictures, and `Ui::set_labels` the numbers of a scale.
 ///
 /// There is one to a window. If there are more, only the last that was added shows anything.
 ///
@@ -65,7 +66,10 @@ pub struct Surface<M> {
     on_wheel: Option<OnWheel<M>>,
     is_at_once: bool,
     asked: Vec<Showing>,
+    /// The size of the last picture that was to be shown.
+    pub(crate) shown: Size,
     pub(crate) subtitles: Subtitles,
+    pub(crate) pictures: SubtitlePictures,
     pub(crate) labels: Labels,
     /// The room that the application knows of.
     told: Size,
@@ -90,7 +94,9 @@ impl<M> Surface<M> {
             on_wheel: None,
             is_at_once: false,
             asked: Vec::new(),
+            shown: Size::default(),
             subtitles: Subtitles::default(),
+            pictures: SubtitlePictures::default(),
             labels: Labels::default(),
             told: Size::default(),
         }
@@ -156,6 +162,9 @@ impl<M: Clone + 'static> Ui<M> {
             return Err(UiError::Gone);
         };
         surface.asked.push(showing);
+        if std::mem::replace(&mut surface.shown, showing.size) != showing.size {
+            self.settle_subtitle_pictures(id.raw);
+        }
         Ok(())
     }
 
@@ -187,7 +196,10 @@ impl<M: Clone + 'static> Ui<M> {
                 rect,
                 covers,
                 // What comes later lies over the others.
-                letters: surface.labels.letters().chain(surface.subtitles.letters()).collect(),
+                letters: (surface.labels.letters())
+                    .chain(surface.pictures.letters())
+                    .chain(surface.subtitles.letters())
+                    .collect(),
                 is_at_once: surface.is_at_once,
             },
         })

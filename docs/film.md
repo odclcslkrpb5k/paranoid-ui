@@ -35,7 +35,8 @@ ui.show_film(surface, Showing { buffer, size, not_before: None })?;
   has nothing better. A driver that is neither `libinput` nor `synaptics` says nothing, and then it counts as a wheel. Over a view that lies
   on the film, such as a slider, nothing is told. A turn stays with what had its first step until the pointer moves or a second and a
   half have gone by: controls that come back under the pointer do not take it over. That is so for all widgets.
-- **`ui.set_subtitles(surface, top, bottom)`** shows text over it, and **`ui.set_labels(surface, labels)`** the numbers of a scale: see below.
+- **`ui.set_subtitles(surface, top, bottom)`** shows text over it, and **`ui.set_labels(surface, labels)`** the numbers of a scale: see below. **`ui.set_subtitle_pictures(surface, pictures)`** is for subtitles
+  that are pictures.
 - **`ui.keep_from_keyboard(controls)`** has Space reach the program, whichever button was clicked last. Give each control a key of its
   own then: Tab no longer finds them.
 - **`ui.set_margin(0)`** lets a film reach the edges of the window, and `ui.set_fullscreen` those of the monitor
@@ -108,3 +109,35 @@ seconds):
 | `film 20 full subtitles` | 1192 | 1 | 33333 us |
 
 The owner saw no flicker as the text changed. A screen of 2560x1440 is still to be tried.
+
+### Subtitles that are pictures
+
+Blu-rays and DVDs have them (wished for by Capstan, 2026-12-29):
+
+```rust,ignore
+let picture = SubtitlePicture::new(image, place, of);   // `image`: an `Arc<Image>`, or an `Image`
+ui.set_subtitle_pictures(surface, vec![picture])?;
+```
+
+Give all that are up now, at each change, with the same `Arc` for one that stays.
+
+- **`place` is counted in a frame of the size `of`** that lies just over the picture of the film. It may reach beyond, over the black around: films are often
+  cropped, and their subtitles are not. What is beyond the surface is cut.
+- **They are made as large as the film is shown,** once for each size of it. If a window gets another size, they go with the picture that is still there, and are made again with the
+  first of the new size. Before the first picture of a film there are none.
+- **Smooth, and without dark rims:** colours are weakened by how opaque they are before they are mixed, so a clear pixel gives none.
+- **They lie below the text** of `set_subtitles` and below the controls, and do not make room for these, as they could cover what they belong to.
+- **What is clear costs nothing.** Only the block that has something in it is made and blended, or several, if there is much room between them.
+- **They may be a stranger's.** Eight at most, and none of more than 3840x2160 pixels.
+- **What one costs, once, on four slow cores:** 5 to 7 ms for two long lines of a disc, 1400x180, at 3840x2160. One that fills all of such a screen takes 30 to 40 ms: the film may
+  lose two refreshes when it comes. After that the server blends it as it does text.
+
+On Xvfb with xfwm4, compositor off, which has no card to blend with (2026-12-29, one run of 6 seconds each; late, of some 356):
+
+| Screen | `full` | `full subtitles` | `full pictures`, another four times a second |
+| --- | --- | --- | --- |
+| 1920x1080 | 0 | 8 | 0 |
+| 2560x1440 | 0 | 3 | 2 |
+| 3840x2160 | 2 | half as many pictures | half as many pictures |
+
+So they cost what text does. A real screen has yet to say the same of them.

@@ -279,7 +279,8 @@ pub struct Room {
 
 impl Room {
     /// Where a picture is: in the middle, and cut if it is larger.
-    fn place(&self, size: Size) -> Rect {
+    #[must_use]
+    pub fn place(&self, size: Size) -> Rect {
         Rect::new(self.rect.center(size.w()), self.rect.middle(size.h()), size.w(), size.h())
     }
 

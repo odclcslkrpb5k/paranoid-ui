@@ -260,7 +260,7 @@ pub(crate) fn uncovered(dark: &[Clear], light: &[Clear]) -> Vec<Clear> {
 }
 
 /// A share of a whole, both of 255.
-fn share(of: u8, whole: u8) -> u8 {
+pub(crate) fn share(of: u8, whole: u8) -> u8 {
     let product = u16::from(of).saturating_mul(whole.into()).saturating_add(127) / 255;
     u8::try_from(product).unwrap_or(u8::MAX)
 }
@@ -342,7 +342,7 @@ fn softened(near: &[Vec<Span>], y: usize, width: usize) -> Vec<u8> {
 
 /// Works out every row of a picture of this size, a large one on several threads: at 60 pictures a second a program has 16 ms
 /// for all it does.
-fn shared<T: Send>(
+pub(crate) fn shared<T: Send>(
     size: Size,
     rows: usize,
     work: &(impl Fn(Range<usize>) -> Vec<Vec<T>> + Sync),
