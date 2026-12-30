@@ -14,7 +14,7 @@ mod watch;
 use std::fmt;
 use std::io::{self, Read as _};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, TryLockError};
 
 pub use encoding::{Encoding, Unencodable};
 pub use recovery::{Found, Kept, Left, Recovery, RecoveryNews, recovery_folder};
@@ -95,6 +95,8 @@ enum Look {
     Same,
     News(News),
     Doubtful,
+    /// This program is just reading or writing it.
+    Busy,
 }
 
 /// What this program knows of a file.
@@ -169,21 +171,39 @@ impl Document {
         Ok(saved)
     }
 
+    /// Whether a save would have to write into the file itself, and why: then the file may be half of each text if the machine stops at that
+    /// moment. Wait for a recovery copy first: `Recovery::keep_now`. It tries that out without touching the file.
+    ///
+    /// # Errors
+    /// When the file or its folder cannot be looked at. That there is no file is no error.
+    pub fn in_place(&self) -> io::Result<Option<InPlace>> {
+        save::in_place(&self.path)
+    }
+
     /// Whether another program has changed the file since this one read or wrote it, or was last told.
     /// For when a window gets the focus: a watch hears nothing of what another computer does.
     ///
     /// A text that does not say its encoding is read in the one that the user chose, or that it was saved in.
     #[must_use]
     pub fn look(&self) -> Option<News> {
-        match self.look_unless(|_| false) {
+        match self.look_with(&mut self.known(), |_| false) {
             Look::News(news) => Some(news),
-            Look::Same | Look::Doubtful => None,
+            Look::Same | Look::Doubtful | Look::Busy => None,
         }
     }
 
-    /// The same, but news that is doubtful is not taken for known: it is to be looked at again.
+    /// The same, but news that is doubtful is not taken for known: it is to be looked at again. It does not wait for a save of this program's.
     fn look_unless(&self, is_doubtful: impl Fn(&News) -> bool) -> Look {
-        let mut known = self.known();
+        match self.known.try_lock() {
+            Ok(mut known) => self.look_with(&mut known, is_doubtful),
+            Err(TryLockError::Poisoned(known)) => {
+                self.look_with(&mut known.into_inner(), is_doubtful)
+            }
+            Err(TryLockError::WouldBlock) => Look::Busy,
+        }
+    }
+
+    fn look_with(&self, known: &mut Known, is_doubtful: impl Fn(&News) -> bool) -> Look {
         let read = read(&self.path, self.most, None);
         let said = match &read {
             Ok(text) if text.is_guess => known.chosen.or(known.saved),

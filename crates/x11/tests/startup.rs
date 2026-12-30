@@ -227,3 +227,21 @@ fn a_program_with_no_window_and_one_that_did_not_start_are_not_waited_for() {
     display.next_incoming().unwrap();
     assert_eq!(desktop.heard(&mut display), [format!(r#"remove: ID="{id}""#)]);
 }
+
+/// A command that the user started hands over to this program, which has windows already.
+#[test]
+fn what_another_process_was_started_for_is_done_here() {
+    let desktop = Desktop::new();
+    let mut display = desktop.connect();
+    for bad in ["bad\nid", ""] {
+        display.appeared(bad).unwrap();
+    }
+    display.appeared("launcher-1_TIME4242").unwrap();
+    display.next_incoming().unwrap();
+    assert_eq!(desktop.heard(&mut display), [r#"remove: ID="launcher-1_TIME4242""#]);
+    // The clock is the server's own, and goes on.
+    let first = display.now().unwrap();
+    sleep(Duration::from_millis(30));
+    let passed = display.now().unwrap().wrapping_sub(first);
+    assert!((20..10_000).contains(&passed), "{passed} ms");
+}

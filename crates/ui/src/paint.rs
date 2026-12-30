@@ -146,8 +146,8 @@ pub(crate) fn paint<M: 'static>(
             Kind::Bar => paint_bar(canvas, theme, node.rect, look.outlined),
             Kind::Column(_) | Kind::Row(_) | Kind::Grid(_) | Kind::Split(_) => {}
         }
-        // A view shows the place itself, which may be only a part of it.
-        if state.drop == Some(raw) && !matches!(node.kind, Kind::View(_)) {
+        // A view and a bar of tabs show the place themselves, which may be only a part of them.
+        if state.drop == Some(raw) && !matches!(node.kind, Kind::View(_) | Kind::Tabs(_)) {
             let all = Edges { top_left: theme.drop_target, bottom_right: theme.drop_target };
             canvas.thick_bevel(node.rect, all, theme.bevel.saturating_mul(2));
         }

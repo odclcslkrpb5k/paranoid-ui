@@ -1,14 +1,17 @@
-//! Hearing of what other programs do to the file. A thread waits on its folder, which sees a new file
-//! put in the place of the old one as well as a file written into.
+//! Hearing of what other programs do to files. One thread waits on the folders of all documents, which sees a new file
+//! put in the place of the old one as well as a file written into. There is one for all, as the system lets a user have some 128 of what it waits on.
 
+use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::io;
 use std::mem::MaybeUninit;
 use std::os::fd::OwnedFd;
 use std::os::unix::ffi::OsStrExt as _;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::thread;
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use rustix::event::{EventfdFlags, PollFd, PollFlags, Timespec, eventfd, poll};
@@ -29,6 +32,8 @@ const CONFIRM: Duration = Duration::from_millis(500);
 /// How often to look whether a folder that went away is back: the first time, and at most.
 const RETRY: Duration = Duration::from_secs(1);
 const RETRY_MOST: Duration = Duration::from_secs(30);
+/// How soon to look again at a document that this program is just writing.
+const BUSY: Duration = Duration::from_millis(50);
 
 /// What another program did to the file.
 #[derive(Debug)]
@@ -43,13 +48,56 @@ pub enum News {
 /// A watch on a document's file. When it is dropped it stops, after what it is telling just then.
 #[derive(Debug)]
 pub struct Watch {
-    stop: Arc<OwnedFd>,
+    number: u64,
+    orders: Sender<Order>,
+    wake: Arc<OwnedFd>,
 }
 
 impl Drop for Watch {
     fn drop(&mut self) {
-        // It counts, and is far from full.
-        let _best_effort = rustix::io::write(&*self.stop, &1_u64.to_ne_bytes());
+        drop(self.orders.send(Order::Stop(self.number)));
+        wake(&self.wake);
+    }
+}
+
+/// Wakes the thread.
+fn wake(it: &OwnedFd) {
+    // It counts, and is far from full.
+    let _best_effort = rustix::io::write(it, &1_u64.to_ne_bytes());
+}
+
+enum Order {
+    Watch(Box<Watched>),
+    Stop(u64),
+}
+
+/// The thread that there is while anything is watched.
+struct Hub {
+    orders: Sender<Order>,
+    wake: Arc<OwnedFd>,
+    folders: Arc<Folders>,
+    /// The number of the last watch.
+    last: u64,
+    thread: JoinHandle<()>,
+}
+
+static HUB: Mutex<Option<Hub>> = Mutex::new(None);
+
+fn hub() -> MutexGuard<'static, Option<Hub>> {
+    HUB.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl Hub {
+    fn begin() -> io::Result<Self> {
+        let wake = Arc::new(eventfd(0, EventfdFlags::CLOEXEC | EventfdFlags::NONBLOCK)?);
+        let events = inotify::init(CreateFlags::CLOEXEC | CreateFlags::NONBLOCK)?;
+        let folders = Arc::new(Folders { events, uses: Mutex::default() });
+        let (orders, taken) = channel();
+        let watcher =
+            Watcher { wake: Arc::clone(&wake), folders: Arc::clone(&folders), all: Vec::new() };
+        let thread = thread::Builder::new().name("documents".to_owned());
+        let thread = thread.spawn(move || watcher.work(&taken))?;
+        Ok(Self { orders, wake, folders, last: 0, thread })
     }
 }
 
@@ -57,56 +105,116 @@ impl Document {
     /// Calls `tell` on a thread each time another program has changed the file. A save of this document is
     /// not told. What changed since the document was read is told at once.
     ///
+    /// All documents of the program have the same thread, so `tell` should only pass the news on.
+    ///
     /// Not heard is what another computer does on a network drive; `look` finds that.
     ///
     /// # Errors
     /// When there are too many threads, watches or open files.
     pub fn watch(&self, tell: impl FnMut(News) + Send + 'static) -> io::Result<Watch> {
-        let stop = Arc::new(eventfd(0, EventfdFlags::CLOEXEC | EventfdFlags::NONBLOCK)?);
-        let mut watcher = Watcher { document: self.clone(), stop: Arc::clone(&stop), tell };
-        let places = match places(self.path()) {
-            Ok(places) => Some(places),
-            // The folder is not there yet.
-            Err(Errno::NOENT | Errno::NOTDIR) => None,
-            Err(why) => return Err(why.into()),
+        let mut there = hub();
+        let mut hub = match there.take() {
+            Some(hub) if !hub.thread.is_finished() => hub,
+            // Or it failed, as something of an application's did when it was dropped.
+            Some(_) | None => Hub::begin()?,
         };
-        thread::Builder::new().name("document".to_owned()).spawn(move || watcher.work(places))?;
-        Ok(Watch { stop })
+        let places = match hub.folders.places(self.path()) {
+            Ok(places) => Ok(places),
+            // The folder is not there yet.
+            Err(Errno::NOENT | Errno::NOTDIR) => Ok(Vec::new()),
+            Err(why) => Err(why),
+        };
+        hub.last = hub.last.saturating_add(1);
+        let number = hub.last;
+        let watch = places.map(|places| {
+            let watched = Watched {
+                number,
+                document: self.clone(),
+                tell: Box::new(tell),
+                // After the watch has begun, so that nothing is missed between the two.
+                due: Some(Due { at: Instant::now(), first: Instant::now(), what: What::Look }),
+                retry: RETRY,
+                places,
+            };
+            drop(hub.orders.send(Order::Watch(Box::new(watched))));
+            Watch { number, orders: hub.orders.clone(), wake: Arc::clone(&hub.wake) }
+        });
+        // Also if nothing came of it: a thread without anything to do ends.
+        wake(&hub.wake);
+        *there = Some(hub);
+        Ok(watch?)
     }
 }
 
-/// The folders to listen to, and the names there that matter: the file's own, and its link's.
-struct Places {
+/// The folders to listen to. Several documents may be in one, which the system counts once.
+struct Folders {
     events: OwnedFd,
-    names: Vec<(i32, OsString)>,
+    uses: Mutex<BTreeMap<i32, usize>>,
 }
 
-fn places(path: &Path) -> Result<Places, Errno> {
-    let io = |why: io::Error| Errno::from_io_error(&why).unwrap_or(Errno::NOENT);
-    let (folder, name) = place::target(path).map_err(io)?;
-    let mut all = vec![(folder, name)];
-    if let Some(name) = path.file_name() {
-        let folder = path.parent().filter(|folder| !folder.as_os_str().is_empty());
-        let folder: PathBuf =
-            folder.unwrap_or_else(|| Path::new(".")).canonicalize().map_err(io)?;
-        if all.iter().all(|(there, called)| (there, called.as_os_str()) != (&folder, name)) {
-            all.push((folder, name.to_owned()));
+/// A folder by the number that events have, and the name there that matters: the file's own, or its link's.
+type Place = (i32, OsString);
+
+impl Folders {
+    fn uses(&self) -> MutexGuard<'_, BTreeMap<i32, usize>> {
+        self.uses.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Begins to listen where a file is.
+    fn places(&self, path: &Path) -> Result<Vec<Place>, Errno> {
+        let io = |why: io::Error| Errno::from_io_error(&why).unwrap_or(Errno::NOENT);
+        let (folder, name) = place::target(path).map_err(io)?;
+        let mut all = vec![(folder, name)];
+        if let Some(name) = path.file_name() {
+            let folder = path.parent().filter(|folder| !folder.as_os_str().is_empty());
+            let folder: PathBuf =
+                folder.unwrap_or_else(|| Path::new(".")).canonicalize().map_err(io)?;
+            if all.iter().all(|(there, called)| (there, called.as_os_str()) != (&folder, name)) {
+                all.push((folder, name.to_owned()));
+            }
+        }
+        let kinds = WatchFlags::CLOSE_WRITE
+            | WatchFlags::MODIFY
+            | WatchFlags::CREATE
+            | WatchFlags::DELETE
+            | WatchFlags::MOVED_TO
+            | WatchFlags::MOVED_FROM
+            | WatchFlags::MOVE_SELF
+            | WatchFlags::ONLYDIR;
+        // Held meanwhile, or another document's could be taken away between the two steps.
+        let mut uses = self.uses();
+        let mut places = Vec::new();
+        for (folder, name) in all {
+            match inotify::add_watch(&self.events, folder, kinds) {
+                Ok(number) => {
+                    let count = uses.entry(number).or_default();
+                    *count = count.saturating_add(1);
+                    places.push((number, name));
+                }
+                Err(why) => {
+                    drop(uses);
+                    self.leave(places);
+                    return Err(why);
+                }
+            }
+        }
+        Ok(places)
+    }
+
+    /// Stops listening there, unless others do.
+    fn leave(&self, places: Vec<Place>) {
+        let mut uses = self.uses();
+        for (number, _) in places {
+            let left = uses.get(&number).map_or(0, |count| count.saturating_sub(1));
+            if left == 0 {
+                uses.remove(&number);
+                // The system may have done so already, with the folder.
+                let _best_effort = inotify::remove_watch(&self.events, number);
+            } else {
+                uses.insert(number, left);
+            }
         }
     }
-    let events = inotify::init(CreateFlags::CLOEXEC | CreateFlags::NONBLOCK)?;
-    let kinds = WatchFlags::CLOSE_WRITE
-        | WatchFlags::MODIFY
-        | WatchFlags::CREATE
-        | WatchFlags::DELETE
-        | WatchFlags::MOVED_TO
-        | WatchFlags::MOVED_FROM
-        | WatchFlags::MOVE_SELF
-        | WatchFlags::ONLYDIR;
-    let names = all
-        .into_iter()
-        .map(|(folder, name)| Ok((inotify::add_watch(&events, folder, kinds)?, name)))
-        .collect::<Result<_, Errno>>()?;
-    Ok(Places { events, names })
 }
 
 /// Whether this may be a save half done: a program that empties a file before it fills it, or removes it first.
@@ -136,135 +244,189 @@ fn delay(change: Change, first: Instant, now: Instant) -> Duration {
     settle.min(MOST.saturating_sub(now.saturating_duration_since(first)))
 }
 
-/// Why waiting has ended.
+/// What is to be done with a document.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Woken {
-    Changed,
-    /// A folder is gone, or has another name.
-    Moved,
-    Stopped,
+enum What {
+    Look,
+    /// Its folder is another now, or may be.
+    Move,
+    /// Look once more, and believe it.
+    Confirm,
 }
 
-struct Watcher<F> {
+#[derive(Clone, Copy, Debug)]
+struct Due {
+    at: Instant,
+    /// When the first change was seen.
+    first: Instant,
+    what: What,
+}
+
+/// A document that is watched.
+struct Watched {
+    number: u64,
     document: Document,
-    stop: Arc<OwnedFd>,
-    tell: F,
+    tell: Box<dyn FnMut(News) + Send>,
+    /// None if its folder is not there.
+    places: Vec<Place>,
+    due: Option<Due>,
+    retry: Duration,
 }
 
-impl<F: FnMut(News)> Watcher<F> {
-    fn work(&mut self, mut places: Option<Places>) {
-        let mut retry = RETRY;
-        loop {
-            // After the watch has begun, so that nothing is missed between the two.
-            if self.look().is_none() {
-                return;
-            }
-            let woken = match &places {
-                Some(places) => self.wait(places),
-                None if self.is_stopped_within(retry) => Woken::Stopped,
-                None => {
-                    retry = retry.saturating_mul(2).min(RETRY_MOST);
-                    Woken::Moved
-                }
-            };
-            if woken == Woken::Stopped {
-                return;
-            }
-            // Each time anew, as a link may lead elsewhere now.
-            places = self::places(self.document.path()).ok();
-            if places.is_some() {
-                retry = RETRY;
-            }
+impl Watched {
+    /// The file was changed.
+    fn hears(&mut self, change: Change, now: Instant) {
+        // What is to be confirmed is read then as it is, with all that came until then.
+        if self.due.is_some_and(|due| due.what != What::Look) {
+            return;
         }
+        let first = self.due.map_or(now, |due| due.first);
+        let at = now.checked_add(delay(change, first, now)).unwrap_or(now);
+        self.due = Some(Due { at, first, what: What::Look });
     }
 
-    /// Tells what has changed; nothing when it is to stop.
-    fn look(&mut self) -> Option<()> {
-        let mut seen = self.document.look_unless(is_doubtful);
-        if matches!(seen, Look::Doubtful) {
-            if self.is_stopped_within(CONFIRM) {
-                return None;
-            }
-            seen = self.document.look_unless(|_| false);
-        }
-        if let Look::News(news) = seen {
-            (self.tell)(news);
-        }
-        Some(())
+    fn is_due(&self, now: Instant) -> bool {
+        self.due.is_some_and(|due| due.at <= now)
     }
 
-    fn is_stopped_within(&self, time: Duration) -> bool {
-        let end = Instant::now().checked_add(time);
-        loop {
-            let left = end.map(|end| end.saturating_duration_since(Instant::now()));
-            let mut on = [PollFd::new(&*self.stop, PollFlags::IN)];
-            match poll(&mut on, left.and_then(|left| Timespec::try_from(left).ok()).as_ref()) {
-                Ok(0) => return false,
-                Err(Errno::INTR) => {}
-                Ok(_) | Err(_) => return true,
-            }
-        }
+    /// Does this after some time.
+    fn after(&mut self, now: Instant, time: Duration, what: What) {
+        self.due = Some(Due { at: now.checked_add(time).unwrap_or(now), first: now, what });
     }
 
-    /// Waits until the file is worth reading.
-    fn wait(&self, places: &Places) -> Woken {
-        // When it is to be read, and when the first change was seen.
-        let mut due: Option<(Instant, Instant)> = None;
-        loop {
-            let left = due.map(|(at, _)| at.saturating_duration_since(Instant::now()));
-            if left == Some(Duration::ZERO) {
-                return Woken::Changed;
+    /// Does what is due. False if it is of no use any more, as whoever is told failed.
+    fn work(&mut self, folders: &Folders) -> bool {
+        let Some(due) = self.due.take() else { return true };
+        if due.what != What::Confirm {
+            // Each time anew, as a link may lead elsewhere now. The new one first: then nothing is missed.
+            let places = folders.places(self.document.path()).unwrap_or_default();
+            folders.leave(std::mem::replace(&mut self.places, places));
+        }
+        let now = Instant::now();
+        if self.places.is_empty() {
+            self.after(now, self.retry, What::Move);
+            self.retry = self.retry.saturating_mul(2).min(RETRY_MOST);
+        } else {
+            self.retry = RETRY;
+        }
+        let believes = due.what == What::Confirm;
+        match self.document.look_unless(|news| !believes && is_doubtful(news)) {
+            Look::Same => true,
+            Look::Busy => {
+                self.after(now, BUSY, due.what);
+                true
             }
-            let left = left.and_then(|left| Timespec::try_from(left).ok());
-            let mut on = [
-                PollFd::new(&*self.stop, PollFlags::IN),
-                PollFd::new(&places.events, PollFlags::IN),
-            ];
-            match poll(&mut on, left.as_ref()) {
-                Ok(_) | Err(Errno::INTR) => {}
-                Err(_) => return Woken::Stopped,
+            Look::Doubtful => {
+                self.after(now, CONFIRM, What::Confirm);
+                true
             }
-            if on.first().is_some_and(|stop| !stop.revents().is_empty()) {
-                return Woken::Stopped;
-            }
-            match changes(places) {
-                Ok(None) => {}
-                Ok(Some(change)) => {
-                    let now = Instant::now();
-                    let first = due.map_or(now, |(_, first)| first);
-                    due = Some((now.checked_add(delay(change, first, now)).unwrap_or(now), first));
-                }
-                Err(_) => return Woken::Moved,
-            }
+            Look::News(news) => catch_unwind(AssertUnwindSafe(|| (self.tell)(news))).is_ok(),
         }
     }
 }
 
-/// The last change of the file among the events that wait. An error when a folder is no longer there.
-fn changes(places: &Places) -> Result<Option<Change>, Errno> {
-    let mut buffer = [MaybeUninit::uninit(); BUFFER];
-    let mut reader = inotify::Reader::new(&places.events, &mut buffer);
-    let mut last = None;
-    loop {
-        match reader.next() {
-            Ok(event) => {
-                let what = event.events();
-                if what.intersects(ReadFlags::IGNORED | ReadFlags::MOVE_SELF) {
-                    return Err(Errno::NOENT);
+/// The thread.
+struct Watcher {
+    wake: Arc<OwnedFd>,
+    folders: Arc<Folders>,
+    all: Vec<Watched>,
+}
+
+impl Watcher {
+    fn work(mut self, orders: &Receiver<Order>) {
+        loop {
+            for order in orders.try_iter() {
+                self.take(order);
+            }
+            if self.all.is_empty() && self.ends(orders) {
+                return;
+            }
+            let now = Instant::now();
+            let folders = &self.folders;
+            self.all.retain_mut(|watched| {
+                let stays = !watched.is_due(now) || watched.work(folders);
+                if !stays {
+                    folders.leave(std::mem::take(&mut watched.places));
                 }
-                let name = event.file_name().map(|name| OsStr::from_bytes(name.to_bytes()));
-                let is_ours = name.is_some_and(|name| {
-                    places.names.iter().any(|(watch, ours)| *watch == event.wd() && ours == name)
-                });
-                // Too many to keep: ours may have been among them.
-                if is_ours || what.contains(ReadFlags::QUEUE_OVERFLOW) {
-                    let is_writing = what.contains(ReadFlags::MODIFY);
-                    last = Some(if is_writing { Change::Writing } else { Change::Done });
+                stays
+            });
+            if self.wait().is_err() {
+                // Nothing more can be heard, and the next watch begins anew.
+                *hub() = None;
+                return;
+            }
+        }
+    }
+
+    fn take(&mut self, order: Order) {
+        match order {
+            Order::Watch(watched) => self.all.push(*watched),
+            Order::Stop(number) => {
+                for gone in self.all.extract_if(.., |watched| watched.number == number) {
+                    self.folders.leave(gone.places);
                 }
             }
-            Err(Errno::AGAIN) => return Ok(last),
-            Err(Errno::INTR) => {}
+        }
+    }
+
+    /// Whether there is nothing to do, and nobody just now brings something.
+    fn ends(&mut self, orders: &Receiver<Order>) -> bool {
+        let mut hub = hub();
+        for order in orders.try_iter() {
+            self.take(order);
+        }
+        if self.all.is_empty() {
+            *hub = None;
+        }
+        self.all.is_empty()
+    }
+
+    /// Waits for an order, for a change of a folder, or until something is due.
+    fn wait(&mut self) -> Result<(), Errno> {
+        let due = self.all.iter().filter_map(|watched| Some(watched.due?.at)).min();
+        let left = due.map(|due| due.saturating_duration_since(Instant::now()));
+        let left = left.and_then(|left| Timespec::try_from(left).ok());
+        let mut on = [
+            PollFd::new(&*self.wake, PollFlags::IN),
+            PollFd::new(&self.folders.events, PollFlags::IN),
+        ];
+        match poll(&mut on, left.as_ref()) {
+            Ok(_) | Err(Errno::INTR) => {}
             Err(why) => return Err(why),
+        }
+        // How often it was woken is nothing to know.
+        let _count = rustix::io::read(&*self.wake, &mut [0_u8; 8]);
+        self.hear()
+    }
+
+    /// Passes the events that wait on to the documents that they are about.
+    fn hear(&mut self) -> Result<(), Errno> {
+        let mut buffer = [MaybeUninit::uninit(); BUFFER];
+        let mut reader = inotify::Reader::new(&self.folders.events, &mut buffer);
+        let now = Instant::now();
+        loop {
+            let event = match reader.next() {
+                Ok(event) => event,
+                Err(Errno::AGAIN) => return Ok(()),
+                Err(Errno::INTR) => continue,
+                Err(why) => return Err(why),
+            };
+            let what = event.events();
+            let is_gone = what.intersects(ReadFlags::IGNORED | ReadFlags::MOVE_SELF);
+            let change =
+                if what.contains(ReadFlags::MODIFY) { Change::Writing } else { Change::Done };
+            let name = event.file_name().map(|name| OsStr::from_bytes(name.to_bytes()));
+            for watched in &mut self.all {
+                let here = || watched.places.iter().filter(|place| place.0 == event.wd());
+                if is_gone && here().next().is_some() {
+                    watched.after(now, Duration::ZERO, What::Move);
+                } else if what.contains(ReadFlags::QUEUE_OVERFLOW)
+                    || name.is_some_and(|name| here().any(|(_, ours)| ours == name))
+                {
+                    // Too many to keep: ours may have been among them.
+                    watched.hears(change, now);
+                }
+            }
         }
     }
 }

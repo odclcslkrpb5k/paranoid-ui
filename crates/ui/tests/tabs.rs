@@ -4,9 +4,9 @@ use std::time::Duration;
 
 use paranoid_ui::theme::CLASSIC;
 use paranoid_ui::{
-    App, Button, Canvas, Color, Column, Desktop, Event, FontFiles, Fonts, Id, Key, Label,
-    Modifiers, MouseButton, Panel, Point, Program, Progress, Rect, Size, TabBar, TabId, TextSize,
-    Ui, UiError, Window, WindowId,
+    Action, App, Button, Canvas, Color, Column, Desktop, DragEnd, DragOver, DragPlan, Event,
+    FontFiles, Fonts, Got, Id, Key, Label, Modifiers, Moment, MouseButton, Order, Panel, Point,
+    Program, Progress, Rect, Size, TabBar, TabId, TextSize, Ui, UiError, Window, WindowId,
 };
 use proptest::prelude::*;
 
@@ -397,4 +397,176 @@ fn a_tab_goes_where_it_is_put_and_the_selected_one_stays() {
     // It is where it is shown, too.
     desk.show();
     assert_eq!(desk.press(2 + 2 * 77 + 5), [Message::Selected(middle)]);
+}
+
+/// Windows of one program with a bar each, whose application moves tabs between them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Told {
+    Moved(TabId, usize),
+    Left(TabId),
+    Came(TabId, usize),
+}
+
+#[derive(Default)]
+struct Log(Vec<(Option<WindowId>, Told)>, Option<Moment>);
+
+impl App for Log {
+    type Message = Told;
+
+    fn update(
+        &mut self,
+        program: &mut Program<Told>,
+        from: Option<WindowId>,
+        message: Told,
+    ) -> Result<(), UiError> {
+        self.0.push((from, message));
+        self.1 = program.moment();
+        Ok(())
+    }
+}
+
+struct Windows {
+    program: Program<Told>,
+    log: Log,
+    bars: Vec<(WindowId, Id<TabBar<Told>>, Vec<TabId>)>,
+}
+
+#[expect(clippy::unwrap_used, clippy::indexing_slicing, reason = "a test: a panic is the failure")]
+impl Windows {
+    fn new(titles: &[&[&str]]) -> Self {
+        let fonts = Fonts::from_files(FILES, TextSize::pixels(13)).unwrap();
+        let mut program = Program::new(fonts, CLASSIC).unwrap();
+        let bars = titles.iter().map(|titles| {
+            let build = |ui: &mut Ui<Told>| {
+                ui.set_margin(0);
+                let bar = TabBar::new().on_move(Told::Moved);
+                let bar = bar.on_leave(Told::Left).on_arrive(Told::Came);
+                let bar = ui.add(ui.root(), bar)?;
+                let tabs =
+                    titles.iter().map(|&title| ui.add_tab(bar, title)).collect::<Result<_, _>>()?;
+                Ok((bar, tabs))
+            };
+            let (id, (bar, tabs)) = program.open(Window::new("Tabs"), build).unwrap().unwrap();
+            program.window(id).unwrap().layout(Size::new(400, 200));
+            (id, bar, tabs)
+        });
+        let bars = bars.collect();
+        drop(program.take_orders());
+        Self { program, log: Log::default(), bars }
+    }
+
+    fn event(&mut self, window: usize, event: Event) {
+        self.program.event(&mut self.log, self.bars[window].0, event, None).unwrap();
+        self.program.window(self.bars[window].0).unwrap().layout(Size::new(400, 200));
+    }
+
+    fn drags(&mut self) -> Vec<(u64, DragPlan)> {
+        let orders = self.program.take_orders().into_iter().filter_map(|order| {
+            if let Order::Drag(_, number, plan) = order { Some((number, plan)) } else { None }
+        });
+        orders.collect()
+    }
+
+    /// Pulls the first tab of a window down out of its bar.
+    fn pull(&mut self, window: usize) -> (u64, DragOver) {
+        self.event(window, Event::Pressed(Point::new(10, 12), LEFT, PLAIN, 0));
+        for y in [20, 30, 100] {
+            self.event(window, Event::PointerMoved(Point::new(14, y)));
+        }
+        let drags = self.drags();
+        assert_eq!(drags.len(), 1);
+        let (number, plan) = &drags[0];
+        assert!(plan.picture.is_some());
+        let over = DragOver {
+            at: Point::new(1000, 0),
+            formats: plan.formats.clone(),
+            actions: plan.actions.clone(),
+            asked: plan.actions[0],
+        };
+        (*number, over)
+    }
+
+    fn over(&mut self, window: usize, over: &DragOver, x: i32) -> bool {
+        let over = DragOver { at: Point::new(x, 12), ..over.clone() };
+        self.program.drag_over(&mut self.log, self.bars[window].0, over).unwrap().is_some()
+    }
+
+    /// Lets go there, and hands the data over, which is none.
+    fn drop(&mut self, window: usize, over: &DragOver, x: i32) -> bool {
+        let over = DragOver { at: Point::new(x, 12), ..over.clone() };
+        let id = self.bars[window].0;
+        let Some((number, _)) = self.program.dropped(&mut self.log, id, &over, None).unwrap()
+        else {
+            return false;
+        };
+        let got = Got::Data { format: over.formats[0].clone(), bytes: Vec::new() };
+        self.program.clipboard_answer(&mut self.log, id, number, got).unwrap();
+        true
+    }
+
+    fn told(&mut self) -> Vec<(Option<WindowId>, Told)> {
+        std::mem::take(&mut self.log.0)
+    }
+
+    fn order(&mut self, window: usize) -> Vec<TabId> {
+        let (id, bar, _) = self.bars[window];
+        self.program.window(id).unwrap().tabs(bar).unwrap()
+    }
+
+    fn picture(&mut self, window: usize) -> Vec<u8> {
+        let size = Size::new(400, 200);
+        let ui = self.program.window(self.bars[window].0).unwrap();
+        ui.layout(size);
+        ui.event(Event::Exposed(Rect::of(size)));
+        let mut canvas = Canvas::new(size).unwrap();
+        ui.paint(&mut canvas);
+        canvas.rows(Rect::of(size)).to_vec()
+    }
+}
+
+// All in one test: which tab is dragged is a matter of the program, as there is one pointer.
+#[test]
+fn a_tab_goes_to_another_window_or_out_of_all_or_nowhere() {
+    let mut all = Windows::new(&[&["one", "two", "three"], &["four", "five"]]);
+    let ids: Vec<WindowId> = all.bars.iter().map(|bar| bar.0).collect();
+    let tabs: Vec<Vec<TabId>> = all.bars.iter().map(|bar| bar.2.clone()).collect();
+    let (one, first) = (tabs[0][0], tabs[0].clone());
+    // To the other window, between its two. It shows where, and the tab stays until the application removes it.
+    let plain = all.picture(1);
+    let (number, over) = all.pull(0);
+    assert!(all.over(1, &over, 35));
+    let marked = all.picture(1);
+    assert_ne!(marked, plain);
+    all.program.drag_left(&mut all.log, ids[1]).unwrap();
+    assert_eq!(all.picture(1), plain);
+    assert!(all.over(1, &over, 35) && all.drop(1, &over, 35));
+    assert_eq!(all.picture(1), plain);
+    assert_eq!(all.told(), [(Some(ids[1]), Told::Came(one, 1))]);
+    all.program.drag_ended(&mut all.log, number, DragEnd::Dropped(Action::Copy), None).unwrap();
+    assert_eq!((all.told(), all.order(0)), (vec![], first.clone()));
+    // Let go over the desktop, or over a program that says it took it: out of all.
+    for end in [DragEnd::Nowhere, DragEnd::Refused, DragEnd::Dropped(Action::Copy)] {
+        let (number, over) = all.pull(0);
+        assert!(all.over(1, &over, 35));
+        all.program.drag_left(&mut all.log, ids[1]).unwrap();
+        all.program.drag_wanted(&mut all.log, number, 1, over.formats[0].clone(), true).unwrap();
+        let moment = Some(Moment::for_tests(number.try_into().unwrap()));
+        all.program.drag_ended(&mut all.log, number, end, moment).unwrap();
+        assert_eq!(all.log.1, moment, "or a new window would not get the keyboard");
+        assert_eq!(all.told(), [(Some(ids[0]), Told::Left(one))], "{end:?}");
+    }
+    // Escape: as if nothing had been.
+    let (number, over) = all.pull(0);
+    all.program.drag_ended(&mut all.log, number, DragEnd::Cancelled, None).unwrap();
+    assert_eq!((all.told(), all.order(0)), (vec![], first));
+    // No tab is on its way now, whoever says so. And what is no tab is not taken while one is.
+    assert!(!all.over(1, &over, 35) && !all.drop(1, &over, 35));
+    let (number, over) = all.pull(0);
+    let file = DragOver { formats: vec!["text/uri-list".into()], ..over.clone() };
+    assert!(!all.over(1, &file, 35));
+    // Back into its own bar, at the end: that is a move.
+    assert!(all.over(0, &over, 390) && all.drop(0, &over, 390));
+    all.program.drag_ended(&mut all.log, number, DragEnd::Dropped(Action::Copy), None).unwrap();
+    assert_eq!(all.told(), [(Some(ids[0]), Told::Moved(one, 2))]);
+    assert_eq!(all.order(0), [tabs[0][1], tabs[0][2], one]);
 }

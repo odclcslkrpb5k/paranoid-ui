@@ -267,7 +267,9 @@ fn the_end_is_heard_of_once_without_the_window_and_keeps_the_program() {
     desk.wanted(number, 1, URIS);
     desk.log.0.clear();
     for _ in 0..2 {
-        desk.program.drag_ended(&mut desk.log, number, DragEnd::Lost { given: true }).unwrap();
+        desk.program
+            .drag_ended(&mut desk.log, number, DragEnd::Lost { given: true }, None)
+            .unwrap();
     }
     let ended = Message::Ended(DragEnd::Lost { given: true });
     assert_eq!(desk.log.0, [(Some(desk.id), ended)]);
@@ -496,6 +498,6 @@ fn a_view_with_messages_of_its_own_has_them_translated_everywhere() {
         matches!(desk.heard().as_slice(), [Message::Wanted(wanted)] if wanted.format() == URIS)
     );
     assert_eq!(desk.given(), [(1, Some(b"text".to_vec())), (2, None)]);
-    desk.program.drag_ended(&mut desk.log, number, DragEnd::Lost { given: true }).unwrap();
+    desk.program.drag_ended(&mut desk.log, number, DragEnd::Lost { given: true }, None).unwrap();
     assert_eq!(desk.heard(), [Message::Ended(DragEnd::Lost { given: true })]);
 }

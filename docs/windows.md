@@ -169,6 +169,24 @@ if command.spawn().is_err() {
 - **Being started** needs nothing from the application. The first window carries the token, and the
   desktop is told when it is shown, or that the program runs without one.
 
+### A command that hands over to a program that runs
+
+`foresheet FILE` asks the Foresheet that runs to open the file, and ends. The user looks at the command, and the window belongs to the other process:
+
+```rust,ignore
+// In the command, which needs no display. Send it along with the file:
+let token = given_token();
+// In the program that runs, for the message that brings both:
+program.asked_by(token.as_deref());
+program.raise(window);              // or `program.open(..)`
+```
+
+- **Until that message is dealt with,** what is raised or opened answers what the user did there: it gets the keyboard, and the desktop stops showing that something starts.
+- **Without a token** the command came from a terminal, say, and counts as just now. Only believe that of a command of the same user that asked a moment ago.
+- On Wayland the token will be needed.
+
+Checked by hand with xfwm4 on Xvfb (2026-12-30), focus stealing prevention on and off: a window opened so gets the keyboard, and one opened without `asked_by` stays behind the window in use.
+
 Checked by hand with xfwm4 on Xvfb (2026-12-22): a program started from a menu comes up in front. With
 focus stealing prevention on, which is not xfwm4's default, one started for a click long past opens
 behind the window in use.

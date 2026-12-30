@@ -146,3 +146,88 @@ fn an_encoding_once_chosen_is_kept() {
     assert_eq!((text.text.as_str(), text.encoding), ("cafés, thé", Encoding::Utf8));
     fs::remove_dir_all(&folder).unwrap();
 }
+
+/// The system gives a user 128 of what a program waits with: one for each file would leave none for the last of these.
+#[test]
+fn any_number_of_files_is_watched_with_one() {
+    let folder = folder("many");
+    let (sender, news) = mpsc::channel();
+    let path = |number: usize| folder.join(format!("{}/{number}.txt", number % 3));
+    for part in 0..3 {
+        fs::create_dir(folder.join(part.to_string())).unwrap();
+    }
+    let mut watches: Vec<Watch> = (0..200)
+        .map(|number| {
+            fs::write(path(number), "one").unwrap();
+            let (document, _) = Document::open(path(number), MOST).unwrap();
+            let sender = sender.clone();
+            document.watch(move |new| drop(sender.send((number, new)))).unwrap()
+        })
+        .collect();
+    let waits = || {
+        let links = fs::read_dir("/proc/self/fd").unwrap().flatten();
+        let targets = links.filter_map(|link| fs::read_link(link.path()).ok());
+        targets.filter(|target| target.to_string_lossy().contains("inotify")).count()
+    };
+    assert_eq!(waits(), 1);
+    // The first ones go, with whatever they shared their folders with staying.
+    drop(watches.drain(..100));
+    for number in [0, 99, 100, 199] {
+        fs::write(path(number), "two").unwrap();
+    }
+    let mut heard: Vec<usize> = (0..2).map(|_| news.recv_timeout(LONG).unwrap().0).collect();
+    heard.sort_unstable();
+    assert_eq!(heard, [100, 199]);
+    assert!(news.recv_timeout(QUIET).is_err());
+    // With the last one all ends, and the next begins anew.
+    drop(watches);
+    let began = std::time::Instant::now();
+    while waits() > 0 {
+        assert!(began.elapsed() < LONG);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let (_document, _, _watch, news) = watched(&path(5));
+    fs::write(path(5), "two").unwrap();
+    assert!(becomes(&news, "two"));
+    fs::remove_dir_all(&folder).unwrap();
+}
+
+/// Whoever is told of one document and fails takes no other with it.
+#[test]
+fn one_that_fails_ends_only_itself() {
+    let folder = folder("fails");
+    let (one, two) = (folder.join("one"), folder.join("two"));
+    fs::write(&one, "1").unwrap();
+    fs::write(&two, "1").unwrap();
+    let (_document, _, _watch, news) = watched(&two);
+    let (document, _) = Document::open(&one, MOST).unwrap();
+    let (sender, failing) = mpsc::channel::<()>();
+    let _failing = document.watch(move |_| {
+        let _held = &sender;
+        panic!("as it is meant to")
+    });
+    fs::write(&one, "2").unwrap();
+    assert!(matches!(failing.recv_timeout(LONG), Err(mpsc::RecvTimeoutError::Disconnected)));
+    fs::write(&two, "2").unwrap();
+    assert!(becomes(&news, "2"));
+    // Not even if it fails when it is dropped, which ends the thread: the next watch has a new one.
+    let (dropped, is_dropped) = mpsc::channel();
+    let bomb = Bomb(dropped);
+    let watch = document.watch(move |_| assert!(bomb.0.send(()).is_ok())).unwrap();
+    drop(watch);
+    assert!(is_dropped.recv_timeout(LONG).is_ok());
+    std::thread::sleep(Duration::from_millis(300));
+    let (_document, _, _watch, news) = watched(&two);
+    fs::write(&two, "3").unwrap();
+    assert!(becomes(&news, "3"));
+    fs::remove_dir_all(&folder).unwrap();
+}
+
+/// Fails when it is dropped, and says that it was.
+struct Bomb(mpsc::Sender<()>);
+
+impl Drop for Bomb {
+    fn drop(&mut self) {
+        assert!(self.0.send(()).is_err(), "as it is meant to");
+    }
+}

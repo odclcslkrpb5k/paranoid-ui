@@ -152,6 +152,27 @@ pub(crate) fn save(path: &Path, bytes: &[u8], over: Over) -> Result<Saved, SaveE
     Ok(Saved { version: FileVersion::of(bytes), in_place })
 }
 
+/// Why a save could not put a new file in the place of the old one, if so.
+pub(crate) fn in_place(path: &Path) -> io::Result<Option<InPlace>> {
+    let (folder, name) = place::target(path)?;
+    let folder = place::folder(&folder)?;
+    let flags = OFlags::RDONLY | OFlags::NONBLOCK | OFlags::NOCTTY | OFlags::NOFOLLOW;
+    let old = match rustix::fs::openat(&folder, &name, flags | OFlags::CLOEXEC, Mode::empty()) {
+        Ok(old) => Old::new(&folder, &name, File::from(old))?,
+        Err(Errno::NOENT) => return Ok(None),
+        Err(why) => return Err(why.into()),
+    };
+    if old.state.nlink() > 1 {
+        return Ok(Some(InPlace::OtherNames));
+    }
+    // An empty one, which goes again without having had a name.
+    match beside(&old, b"") {
+        Ok(new) => Ok(new.err()),
+        Err(SaveError::Io(why)) => Err(why),
+        Err(why) => Err(io::Error::other(why)),
+    }
+}
+
 /// A file where there is none, and never over one that came meanwhile.
 fn make(folder: &OwnedFd, name: &OsStr, bytes: &[u8]) -> Result<(), SaveError> {
     // The system takes away what this user lets nobody have.

@@ -144,7 +144,7 @@ fn main() -> Result<(), RunError> {
 | `Toggle` | `check`, `radio`, or `button`: one that stays down |
 | `Entry` | one line to type in; `secret` for passwords, with an eye that shows them while the user is there |
 | `Progress` | how far something has got: `ui.set_progress(id, done, all)`, or `ui.set_busy(id)` |
-| `TabBar` | tabs: `ui.add_tab` or `ui.insert_tab`, then `ui.set_tab_page` with a `Column` the bar shows and hides |
+| `TabBar` | tabs: `ui.add_tab` or `ui.insert_tab`, then `ui.set_tab_page` with a `Column` the bar shows and hides; `on_leave` and `on_arrive` for tabs dragged to another window or out |
 | `Grid` | columns that line up: labels, and what they name |
 | `Row`, `Column` | children side by side, or stacked |
 | `Panel` | a column with an edge: `titled`, `raised`, `sunken`, or `notice` for an information bar |

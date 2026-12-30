@@ -65,6 +65,10 @@ The finding of installed formes (2026-12-29) brought 76: starting a program, rea
 
 Subtitles that are pictures (the same day) brought 169: the threads that the outline of text has as well, and rows of a picture that are looked through and put together. All sizes are bounded first. No new kind.
 
+Tabs that leave, a window for another process, and one watcher for all documents (2026-12-30) brought 449. Most are `x11rb` once more, in the short connection that asks for the
+server's clock, and in what now lies elsewhere as the compiler put it. The others are the standard library's channel, lock, thread and random keys. A tab is taken out of its list at the index that
+was just found there. The thread that all documents share can end only by a failure in what belongs to the application, when that is dropped: the next watch then begins a new one, which a test does.
+
 The editor's text in shared pieces (2026-12-30) brought 109. The new ones by kind are the text's `RefCell`: it is borrowed only within the methods of `EditorText`, none of which calls anything of the
 application's, so no borrow meets another. `Heights::follow` takes parts out of a list at places that it has bounded by its length. The rest is searching for `\r\n`, and what was there under other names.
 
@@ -79,7 +83,7 @@ No line of ours was found that outside data can make panic. By kind:
 - **`clamp`** with its ends the wrong way round, or not a number: the lower end is 0, the upper a
   size or a distance already found to be larger. Outlines with a point that is not finite are refused
   first, and larger ones than 1,024 pixels not drawn.
-- **`RefCell` borrowed twice:** only the fonts are in one. A view is called while they are borrowed,
+- **`RefCell` borrowed twice:** the text of an editor, which is borrowed only inside a call of its own that calls nothing of the application's, and the fonts. A view is called while they are borrowed,
   and cannot borrow them again: it is given no `Ui`, and the compiler lets it keep none.
   The list of a drop-down control is called by its window, which does not borrow them then.
 - **Inside the standard library's maps and channels:** its own checks of itself.

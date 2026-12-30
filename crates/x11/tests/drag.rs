@@ -344,7 +344,7 @@ fn a_flick_drops_though_the_button_is_up_before_the_drag_begins() {
 }
 
 #[test]
-fn a_no_an_escape_and_a_closed_window_cancel() {
+fn a_no_an_escape_and_a_closed_window_end_it() {
     let (_server, raw, mut a, mut b) = two();
     b.verdict = None;
     a.drag(1);
@@ -365,7 +365,8 @@ fn a_no_an_escape_and_a_closed_window_cancel() {
     until("the drag", &mut [&mut a, &mut b], |sides| sides[1].over.len() > before);
     a.display.close(a.window).expect("the server is there");
     until("closing", &mut [&mut a, &mut b], |s| s[0].ended.len() == 3 && s[1].left == 3);
-    assert_eq!(a.ended, [1, 2, 3].map(|number| (number, DragEnd::Cancelled)));
+    let ends = [DragEnd::Nowhere, DragEnd::Cancelled, DragEnd::Cancelled];
+    assert_eq!(a.ended, [1, 2, 3].into_iter().zip(ends).collect::<Vec<_>>());
     assert_eq!((a.wanted.len(), b.got.len()), (0, 0));
 }
 
@@ -412,7 +413,7 @@ fn a_program_that_hangs_or_vanishes_ends_the_drag_and_not_ours() {
     raw.x.sync().expect("the server is there");
     raw.fake(BUTTON_RELEASE_EVENT, 1, 0, 0);
     until("the end", &mut [&mut a], |sides| !sides[0].ended.is_empty());
-    assert_eq!(a.ended, [(1, DragEnd::Cancelled)]);
+    assert_eq!(a.ended, [(1, DragEnd::Nowhere)]);
 
     // One that takes a drop, and then goes without a word.
     let goes = raw.window(100);

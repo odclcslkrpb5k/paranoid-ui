@@ -12,6 +12,7 @@ use paranoid_ui_base::{
 use crate::clipboard::Reader;
 use crate::fonts::Fonts;
 use crate::program::{Answer, Answers};
+use crate::tabs::TAB;
 use crate::theme::Theme;
 use crate::tree::{Id, Node, Raw, UiError};
 use crate::ui::Ui;
@@ -23,6 +24,7 @@ const MAX_LABEL: i32 = 240;
 const MAX_ICON: i32 = 128;
 
 type OnWanted<M> = Rc<dyn Fn(Wanted) -> M>;
+type OnEnd<M> = Box<dyn FnOnce(DragEnd) -> Option<M>>;
 
 /// Something to drag out of a view: `Response::drag`.
 pub struct Drag<M> {
@@ -32,7 +34,7 @@ pub struct Drag<M> {
     actions: Vec<Action>,
     label: String,
     icon: Option<Image>,
-    on_end: Option<Box<dyn FnOnce(DragEnd) -> M>>,
+    on_end: Option<OnEnd<M>>,
 }
 
 impl<M> fmt::Debug for Drag<M> {
@@ -129,6 +131,15 @@ impl<M> Drag<M> {
     /// program quits.
     #[must_use]
     pub fn on_end(mut self, message: impl FnOnce(DragEnd) -> M + 'static) -> Self {
+        self.on_end = Some(Box::new(move |end| Some(message(end))));
+        self
+    }
+
+    /// The same if it depends on the end whether there is one.
+    pub(crate) fn on_some_ends(
+        mut self,
+        message: impl FnOnce(DragEnd) -> Option<M> + 'static,
+    ) -> Self {
         self.on_end = Some(Box::new(message));
         self
     }
@@ -145,8 +156,8 @@ impl<M> Drag<M> {
         };
         let formats = self.formats.into_iter();
         let formats = formats.map(|(format, message)| (format, message.map(later))).collect();
-        let on_end = self.on_end.map(|on_end| -> Box<dyn FnOnce(DragEnd) -> N> {
-            Box::new(move |end| translate(on_end(end)))
+        let on_end = self.on_end.map(|on_end| -> OnEnd<N> {
+            Box::new(move |end| on_end(end).map(|message| translate(message)))
         });
         Drag {
             formats,
@@ -203,7 +214,7 @@ impl<M> Drag<M> {
     }
 
     pub(crate) fn end(self, end: DragEnd) -> Option<M> {
-        self.on_end.map(|message| message(end))
+        self.on_end.and_then(|message| message(end))
     }
 }
 
@@ -307,7 +318,7 @@ impl Verdict {
     }
 }
 
-type OnGot<M> = Box<dyn FnOnce(Got) -> M>;
+pub(crate) type OnGot<M> = Box<dyn FnOnce(Got) -> M>;
 
 /// What a view does with a drop.
 #[must_use]
@@ -433,6 +444,7 @@ impl<M: Clone + 'static> Ui<M> {
     fn host_at(&self, at: Point) -> Option<Raw> {
         let is_host = |raw: &Raw| match self.tree.get(*raw) {
             Some(Node { kind: Kind::View(host), .. }) => host.inside.contains(at),
+            Some(Node { kind: Kind::Tabs(bar), rect, .. }) if bar.takes_tabs() => rect.contains(at),
             Some(node) => node.rect.contains(at) && self.rules.contains_key(raw),
             None => false,
         };
@@ -465,6 +477,8 @@ impl<M: Clone + 'static> Ui<M> {
                     response
                 });
                 verdict
+            } else if let Some(verdict) = self.tab_over(raw, Some(&over)) {
+                verdict
             } else {
                 self.rules.get(&raw).map_or(Verdict::No, |rule| rule.accept.verdict(&over))
             }
@@ -493,6 +507,7 @@ impl<M: Clone + 'static> Ui<M> {
             return;
         };
         self.redraw(raw);
+        self.tab_over(raw, None);
         if self.is_view(raw) {
             self.with_view(raw, |view, cx, _| view.drag_over(cx, None).1);
         }
@@ -513,6 +528,9 @@ impl<M: Clone + 'static> Ui<M> {
                     Response::none()
                 });
                 return taking.0;
+            }
+            if let Some(message) = self.drop_tab(raw, at) {
+                return Some((vec![TAB.clone()], message));
             }
             let rule = self.rules.get(&raw)?;
             let message = Rc::clone(&rule.message);

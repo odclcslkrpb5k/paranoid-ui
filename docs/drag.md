@@ -36,8 +36,8 @@ Response::none().message(Message::Dragging(items)).drag(drag)
   key held it is copy if that is offered, and otherwise the first action of the list. Escape cancels.
 - **`on_end`** comes exactly once, whatever becomes of the window, and like `on_closed` it names the
   window even if that is gone:
-  - `Cancelled`: there was no drop. `Refused`: the other program took nothing. Only after these two
-    is it safe to delete files that were made for the drag.
+  - `Cancelled`: the user gave up with Escape, or the window went. `Nowhere`: it was let go where nobody takes it. `Refused`: the other
+    program took nothing after all. Only after these three is it safe to delete files that were made for the drag.
   - `Dropped(Action)`: it has the data. Many programs say so before they begin to copy what the data
     names. `Move` is what it says it did, and no reason to delete anything.
   - `Lost { given }`: dropped, and never heard of again. If data was given, that program may still be
@@ -87,6 +87,23 @@ ui.refuse_drops(button)?;
 The first action in that list that is offered is the answer. The widget is drawn with
 `Theme::drop_target` around it.
 
+## Tabs that leave their window
+
+```rust,ignore
+let bar = TabBar::new()
+    .on_move(Message::TabMoved)          // Within the bar.
+    .on_leave(Message::TabOut)           // Out of all bars: make a window for it.
+    .on_arrive(Message::TabCame);        // From another window, or another bar of this one, and before which tab.
+```
+
+- **A tab that is pulled out of its bar,** by more than the bar is high, becomes a drag. It goes back to the place that it had, and stays there: the toolkit moves nothing between
+  windows, as only the application knows what belongs to a tab. At `on_arrive` add a tab with its page to the new bar first, and then remove the old one.
+- **`on_leave`** comes when it is let go anywhere else: over another program, the desktop, or another part of a window. There is no place on the screen with it, as Wayland has none to
+  give: a new window goes where the window manager puts it.
+- **Escape gives up,** and there is no message.
+- **Other programs get nothing.** They are offered a format with a random name that only the running program knows, and with nothing in it. So no other program's tab can come in either.
+- A bar with `hides_single` is not there with one tab, and then nothing can be dropped on it.
+
 ## What another program can do to us
 
 Any X program can send any of these messages, and X cannot say who did.
@@ -105,7 +122,7 @@ Any X program can send any of these messages, and X cannot say who did.
 ## Not included
 
 Drops on the root window by proxy (`XdndProxy`), saving straight into a folder (XDS), folders that
-open under a waiting drag, dropping on tabs, and drags with any button but the left. Each can be
+open under a waiting drag, dropping files on tabs, and drags with any button but the left. Each can be
 added without changing the above.
 
 Wayland has copy, move and ask, and no link: there it will not be offered. Nothing above gives a

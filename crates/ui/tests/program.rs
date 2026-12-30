@@ -126,6 +126,7 @@ impl Desk {
             Order::Launch(number, _) => format!("launch {number}"),
             Order::Tray(plan) => format!("tray {}", plan.is_some()),
             Order::NotLaunched(id) => format!("not launched {id}"),
+            Order::Appeared(id) => format!("appeared {id}"),
         });
         names.collect()
     }
@@ -515,4 +516,69 @@ fn a_popup_with_a_search_field_leaves_the_application_its_keys() {
     let saw = Message::Saw(Key::Char('y'), PLAIN);
     assert_eq!(press(Key::Char('y'), PLAIN), Some(saw), "the button has the keyboard now");
     assert_eq!(desk.program.window(id).unwrap().get(search).unwrap().text(), "x");
+}
+
+/// Raises its window for another process: with this token, or without one.
+struct Commanded(WindowId, Vec<Option<Moment>>);
+
+impl App for Commanded {
+    type Message = Option<&'static str>;
+
+    fn update(
+        &mut self,
+        program: &mut Program<Self::Message>,
+        _from: Option<WindowId>,
+        token: Self::Message,
+    ) -> Result<(), UiError> {
+        // The one before it asked for its own time only.
+        self.1.push(program.moment());
+        program.asked_by(token);
+        self.1.push(program.moment());
+        program.raise(self.0);
+        Ok(())
+    }
+}
+
+#[test]
+fn a_window_comes_forward_for_what_the_user_did_elsewhere() {
+    let fonts = Fonts::from_files(FILES, TextSize::pixels(13)).unwrap();
+    let mut program = Program::new(fonts, CLASSIC).unwrap();
+    let (id, ()) = program.open(Window::new("x"), |_| Ok(())).unwrap().unwrap();
+    drop(program.take_orders());
+    let mut app = Commanded(id, Vec::new());
+    let proxy = program.proxy();
+    for token in [Some("shell-1-host_TIME77"), None, Some("no time in it")] {
+        proxy.send(token).unwrap();
+    }
+    program.take_inbox(&mut app).unwrap();
+    let (from_token, just_now) = (app.1[1], app.1[3]);
+    assert_eq!(app.1, [None, from_token, None, just_now, None, just_now]);
+    assert!(from_token == Some(Moment::for_tests(77)) && just_now.is_some());
+    let mut raised = Vec::new();
+    let mut appeared = Vec::new();
+    for order in program.take_orders() {
+        if let Order::Raise(window, moment) = order {
+            assert_eq!(window, id);
+            raised.push(moment);
+        } else if let Order::Appeared(token) = order {
+            appeared.push(token);
+        }
+    }
+    assert_eq!(raised, [from_token, just_now, just_now]);
+    assert_eq!(
+        appeared,
+        ["shell-1-host_TIME77", "no time in it"],
+        "nobody waits for them any more"
+    );
+    // Nor does it count for the next message of the same round.
+    let gone = [Some("shell-1-host_TIME77"), None].map(|token| {
+        let window = Window::new("gone").on_closed(token);
+        program.open(window, |_| Ok(())).unwrap().unwrap().0
+    });
+    for window in gone {
+        program.close(window);
+    }
+    app.1.clear();
+    program.settle(&mut app, None).unwrap();
+    assert_eq!(app.1, [None, from_token, None, just_now]);
 }

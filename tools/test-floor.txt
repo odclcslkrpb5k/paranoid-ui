@@ -4,10 +4,10 @@ paranoid-ui 126
 paranoid-ui-base 13
 paranoid-ui-base::canvas 16
 paranoid-ui-chase 39
-paranoid-ui-document 12
+paranoid-ui-document 13
 paranoid-ui-document::encoding 4
-paranoid-ui-document::save 10
-paranoid-ui-document::watch 5
+paranoid-ui-document::save 11
+paranoid-ui-document::watch 7
 paranoid-ui-forme 0
 paranoid-ui-forme-program 6
 paranoid-ui-forme-program::bin/plain 0
@@ -22,6 +22,7 @@ paranoid-ui-gallery::bin/host 0
 paranoid-ui-gallery::bin/latecomer 0
 paranoid-ui-gallery::bin/notes 0
 paranoid-ui-gallery::bin/paranoid-ui-gallery 0
+paranoid-ui-gallery::bin/tabs 0
 paranoid-ui-gallery::window 30
 paranoid-ui-image 2
 paranoid-ui-image::files 9
@@ -40,7 +41,7 @@ paranoid-ui-x11::film 12
 paranoid-ui-x11::fullscreen 2
 paranoid-ui-x11::hotkeys 1
 paranoid-ui-x11::popup 6
-paranoid-ui-x11::startup 4
+paranoid-ui-x11::startup 5
 paranoid-ui-x11::tray 4
 paranoid-ui-x11::wheel 1
 paranoid-ui::aside 3
@@ -55,7 +56,7 @@ paranoid-ui::hotkey 4
 paranoid-ui::launch 3
 paranoid-ui::menu 16
 paranoid-ui::path 7
-paranoid-ui::program 18
+paranoid-ui::program 19
 paranoid-ui::rest 4
 paranoid-ui::rich 2
 paranoid-ui::select 8
@@ -64,7 +65,7 @@ paranoid-ui::shuttle 12
 paranoid-ui::split 7
 paranoid-ui::surface 21
 paranoid-ui::table 19
-paranoid-ui::tabs 12
+paranoid-ui::tabs 13
 paranoid-ui::tips 6
 paranoid-ui::tray 6
 paranoid-ui::tree 14

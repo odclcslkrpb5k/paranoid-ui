@@ -60,7 +60,7 @@ pub use files::{FileAnswer, FileDialog, FileEvent, FileRequest};
 pub use fonts::{FontChoice, FontFiles, Fonts, FontsError, GivenFont, Typefaces, Typesetter};
 pub use icons::{ButtonIcon, Icon};
 pub use labels::SurfaceLabel;
-pub use launch::{Launch, LaunchToken, without_token};
+pub use launch::{Launch, LaunchToken, given_token, without_token};
 pub use list::{List, ListRow};
 pub use menu::{Menu, MenuItem, PopupId, PopupPlan};
 pub use paranoid_ui_base::{

@@ -161,7 +161,8 @@ In this order (owner, 2026-12-27; Chase put next on 2026-12-28). What a project 
 
 1. ~~A text that lives outside a window.~~ 2. ~~A copy of it that costs nothing.~~ 3. ~~Going from line to line.~~ 4. ~~Several places changed as one step, for what another program wrote.~~
    Done (2026-12-30): [editor.md](editor.md).
-5. Tabs that are dragged to another window, and out. 6. A window brought to the front by another process's token. 7. Documents: recovery copies that can be waited for, one watcher for all, and more.
+5. ~~Tabs that are dragged to another window, and out.~~ 6. ~~A window brought to the front by another process's token.~~ 7. ~~Documents: recovery copies that can be waited for, one watcher for all, and more.~~
+   Done (2026-12-30): [drag.md](drag.md), [windows.md](windows.md), [document.md](document.md).
 
 **Nothing new after that until the projects use what there is** (owner, 2026-12-29). What they report or miss is done at once.
 

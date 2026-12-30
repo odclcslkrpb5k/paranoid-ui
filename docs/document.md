@@ -34,7 +34,7 @@ let saved = document.save(&new, text.encoding, Over::Version(text.version))?;
 - **What stays:** permissions, owner, attributes and lists of who may do what (ACLs), and a link that leads to the file.
 - **When one of these could not stay, the file itself is written into,** and `Saved::in_place` says why: it has a second name, it is somebody else's,
   or nothing may be made in its folder. Room for all of it is asked for first. If the machine stops at that moment the file may be half of each, and the
-  recovery file is what is left.
+  recovery file is what is left. **`document.in_place()` says so before,** and why: then have a recovery copy on the disk first (below), and save after that. If there can be none, save all the same: the user asked for it.
 - **A character that the encoding lacks** is an error that names it and its place. Nothing is ever written as a question mark. Offer UTF-8.
 
 ## What others write
@@ -45,6 +45,7 @@ let saved = document.save(&new, text.encoding, Over::Version(text.version))?;
 - **`Changed` brings the text with its version.** To take it, show it. To keep one's own, only take its version for the next save.
 - **It is told once it is quiet:** 0.2 s after a save, and a second at most if somebody goes on writing.
 - **Links** are followed, also when they lead elsewhere later. A folder that goes away and comes back, as at a checkout, is heard again.
+- **Any number of documents** has one thread and one of the 128 waiters that Linux lets a user have. So `tell` should only pass the news on.
 - **Not heard** is what another computer does on a network drive. Call `document.look()` when the window gets the keyboard; saving notices in any case.
 
 ## The recovery file
@@ -52,11 +53,16 @@ let saved = document.save(&new, text.encoding, Over::Version(text.version))?;
 `Recovery` keeps a copy of what is not saved yet, in `~/.local/state/PROGRAM/recovery`, for this user's eyes only.
 
 1. At each change: `recovery.changed()`, which costs nothing.
-2. 2 seconds after the last change, or 10 after the first, comes `RecoveryNews::Wanted`: answer with `keep(...)`. That is what may be lost.
+2. 2 seconds after the last change, or 10 after the first, comes `RecoveryNews::Wanted`: answer with `keep(move || Kept { .. })`. That is what may be lost.
+   The text is put together on the recovery's thread: give it an `EditorText`'s `copy()`.
 3. When all is saved: `clear()`. When the document is closed: `finish()`, which removes everything.
 4. At the start of the program: `Found::look(folder, most)`. Offer what is `left`, then `resume` or `discard` it. Dropping it leaves it for the
    next time.
 
+- **When a copy is on the disk** comes `RecoveryNews::Written`, with the number that `keep` returned. `keep_now` waits for that: before the program ends for a signal, say.
+- **If one cannot be written,** as the disk is full, `Failed` says so once, and the copy is tried again by itself: after 5 seconds, then less often, once a minute at least. `Written`
+  says that all is well again. A newer copy takes its place meanwhile, and `clear` ends it.
+- **What is not this user's** in the folder, such as a file of root's after `sudo`, is passed over.
 - **Dropping a `Recovery` leaves the copy,** as a program that fails drops everything. Only `clear` and `finish` remove it.
 - **No program is offered what another still has open,** and of two that start at once only one is. The system itself releases a program's lock when it stops.
 - **What it was made from** is in there too, so saving a recovered text over a file that was changed since asks first.

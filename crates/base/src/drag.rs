@@ -27,8 +27,10 @@ pub struct DragOver {
 /// How a drag of ours ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DragEnd {
-    /// There was no drop. Nobody uses what was offered.
+    /// The user gave up, or the window went. Nobody uses what was offered.
     Cancelled,
+    /// It was let go where nobody takes it: over another program that has no use for it, or over none. Nobody uses what was offered.
+    Nowhere,
     /// The other program took nothing.
     Refused,
     /// The other program has the data, and says what it did. It may only now begin to use what the

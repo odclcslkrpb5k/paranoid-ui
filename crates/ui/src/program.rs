@@ -62,21 +62,27 @@ impl WindowId {
 /// Something the user did, for the window system to tell a window they are waiting for from one that
 /// pushes itself forward.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Moment(u32);
+pub struct Moment {
+    /// By the display's clock. `None` is just now.
+    time: Option<u32>,
+}
 
 impl Moment {
+    /// Whenever the display is told of it.
+    pub(crate) const JUST_NOW: Self = Self { time: None };
+
     pub(crate) const fn new(time: u32) -> Self {
-        Self(time)
+        Self { time: Some(time) }
     }
 
     /// One for a test, which has no window system to get it from. In a program it means nothing.
     #[must_use]
     pub const fn for_tests(time: u32) -> Self {
-        Self(time)
+        Self::new(time)
     }
 
-    pub(crate) const fn time(self) -> u32 {
-        self.0
+    pub(crate) const fn time(self) -> Option<u32> {
+        self.time
     }
 }
 
@@ -233,6 +239,8 @@ pub enum Order {
     Launch(u64, Launch),
     /// What was to start with this token does not.
     NotLaunched(String),
+    /// What another process was started for with this token is done here: the desktop is not to wait for that any more.
+    Appeared(String),
 }
 
 /// How a window opens.
@@ -629,6 +637,19 @@ impl<M: Clone + 'static> Program<M> {
     #[must_use]
     pub const fn moment(&self) -> Option<Moment> {
         self.now
+    }
+
+    /// Says that a message comes from another process that the user has started, and that has handed over what it wanted: a command that asks this
+    /// program to open a file, say. Until the application has dealt with that message, windows that are raised or opened answer what the user did
+    /// there, and get the keyboard. `token` is what `given_token` said in that process. If it had none, it was started from a terminal, say, and just now.
+    ///
+    /// Only for what was asked by such a command of the same user a moment ago. For all else a window should wait: `demand_attention`.
+    pub fn asked_by(&mut self, token: Option<&str>) {
+        let time = token.and_then(paranoid_ui_x11::time_of);
+        self.now = Some(time.map_or(Moment::JUST_NOW, Moment::new));
+        if let Some(token) = token {
+            self.orders.push(Order::Appeared(token.to_owned()));
+        }
     }
 
     /// Asks for a token to start another program with, so that it comes up in front. It comes in the
@@ -1117,13 +1138,14 @@ impl<M: Clone + 'static> Program<M> {
         app: &mut A,
         number: u64,
         end: DragEnd,
+        moment: Option<Moment>,
     ) -> Result<(), UiError> {
         if let Some(Dragged { window, drag, keep }) = self.drags.remove(&number) {
             self.closed.extend(drag.end(end).map(|message| (Some(window), message)));
             // The message counts as sent before this, so the program does not end without it.
             drop(keep);
         }
-        self.settle(app, None)
+        self.settle(app, moment)
     }
 
     /// Moves the clock of every window on.
@@ -1188,12 +1210,14 @@ impl<M: Clone + 'static> Program<M> {
                     .extend(tray.ui.take_messages().into_iter().map(|message| (None, message)));
             }
             if let Some((from, message)) = self.closed.pop_front() {
+                self.now = moment;
                 app.update(self, from, message)?;
             } else if let Some(entry) = self.windows.iter_mut().find(|e| e.ui.has_messages()) {
                 let id = entry.id;
                 for message in entry.ui.take_messages() {
                     // An earlier one may have closed it.
                     if self.is_open(id) && !self.quit {
+                        self.now = moment;
                         app.update(self, Some(id), message)?;
                         self.collect_asks();
                     }

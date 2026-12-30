@@ -53,8 +53,9 @@ pub(crate) fn checked(id: &str) -> Option<&str> {
     is_plain.then_some(id)
 }
 
-/// When the user did what started the program, by the server's clock.
-pub(crate) fn time_of(id: &str) -> Option<u32> {
+/// When the user did what a token of the startup notification protocol was made for, by the server's clock.
+#[must_use]
+pub fn time_of(id: &str) -> Option<u32> {
     let (_, time) = id.rsplit_once("_TIME")?;
     time.parse().ok().filter(|&time| time > 0)
 }

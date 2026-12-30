@@ -27,5 +27,5 @@ pub use error::Error;
 pub use film::{Buffer, Buffers, FilmNews, Letters, Room, Time};
 pub use keys::{KeyWay, RawKey};
 pub use place::Side;
-pub use startup::Starting;
+pub use startup::{Starting, time_of};
 pub use tray::TrayLook;

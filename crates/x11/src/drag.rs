@@ -193,8 +193,14 @@ impl Out {
                 self.says.push(Say::Drop { window, time });
                 self.stage = Stage::Dropped { until: after(until, SILENCE), time };
             }
-            Some(_) | None => self.cancel(),
+            Some(_) | None => self.end_nowhere(),
         }
+    }
+
+    /// It was let go, and nobody takes it.
+    fn end_nowhere(&mut self) {
+        self.leave();
+        self.stage = Stage::Over(DragEnd::Nowhere);
     }
 
     /// Ends it, unless it was dropped already.
@@ -230,7 +236,7 @@ impl Out {
             Stage::Held => self.target = None,
             Stage::Releasing(_) => {
                 self.target = None;
-                self.cancel();
+                self.end_nowhere();
             }
             Stage::Dropped { .. } => self.lose(),
             Stage::Over(_) => {}
@@ -256,10 +262,11 @@ impl Out {
 
     pub(crate) fn expire(&mut self, now: Instant) {
         if self.due().is_some_and(|due| due <= now) {
-            // One that never answered is told to forget it.
-            self.cancel();
-            if matches!(self.stage, Stage::Dropped { .. }) {
-                self.lose();
+            match self.stage {
+                // One that never answered is told to forget it.
+                Stage::Releasing(_) => self.end_nowhere(),
+                Stage::Dropped { .. } => self.lose(),
+                Stage::Held | Stage::Over(_) => {}
             }
         }
     }
@@ -359,7 +366,7 @@ mod tests {
         assert_eq!(out.end(), None);
         out.expire(now + ANSWER);
         assert_eq!(said(&mut out), [Say::Leave { window: 7 }]);
-        assert_eq!(out.end(), Some(DragEnd::Cancelled));
+        assert_eq!(out.end(), Some(DragEnd::Nowhere));
     }
 
     /// A drag that window 7 has taken.
@@ -490,7 +497,9 @@ mod tests {
                 prop_assert!(end.is_none() || end == out.end(), "it ended twice");
                 end = out.end();
                 match end {
-                    Some(DragEnd::Cancelled) => prop_assert!(!dropped && inside.is_none()),
+                    Some(DragEnd::Cancelled | DragEnd::Nowhere) => {
+                        prop_assert!(!dropped && inside.is_none());
+                    }
                     Some(DragEnd::Refused) => prop_assert!(dropped && !given),
                     Some(DragEnd::Dropped(_) | DragEnd::Lost { .. }) => prop_assert!(dropped),
                     None => {}

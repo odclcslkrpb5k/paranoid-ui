@@ -44,7 +44,7 @@ fn on_disk(folder: &Path) -> Vec<String> {
 
 /// Lets the thread do all it was told: it takes orders one after the other.
 fn stop(recovery: Recovery) {
-    let Recovery { orders, thread } = recovery;
+    let Recovery { orders, thread, .. } = recovery;
     drop(orders);
     drop(thread.map(JoinHandle::join));
 }
@@ -54,8 +54,8 @@ fn what_a_stopped_program_left_is_found_once_and_goes_on() {
     let folder = empty("left");
     let nothing = |_| {};
     let recovery = Recovery::new(&folder, nothing).unwrap();
-    recovery.keep(kept("one"));
-    recovery.keep(kept("one two"));
+    recovery.keep(|| kept("one"));
+    recovery.keep(|| kept("one two"));
     stop(recovery);
     let found = Found::look(&folder, MOST).unwrap();
     assert_eq!(found.left.len(), 1);
@@ -70,7 +70,7 @@ fn what_a_stopped_program_left_is_found_once_and_goes_on() {
     // While that one is open it is nobody else's, and another document gets a place of its own.
     assert!(Found::look(&folder, MOST).unwrap().left.is_empty());
     let other = Recovery::new(&folder, nothing).unwrap();
-    other.keep(kept("other"));
+    other.keep(|| kept("other"));
     stop(other);
     assert_eq!(Found::look(&folder, MOST).unwrap().left[0].kept, kept("other"));
     recovery.finish().unwrap();
@@ -85,7 +85,7 @@ fn what_a_stopped_program_left_is_found_once_and_goes_on() {
 fn a_saved_text_leaves_no_copy() {
     let folder = empty("saved");
     let recovery = Recovery::new(&folder, |_| {}).unwrap();
-    recovery.keep(kept("secret"));
+    recovery.keep(|| kept("secret"));
     recovery.clear();
     stop(recovery);
     assert_eq!(on_disk(&folder), ["0.lock"]);
@@ -97,7 +97,7 @@ fn a_saved_text_leaves_no_copy() {
 fn copies_are_for_nobody_elses_eyes() {
     let folder = empty("private");
     let recovery = Recovery::new(&folder, |_| {}).unwrap();
-    recovery.keep(kept("secret"));
+    recovery.keep(|| kept("secret"));
     stop(recovery);
     let mode = |path: &Path| path.metadata().unwrap().mode() & 0o777;
     assert_eq!(mode(&folder), 0o700);
@@ -110,7 +110,7 @@ fn copies_are_for_nobody_elses_eyes() {
 fn a_copy_is_asked_for_when_typing_rests_and_when_it_never_does() {
     let folder = empty("pace");
     // Asked once for many changes.
-    let pace = Pace { quiet: Duration::from_millis(300), most: LONG };
+    let pace = Pace { quiet: Duration::from_millis(300), most: LONG, again: LONG };
     let (recovery, news) = quick(&folder, pace).unwrap();
     for _ in 0..5 {
         recovery.changed();
@@ -123,7 +123,7 @@ fn a_copy_is_asked_for_when_typing_rests_and_when_it_never_does() {
     assert!(news.recv_timeout(Duration::from_millis(600)).is_err());
     recovery.finish().unwrap();
     // Without a rest, in the end all the same.
-    let pace = Pace { quiet: LONG, most: Duration::from_millis(100) };
+    let pace = Pace { quiet: LONG, most: Duration::from_millis(100), again: LONG };
     let (recovery, news) = quick(&folder, pace).unwrap();
     let began = Instant::now();
     while news.try_recv().is_err() {
@@ -136,19 +136,65 @@ fn a_copy_is_asked_for_when_typing_rests_and_when_it_never_does() {
 }
 
 #[test]
-fn a_copy_that_cannot_be_written_is_told() {
-    let folder = empty("failed");
-    let (recovery, news) = quick(&folder, PACE).unwrap();
-    std::fs::remove_dir_all(&folder).unwrap();
-    recovery.keep(kept("text"));
+fn a_copy_is_known_to_be_there_or_tried_again_until_it_is() {
+    let folder = empty("written");
+    let pace = Pace { again: Duration::from_millis(50), ..PACE };
+    let (recovery, news) = quick(&folder, pace).unwrap();
+    let number = recovery.keep(|| kept("one"));
+    assert!(matches!(news.recv_timeout(LONG), Ok(RecoveryNews::Written(it)) if it == number));
+    recovery.keep_now(kept("two")).unwrap();
+    assert!(std::fs::read(folder.join("0.text")).unwrap().ends_with(b"two"));
+    assert!(matches!(news.recv_timeout(LONG), Ok(RecoveryNews::Written(it)) if it > number));
+    // Something is in the way, as a full disk would be. That is told once, however often it is tried.
+    let in_the_way = folder.join("0.new");
+    std::fs::create_dir(&in_the_way).unwrap();
+    assert!(recovery.keep_now(kept("three")).is_err());
     assert!(matches!(news.recv_timeout(LONG), Ok(RecoveryNews::Failed(_))));
+    let last = recovery.keep(|| kept("four"));
+    assert!(news.recv_timeout(Duration::from_millis(400)).is_err());
+    std::fs::remove_dir(&in_the_way).unwrap();
+    assert!(matches!(news.recv_timeout(LONG), Ok(RecoveryNews::Written(it)) if it == last));
+    assert!(std::fs::read(folder.join("0.text")).unwrap().ends_with(b"four"));
+    // What was saved meanwhile is not kept later.
+    std::fs::create_dir(&in_the_way).unwrap();
+    recovery.keep(|| kept("five"));
+    assert!(matches!(news.recv_timeout(LONG), Ok(RecoveryNews::Failed(_))));
+    recovery.clear();
+    std::fs::remove_dir(&in_the_way).unwrap();
+    assert!(news.recv_timeout(Duration::from_millis(400)).is_err());
+    assert_eq!(on_disk(&folder), ["0.lock"]);
+    recovery.finish().unwrap();
+    std::fs::remove_dir_all(&folder).unwrap();
+}
+
+#[test]
+fn what_is_not_ours_is_passed_over() {
+    let folder = empty("others");
+    let recovery = Recovery::new(&folder, |_| {}).unwrap();
+    recovery.keep(|| kept("ours"));
+    // Its place must stay ours while the others are put beside it.
+    recovery.keep_now(kept("ours")).unwrap();
+    // As another user's: a lock that cannot be opened, and a text that cannot be read, whoever runs this.
+    std::os::unix::fs::symlink("nowhere", folder.join("1.lock")).unwrap();
+    std::fs::write(folder.join("1.text"), "theirs").unwrap();
+    std::fs::create_dir(folder.join("2.text")).unwrap();
+    stop(recovery);
+    let found = Found::look(&folder, MOST).unwrap();
+    assert_eq!(found.left.len(), 1);
+    assert_eq!(found.left[0].kept, kept("ours"));
+    assert_eq!(found.unreadable, [folder.join("2.text")]);
+    let another = Recovery::new(&folder, |_| {}).unwrap();
+    another.keep_now(kept("another")).unwrap();
+    assert!(folder.join("3.text").exists());
+    stop(another);
+    std::fs::remove_dir_all(&folder).unwrap();
 }
 
 #[test]
 fn a_damaged_copy_is_named_and_left() {
     let folder = empty("damaged");
     let recovery = Recovery::new(&folder, |_| {}).unwrap();
-    recovery.keep(kept("some text"));
+    recovery.keep(|| kept("some text"));
     stop(recovery);
     let path = folder.join("0.text");
     let mut bytes = std::fs::read(&path).unwrap();
@@ -161,7 +207,7 @@ fn a_damaged_copy_is_named_and_left() {
     drop(found);
     // Its place is not taken by another document.
     let other = Recovery::new(&folder, |_| {}).unwrap();
-    other.keep(kept("other"));
+    other.keep(|| kept("other"));
     stop(other);
     assert_eq!(on_disk(&folder), ["0.lock", "0.text", "1.lock", "1.text", "notes"]);
     std::fs::remove_dir_all(&folder).unwrap();
@@ -171,7 +217,7 @@ fn a_damaged_copy_is_named_and_left() {
 fn a_copy_cut_short_does_not_stay() {
     let folder = empty("cut");
     let recovery = Recovery::new(&folder, |_| {}).unwrap();
-    recovery.keep(kept("whole"));
+    recovery.keep(|| kept("whole"));
     stop(recovery);
     std::fs::write(folder.join("0.new"), "hal").unwrap();
     std::fs::write(folder.join("3.new"), "hal").unwrap();

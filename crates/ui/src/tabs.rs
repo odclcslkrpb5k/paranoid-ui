@@ -1,10 +1,17 @@
 //! A bar of tabs. It holds the titles and which is selected, and shows the page of that one.
 
+use std::collections::hash_map::RandomState;
 use std::fmt;
+use std::hash::BuildHasher as _;
+use std::rc::Rc;
+use std::sync::LazyLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use paranoid_ui_base::{Button as MouseButton, Canvas, Color, Edges, Key, Point, Rect, Size};
+use paranoid_ui_base::{
+    Action, Button as MouseButton, Canvas, Color, DragEnd, DragOver, Edges, Key, Point, Rect, Size,
+};
 
+use crate::drag::{Drag, OnGot, Verdict};
 use crate::fonts::Fonts;
 use crate::scrollbar::arrow;
 use crate::theme::Theme;
@@ -16,12 +23,28 @@ use crate::widget::{Container, Kind};
 /// How much higher the selected tab stands, and how far it reaches over its neighbours.
 const RAISE: i32 = 2;
 
+/// What a tab is offered as while it is dragged out of its bar. The name is another for each program that runs, so that no other knows what to do with
+/// it, nor can offer us one.
+pub(crate) static TAB: LazyLock<String> = LazyLock::new(|| {
+    let [one, two] = [1_u8, 2].map(|n| RandomState::new().hash_one(n));
+    format!("application/x-paranoid-tab-{one:016x}{two:016x}")
+});
+
+/// The tab that is dragged out of its bar now and that none of our bars has taken, by one more than its number, or 0.
+static DRAGGED: AtomicU64 = AtomicU64::new(0);
+
 type OnTab<M> = Box<dyn Fn(TabId) -> M>;
 type OnMove<M> = Box<dyn Fn(TabId, usize) -> M>;
 
 /// Names a tab. No two tabs of a program ever have the same.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct TabId(u64);
+
+impl TabId {
+    fn dragged() -> Option<Self> {
+        DRAGGED.load(Ordering::Relaxed).checked_sub(1).map(Self)
+    }
+}
 
 struct Tab {
     id: TabId,
@@ -50,6 +73,8 @@ struct Held {
     start: Point,
     /// It has moved far enough to drag the tab.
     dragging: bool,
+    /// Where the tab was.
+    from: usize,
 }
 
 /// A row of tabs, each with a title. Give each a page, a container of its own, and the bar shows
@@ -65,6 +90,10 @@ pub struct TabBar<M> {
     on_select: Option<OnTab<M>>,
     on_close: Option<OnTab<M>>,
     on_move: Option<OnMove<M>>,
+    on_leave: Option<Rc<dyn Fn(TabId) -> M>>,
+    on_arrive: Option<Rc<dyn Fn(TabId, usize) -> M>>,
+    /// Before which tab one that is dragged over the bar would come.
+    mark: Option<usize>,
 }
 
 impl<M> fmt::Debug for TabBar<M> {
@@ -92,6 +121,9 @@ impl<M> TabBar<M> {
             on_select: None,
             on_close: None,
             on_move: None,
+            on_leave: None,
+            on_arrive: None,
+            mark: None,
         }
     }
 
@@ -123,6 +155,38 @@ impl<M> TabBar<M> {
     pub fn on_move(mut self, message: impl Fn(TabId, usize) -> M + 'static) -> Self {
         self.on_move = Some(Box::new(message));
         self
+    }
+
+    /// Lets the user pull a tab out of the bar. The message comes when it is let go where no bar of this program takes it: make a window for it.
+    /// The tab stays here until it is removed.
+    #[must_use]
+    pub fn on_leave(mut self, message: impl Fn(TabId) -> M + 'static) -> Self {
+        self.on_leave = Some(Rc::new(message));
+        self
+    }
+
+    /// Takes tabs that are pulled out of other bars of this program, of other windows too. The message says which, and before which one of
+    /// this bar it belongs, counted from 0. Nothing has moved then: add a tab with its page, and remove the old one.
+    #[must_use]
+    pub fn on_arrive(mut self, message: impl Fn(TabId, usize) -> M + 'static) -> Self {
+        self.on_arrive = Some(Rc::new(message));
+        self
+    }
+
+    pub(crate) const fn takes_tabs(&self) -> bool {
+        self.on_arrive.is_some() || self.on_move.is_some() && self.on_leave.is_some()
+    }
+
+    /// Before which tab one belongs that is let go at a point, if it may come here at all.
+    fn gap(&self, id: TabId, at: Point, rect: Rect) -> Option<usize> {
+        let is_own = self.index(id).is_some();
+        let is_welcome = if is_own { self.on_move.is_some() } else { self.on_arrive.is_some() };
+        let is_before = |&tab: &usize| {
+            let place = self.place(tab, rect);
+            at.x < place.x().saturating_add(place.w() / 2)
+        };
+        let gap = (0..self.tabs.len()).find(is_before).unwrap_or(self.tabs.len());
+        is_welcome.then_some(gap)
     }
 
     fn index(&self, id: TabId) -> Option<usize> {
@@ -281,6 +345,12 @@ impl<M> TabBar<M> {
                 self.paint_tab(canvas, fonts, theme, at, rect, look);
             }
         });
+        if let Some(gap) = self.mark {
+            let x = rect.x().saturating_add(RAISE).saturating_add(self.before(gap));
+            let x = x.saturating_sub(self.scroll).saturating_sub(bevel);
+            let mark = Rect::new(x, rect.y(), bevel.saturating_mul(2), rect.h());
+            canvas.clipped(area, |canvas| canvas.fill(mark, theme.drop_target));
+        }
         let ink = if enabled { theme.text } else { theme.text_disabled };
         for (at, place) in arrows.into_iter().flatten().enumerate() {
             let is_forward = at == 1;
@@ -579,7 +649,11 @@ impl<M: Clone + 'static> Ui<M> {
         match (button, part) {
             (MouseButton::Middle, Part::Tab(id) | Part::Close(id)) => self.ask_close_tab(raw, id),
             (MouseButton::Left, _) => {
-                tabs.held = Some(Held { part, start: at, dragging: false });
+                let from = match part {
+                    Part::Tab(id) => tabs.index(id).unwrap_or(0),
+                    Part::Close(_) | Part::Back | Part::Forward => 0,
+                };
+                tabs.held = Some(Held { part, start: at, dragging: false, from });
                 tabs.pointer = at;
                 match part {
                     Part::Tab(id) => self.choose_tab(raw, id),
@@ -603,6 +677,13 @@ impl<M: Clone + 'static> Ui<M> {
             return;
         };
         if let Part::Tab(id) = held.part
+            && tabs.on_leave.is_some()
+            && !rect.inset(rect.h().saturating_neg()).contains(at)
+        {
+            self.pull_tab(raw, id, held.from);
+            return;
+        }
+        if let Part::Tab(id) = held.part
             && tabs.on_move.is_some()
         {
             held.dragging |= held.start.x.abs_diff(at.x) > threshold;
@@ -612,6 +693,59 @@ impl<M: Clone + 'static> Ui<M> {
             }
         }
         self.redraw(raw);
+    }
+
+    /// A tab was pulled out of its bar: it goes back to where it was, and a drag begins.
+    fn pull_tab(&mut self, raw: Raw, id: TabId, from: usize) {
+        let Some((tabs, _)) = self.bar(raw) else {
+            return;
+        };
+        let (Some(at), Some(message)) = (tabs.index(id), tabs.on_leave.clone()) else {
+            return;
+        };
+        let tab = tabs.tabs.remove(at);
+        let drag = Drag::new().format(TAB.clone(), Vec::new).actions(&[Action::Move]);
+        let drag = drag.label(tab.title.clone()).on_some_ends(move |end| {
+            // One of our bars may have taken it. If another program says that it did, it has nothing all the same.
+            let mine = id.0.saturating_add(1);
+            let ended = DRAGGED.compare_exchange(mine, 0, Ordering::Relaxed, Ordering::Relaxed);
+            (ended.is_ok() && end != DragEnd::Cancelled).then(|| message(id))
+        });
+        tabs.tabs.insert(from.min(tabs.tabs.len()), tab);
+        DRAGGED.store(id.0.saturating_add(1), Ordering::Relaxed);
+        // The press belongs to the drag now.
+        self.end_presses();
+        self.drag = Some(drag);
+        self.redraw(raw);
+    }
+
+    /// Something is dragged over a bar of tabs, or has left it. `None` if that is no bar which takes tabs.
+    pub(crate) fn tab_over(&mut self, raw: Raw, over: Option<&DragOver>) -> Option<Verdict> {
+        let (tabs, rect) = self.bar(raw).filter(|(tabs, _)| tabs.takes_tabs())?;
+        let over = over.filter(|over| over.formats.contains(&*TAB));
+        let gap = over.and_then(|over| tabs.gap(TabId::dragged()?, over.at, rect));
+        if std::mem::replace(&mut tabs.mark, gap) != gap {
+            self.redraw(raw);
+        }
+        Some(if gap.is_some() { Verdict::Yes(Action::Move) } else { Verdict::No })
+    }
+
+    /// A tab was let go over a bar that takes it: what to tell once the drag is over.
+    pub(crate) fn drop_tab(&mut self, raw: Raw, at: Point) -> Option<OnGot<M>> {
+        let id = TabId::dragged()?;
+        let (tabs, rect) = self.bar(raw)?;
+        let gap = tabs.gap(id, at, rect)?;
+        let message = if let Some(from) = tabs.index(id) {
+            let tab = tabs.tabs.remove(from);
+            let to = if from < gap { gap.saturating_sub(1) } else { gap };
+            tabs.tabs.insert(to.min(tabs.tabs.len()), tab);
+            tabs.on_move.as_ref()?(id, to)
+        } else {
+            tabs.on_arrive.as_ref()?(id, gap)
+        };
+        DRAGGED.store(0, Ordering::Relaxed);
+        self.tabs_changed(raw);
+        Some(Box::new(move |_nothing| message))
     }
 
     pub(crate) fn release_tabs(&mut self, raw: Raw, at: Point) {

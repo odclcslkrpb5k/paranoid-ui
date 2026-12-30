@@ -175,6 +175,8 @@ struct Hand {
 
 /// The connection to the X server, with everything on it.
 pub struct Display {
+    /// Of the server, if it is not that of the environment.
+    name: Option<String>,
     connection: RustConnection,
     root: u32,
     gc: Gcontext,
@@ -247,6 +249,7 @@ impl Display {
             cookie.reply().is_ok_and(|v| (v.major_version, v.minor_version) >= (1, 2))
         });
         Ok(Self {
+            name: name.map(str::to_owned),
             connection,
             root,
             gc,
@@ -393,6 +396,37 @@ impl Display {
             self.startups.end(&self.connection, self.selections.owner, &id)?;
         }
         Ok(())
+    }
+
+    /// Tells whoever started another process that what it was started for is done here. The id is that of the other process.
+    ///
+    /// # Errors
+    /// When the connection is lost.
+    pub fn appeared(&self, id: &str) -> Result<(), Error> {
+        checked(id)
+            .map_or(Ok(()), |id| self.startups.end(&self.connection, self.selections.owner, id))
+    }
+
+    /// The server's clock now.
+    ///
+    /// # Errors
+    /// When the server is lost.
+    pub fn now(&self) -> Result<u32, Error> {
+        // It says the time only with an event, which on a connection of its own is the only one.
+        let (connection, number) = RustConnection::connect(self.name.as_deref())?;
+        let screen = connection.setup().roots.get(number).ok_or(Error::PixelFormat)?;
+        let window = connection.generate_id()?;
+        let events = CreateWindowAux::new().event_mask(EventMask::PROPERTY_CHANGE);
+        let kind = WindowClass::INPUT_ONLY;
+        connection.create_window(0, window, screen.root, 0, 0, 1, 1, 0, kind, 0, &events)?;
+        let name = AtomEnum::WM_NAME;
+        connection.change_property8(PropMode::APPEND, window, name, AtomEnum::STRING, &[])?;
+        connection.flush()?;
+        loop {
+            if let X::PropertyNotify(event) = connection.wait_for_event()? {
+                return Ok(event.time);
+            }
+        }
     }
 
     /// Makes the id for a program that is about to be started, for what the user did at `time`. With

@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
-use paranoid_ui_base::{Canvas, CanvasError, Desktop, Event, Got, Image, Rect, Size};
+use paranoid_ui_base::{Canvas, CanvasError, Desktop, DragEnd, Event, Got, Image, Rect, Size};
 use paranoid_ui_x11::{
     Asked, Display, DragNews, Error as WindowError, Incoming, Options as WindowOptions, Popup,
     Side, TrayLook, WindowId as Shown,
@@ -16,7 +16,7 @@ use crate::clipboard::ClipboardAsk;
 use crate::drag::DragPlan;
 use crate::fonts::{FontChoice, Fonts, FontsError};
 use crate::input_method::typing::{Next, Typing};
-use crate::launch::{Launch, VARIABLES};
+use crate::launch::{Launch, given_token};
 use crate::menu::PopupId;
 use crate::program::{App, Moment, Opening, Order, Program, WindowId};
 use crate::surface::Showing;
@@ -154,7 +154,7 @@ impl Screen {
             }
             Order::Raise(id, moment) => {
                 if let Some(shown) = self.shown(id) {
-                    self.display.raise(shown, moment.map(Moment::time))?;
+                    self.display.raise(shown, self.time(moment)?)?;
                 }
             }
             Order::Attention(id) => {
@@ -193,12 +193,23 @@ impl Screen {
             }
             Order::Launch(number, Launch { starting, announced, moment }) => {
                 let starting = announced.then_some(&starting);
-                let id = self.display.launch(starting, moment.map(Moment::time))?;
+                let time = self.time(moment)?;
+                let id = self.display.launch(starting, time)?;
                 self.tokens.push((number, id));
             }
             Order::NotLaunched(id) => self.display.not_launched(&id)?,
+            Order::Appeared(id) => self.display.appeared(&id)?,
         }
         Ok(())
+    }
+
+    /// When something was, by the display's clock.
+    fn time(&self, moment: Option<Moment>) -> Result<Option<u32>, RunError> {
+        Ok(match moment.map(Moment::time) {
+            Some(None) => Some(self.display.now()?),
+            Some(time) => time,
+            None => None,
+        })
     }
 
     /// What there is to see to next, once the keys have been to the input method.
@@ -283,7 +294,12 @@ impl Screen {
             DragNews::Wanted { drag, request, format, dropped } => {
                 program.drag_wanted(app, drag, request, format, dropped)?;
             }
-            DragNews::Ended(number, end) => program.drag_ended(app, number, end)?,
+            DragNews::Ended(number, end) => {
+                // Letting go is what a new window answers, say. Of a lost one nobody knows how long ago that was.
+                let is_new = !matches!(end, DragEnd::Lost { .. });
+                let moment = is_new.then(|| Moment::new(self.display.input()));
+                program.drag_ended(app, number, end, moment)?;
+            }
         }
         Ok(())
     }
@@ -335,8 +351,8 @@ impl Screen {
             parent: parent.and_then(|parent| self.shown(parent)),
             modal,
             popup,
-            asked: match opening.moment {
-                Some(moment) => Asked::Input(moment.time()),
+            asked: match self.time(opening.moment)? {
+                Some(time) => Asked::Input(time),
                 None if opening.at_start => Asked::Start,
                 None => Asked::Nobody,
             },
@@ -532,7 +548,7 @@ pub fn run<A: App>(
 ) -> Result<(), RunError> {
     let Options { class, font, theme, icon } = options;
     let mut display = Display::connect(None)?;
-    if let Some(id) = VARIABLES.iter().find_map(|name| std::env::var(name).ok()) {
+    if let Some(id) = given_token() {
         display.started_with(&id);
     }
     let desktop = display.desktop()?;

@@ -243,3 +243,21 @@ fn of_two_who_save_at_once_one_is_told() {
         assert_eq!(folder.names(), ["a.txt"]);
     }
 }
+
+#[test]
+fn whether_a_save_writes_into_the_file_is_known_before() {
+    let folder = std::env::temp_dir().join(format!("paranoid-in-place-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let path = folder.join("a.txt");
+    let document = Document::at(&path, 100);
+    assert_eq!(document.in_place().unwrap(), None, "there is none yet");
+    std::fs::write(&path, "text").unwrap();
+    assert_eq!(document.in_place().unwrap(), None);
+    std::fs::hard_link(&path, folder.join("b.txt")).unwrap();
+    assert_eq!(document.in_place().unwrap(), Some(InPlace::OtherNames));
+    // It was only looked at, and what it says is what comes.
+    assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 2);
+    let saved = document.save("new", Encoding::Utf8, Over::Whatever).unwrap();
+    assert_eq!(saved.in_place, Some(InPlace::OtherNames));
+    std::fs::remove_dir_all(&folder).unwrap();
+}

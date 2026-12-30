@@ -15,6 +15,7 @@ use std::io::{self, ErrorKind};
 use std::os::fd::OwnedFd;
 use std::os::unix::fs::{DirBuilderExt as _, MetadataExt as _};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime};
@@ -28,7 +29,13 @@ use crate::{Encoding, FileVersion};
 /// The most documents with a recovery file at once.
 const SLOTS: u32 = 10_000;
 /// How long after the last change a copy is made, and at most after the first: what may be lost.
-const PACE: Pace = Pace { quiet: Duration::from_secs(2), most: Duration::from_secs(10) };
+const PACE: Pace = Pace {
+    quiet: Duration::from_secs(2),
+    most: Duration::from_secs(10),
+    again: Duration::from_secs(5),
+};
+/// The longest between two tries.
+const AGAIN_MOST: Duration = Duration::from_secs(60);
 
 /// What is kept of a document.
 #[derive(Clone, PartialEq, Eq)]
@@ -57,7 +64,10 @@ impl fmt::Debug for Kept {
 pub enum RecoveryNews {
     /// It is time for a copy: call `keep` with the text as it is now.
     Wanted,
-    /// The last copy could not be written. The one before it is still there.
+    /// The copy that `keep` gave this number is on the disk, and nothing else is needed to have that text again.
+    Written(u64),
+    /// The last copy could not be written, as the disk is full, say. The one before it is still there. It is told once: that copy, or a newer one, is
+    /// tried again by itself, until `Written` says that all is well, or it is cleared.
     Failed(io::Error),
 }
 
@@ -74,6 +84,8 @@ pub fn recovery_folder(program: &str) -> Option<PathBuf> {
 struct Pace {
     quiet: Duration,
     most: Duration,
+    /// How long after a copy could not be written it is tried again, the first time.
+    again: Duration,
 }
 
 /// A place in the folder for one document, which is ours for as long as this lives.
@@ -101,7 +113,14 @@ impl Slot {
     fn take(folder: &OwnedFd, number: u32) -> io::Result<Option<Self>> {
         let flags = OFlags::RDWR | OFlags::CREATE | OFlags::NOFOLLOW | OFlags::CLOEXEC;
         let name = Self::lock_name(number);
-        let lock = File::from(rustix::fs::openat(folder, name, flags, Mode::from_raw_mode(0o600))?);
+        let lock = match rustix::fs::openat(folder, name, flags, Mode::from_raw_mode(0o600)) {
+            Ok(lock) => File::from(lock),
+            // Another user's, such as root's after `sudo`, or no file at all: that place is taken, and the others are not.
+            Err(Errno::ACCESS | Errno::PERM | Errno::LOOP | Errno::ISDIR | Errno::NXIO) => {
+                return Ok(None);
+            }
+            Err(why) => return Err(why.into()),
+        };
         match rustix::fs::flock(&lock, FlockOperation::NonBlockingLockExclusive) {
             Ok(()) => {}
             Err(Errno::WOULDBLOCK) => return Ok(None),
@@ -180,7 +199,9 @@ fn open_folder(folder: &Path) -> io::Result<OwnedFd> {
 /// What the thread is told.
 enum Order {
     Changed,
-    Keep(Kept),
+    Keep(u64, Box<dyn FnOnce() -> Kept + Send>),
+    /// And this is to be told what came of it.
+    KeepNow(u64, Kept, Sender<io::Result<()>>),
     Clear,
     Finish,
 }
@@ -193,6 +214,8 @@ enum Order {
 #[derive(Debug)]
 pub struct Recovery {
     orders: Sender<Order>,
+    /// The number of the last copy.
+    last: AtomicU64,
     thread: Option<JoinHandle<Slot>>,
 }
 
@@ -218,7 +241,7 @@ impl Recovery {
             slot
         };
         let thread = thread::Builder::new().name("recovery".to_owned()).spawn(work)?;
-        Ok(Self { orders, thread: Some(thread) })
+        Ok(Self { orders, last: AtomicU64::new(0), thread: Some(thread) })
     }
 
     /// The text has changed. Costs nothing, whatever its length.
@@ -226,9 +249,26 @@ impl Recovery {
         self.tell(Order::Changed);
     }
 
-    /// Writes this copy, on a thread.
-    pub fn keep(&self, kept: Kept) {
-        self.tell(Order::Keep(kept));
+    /// Writes a copy, on a thread, on which it is made as well: a long text is put together there and not here. Returns its number, for
+    /// `RecoveryNews::Written`.
+    pub fn keep(&self, make: impl FnOnce() -> Kept + Send + 'static) -> u64 {
+        let number = self.number();
+        self.tell(Order::Keep(number, Box::new(make)));
+        number
+    }
+
+    /// Writes a copy and waits until it is on the disk: before a save that writes into the file, or before the program ends.
+    ///
+    /// # Errors
+    /// Why it is not there. The one before it still is, and it is tried again.
+    pub fn keep_now(&self, kept: Kept) -> io::Result<()> {
+        let (sender, done) = mpsc::channel();
+        self.tell(Order::KeepNow(self.number(), kept, sender));
+        done.recv().unwrap_or_else(|_ended| Err(ErrorKind::BrokenPipe.into()))
+    }
+
+    fn number(&self) -> u64 {
+        self.last.fetch_add(1, Ordering::Relaxed).saturating_add(1)
     }
 
     /// All is saved, or undone: the copy goes, until the next `changed`.
@@ -252,39 +292,97 @@ impl Recovery {
     }
 }
 
+/// A copy that could not be written yet.
+struct Unwritten {
+    number: u64,
+    kept: Kept,
+    at: Instant,
+    pause: Duration,
+}
+
+/// The copies of a document, as its thread writes them.
+struct Copies<'a, F> {
+    slot: &'a Slot,
+    pace: Pace,
+    tell: &'a mut F,
+    unwritten: Option<Unwritten>,
+}
+
+impl<F: FnMut(RecoveryNews)> Copies<'_, F> {
+    /// Writes one, or notes that it is to be tried again. Says why it was not written.
+    fn write(&mut self, number: u64, kept: Kept, pause: Duration) -> io::Result<()> {
+        let had_failed = self.unwritten.take().is_some();
+        let Err(why) = self.slot.write(&kept) else {
+            (self.tell)(RecoveryNews::Written(number));
+            return Ok(());
+        };
+        let at = Instant::now().checked_add(pause).unwrap_or_else(Instant::now);
+        self.unwritten = Some(Unwritten { number, kept, at, pause });
+        // It has the kind and the words, and not the source, of which there is none.
+        let same =
+            why.raw_os_error().map_or_else(|| why.kind().into(), io::Error::from_raw_os_error);
+        if !had_failed {
+            (self.tell)(RecoveryNews::Failed(same));
+        }
+        Err(why)
+    }
+
+    fn write_again(&mut self) {
+        if let Some(Unwritten { number, kept, pause, .. }) = self.unwritten.take() {
+            // So that it is not told as new.
+            let pause = pause.saturating_mul(2).min(AGAIN_MOST);
+            let at = Instant::now();
+            if self.slot.write(&kept).is_ok() {
+                (self.tell)(RecoveryNews::Written(number));
+            } else {
+                let at = at.checked_add(pause).unwrap_or(at);
+                self.unwritten = Some(Unwritten { number, kept, at, pause });
+            }
+        }
+    }
+}
+
 fn work(slot: &Slot, pace: Pace, orders: &Receiver<Order>, tell: &mut impl FnMut(RecoveryNews)) {
     // The first and the last change since the last copy was asked for.
     let mut changed: Option<(Instant, Instant)> = None;
+    let mut copies = Copies { slot, pace, tell, unwritten: None };
     loop {
-        let order = match changed {
+        let now = Instant::now();
+        let wanted = changed.map(|(first, last)| {
+            let quiet = pace.quiet.saturating_sub(now.saturating_duration_since(last));
+            quiet.min(pace.most.saturating_sub(now.saturating_duration_since(first)))
+        });
+        let again = copies.unwritten.as_ref().map(|it| it.at.saturating_duration_since(now));
+        let order = match wanted.into_iter().chain(again).min() {
             None => orders.recv().map_err(|_ended| RecvTimeoutError::Disconnected),
-            Some((first, last)) => {
-                let now = Instant::now();
-                let quiet = pace.quiet.saturating_sub(now.saturating_duration_since(last));
-                let most = pace.most.saturating_sub(now.saturating_duration_since(first));
-                orders.recv_timeout(quiet.min(most))
-            }
+            Some(time) => orders.recv_timeout(time),
         };
-        let done = match order {
+        match order {
             Ok(Order::Changed) => {
                 let now = Instant::now();
                 changed = Some((changed.map_or(now, |(first, _)| first), now));
-                Ok(())
             }
-            Ok(Order::Keep(kept)) => slot.write(&kept),
+            // What is wrong was told.
+            Ok(Order::Keep(number, make)) => {
+                copies.write(number, make(), copies.pace.again).unwrap_or(());
+            }
+            Ok(Order::KeepNow(number, kept, done)) => {
+                drop(done.send(copies.write(number, kept, copies.pace.again)));
+            }
             Ok(Order::Clear) => {
-                changed = None;
-                slot.clear()
+                (changed, copies.unwritten) = (None, None);
+                if let Err(why) = slot.clear() {
+                    (copies.tell)(RecoveryNews::Failed(why));
+                }
+            }
+            Err(RecvTimeoutError::Timeout) if again.is_some() && again <= wanted.or(again) => {
+                copies.write_again();
             }
             Err(RecvTimeoutError::Timeout) => {
                 changed = None;
-                tell(RecoveryNews::Wanted);
-                Ok(())
+                (copies.tell)(RecoveryNews::Wanted);
             }
             Ok(Order::Finish) | Err(RecvTimeoutError::Disconnected) => return,
-        };
-        if let Err(why) = done {
-            tell(RecoveryNews::Failed(why));
         }
     }
 }
@@ -356,10 +454,10 @@ impl Found {
             let path = folder.join(slot.text_name());
             match file::read(&path, most) {
                 Ok(Some((kept, written))) => found.left.push(Left { kept, written, slot }),
-                Ok(None) => found.unreadable.push(path),
                 // It was given up between the listing and the lock.
                 Err(why) if why.kind() == ErrorKind::NotFound => slot.remove()?,
-                Err(why) => return Err(why),
+                // Damaged, another user's, or on a part of the disk that is broken. The others can be read all the same.
+                Ok(None) | Err(_) => found.unreadable.push(path),
             }
         }
         found.left.sort_by_key(|left| std::cmp::Reverse(left.written));

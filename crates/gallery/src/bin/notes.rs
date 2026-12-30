@@ -33,6 +33,8 @@ enum Message {
     /// Read what that one wrote, or go on with what is here.
     TakeTheirs(Arc<FileText>),
     KeepMine(Arc<FileText>),
+    /// The save would write into the file: a recovery copy is to be there before.
+    CopyFirst,
     Recovery(Arc<RecoveryNews>),
     Close,
     SaveAndClose,
@@ -52,6 +54,10 @@ struct Notes {
     /// One save at a time, as each says what the next one replaces.
     is_saving: bool,
     closes_when_saved: bool,
+    /// The recovery copy that a save waits for.
+    saves_after: Option<u64>,
+    /// The last copy could not be written yet, which stands below the text.
+    lacks_copy: bool,
     recovery: Option<Recovery>,
     _watch: Option<Watch>,
 }
@@ -66,21 +72,28 @@ impl Notes {
         Ok(ui.view(self.editor)?.is_changed())
     }
 
-    fn save(&mut self, program: &mut Program<Message>) -> Result<(), UiError> {
+    /// Saves on a thread. `is_safe`: a recovery copy of the text is on the disk, in case the file has to be written into.
+    fn save(&mut self, program: &mut Program<Message>, is_safe: bool) -> Result<(), UiError> {
         let proxy = program.proxy();
         // Stays until the save is through, whatever becomes of the window.
         let keep = program.keep_alive();
         let Some(ui) = program.window(self.window) else { return Ok(()) };
-        if self.is_saving {
+        if self.is_saving && !is_safe {
             return Ok(());
         }
         self.is_saving = true;
         // It costs nothing here, however long the text is.
         let copy = ui.view(self.editor)?.shared().copy();
         let (document, encoding, over) = (self.document.clone(), self.encoding, self.over);
+        let needs_copy = !is_safe && self.recovery.is_some();
         drop(thread::spawn(move || {
-            let saved = document.save(&copy.to_string(), encoding, over);
-            drop(proxy.send(Message::Saved(copy.version(), Arc::new(saved))));
+            let message = if needs_copy && matches!(document.in_place(), Ok(Some(_))) {
+                Message::CopyFirst
+            } else {
+                let saved = document.save(&copy.to_string(), encoding, over);
+                Message::Saved(copy.version(), Arc::new(saved))
+            };
+            drop(proxy.send(message));
             drop(keep);
         }));
         Ok(())
@@ -168,20 +181,21 @@ impl Notes {
         }
     }
 
-    fn keep(&self, program: &mut Program<Message>) -> Result<(), UiError> {
+    /// Has a copy made of what is not saved yet, and returns its number.
+    fn keep(&self, program: &mut Program<Message>) -> Result<Option<u64>, UiError> {
         let (Some(recovery), Some(ui)) = (&self.recovery, program.window(self.window)) else {
-            return Ok(());
+            return Ok(None);
         };
         let editor = ui.view(self.editor)?;
         if editor.is_changed() {
-            recovery.keep(Kept {
-                path: Some(self.document.path().to_owned()),
-                encoding: self.encoding,
-                over: if let Over::Version(version) = self.over { Some(version) } else { None },
-                text: editor.text(),
-            });
+            let copy = editor.shared().copy();
+            let (path, encoding) = (self.document.path().to_owned(), self.encoding);
+            let over = if let Over::Version(version) = self.over { Some(version) } else { None };
+            // Put together on the recovery's thread.
+            let make = move || Kept { path: Some(path), encoding, over, text: copy.to_string() };
+            return Ok(Some(recovery.keep(make)));
         }
-        Ok(())
+        Ok(None)
     }
 
     fn ask_to_close(&mut self, program: &mut Program<Message>) -> Result<(), UiError> {
@@ -215,10 +229,10 @@ impl App for Notes {
                 }
                 self.say(program, if is_changed { "Changed" } else { "Saved" })
             }
-            Message::Save => self.save(program),
+            Message::Save => self.save(program, false),
             Message::SaveAnyway => {
                 self.over = Over::Whatever;
-                self.save(program)
+                self.save(program, false)
             }
             Message::Saved(version, saved) => self.saved(program, version, &saved),
             Message::News(news) => self.news(program, &news),
@@ -228,13 +242,38 @@ impl App for Notes {
                 Ok(())
             }
             Message::Recovery(news) => match &*news {
-                RecoveryNews::Wanted => self.keep(program),
-                RecoveryNews::Failed(why) => self.say(program, &format!("No recovery copy: {why}")),
+                RecoveryNews::Wanted => self.keep(program).map(drop),
+                RecoveryNews::Written(number) if self.saves_after == Some(*number) => {
+                    self.saves_after = None;
+                    self.save(program, true)
+                }
+                RecoveryNews::Written(_) if self.lacks_copy => {
+                    self.lacks_copy = false;
+                    self.say(program, "Changed")
+                }
+                RecoveryNews::Written(_) => Ok(()),
+                RecoveryNews::Failed(why) => {
+                    // It is tried again by itself.
+                    self.lacks_copy = true;
+                    self.say(program, &format!("No recovery copy: {why}"))?;
+                    // A save was asked for, and is worth more than the copy it waits for.
+                    if self.saves_after.take().is_some() {
+                        self.save(program, true)
+                    } else {
+                        Ok(())
+                    }
+                }
             },
+            // The file has to be written into, and could be half of each text if the machine stopped.
+            Message::CopyFirst => {
+                // That there can be none is told only once.
+                self.saves_after = if self.lacks_copy { None } else { self.keep(program)? };
+                if self.saves_after.is_none() { self.save(program, true) } else { Ok(()) }
+            }
             Message::Close => self.ask_to_close(program),
             Message::SaveAndClose => {
                 self.closes_when_saved = true;
-                self.save(program)
+                self.save(program, false)
             }
             Message::GiveUp => {
                 self.close(program);
@@ -319,6 +358,8 @@ fn open(program: &mut Program<Message>, start: Start) -> Result<Notes, Failure> 
         over,
         is_saving: false,
         closes_when_saved: false,
+        saves_after: None,
+        lacks_copy: false,
         recovery,
         _watch: watch,
     };

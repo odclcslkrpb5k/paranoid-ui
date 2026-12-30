@@ -126,6 +126,13 @@ impl LaunchToken {
     }
 }
 
+/// The token that this process was started with, for one that hands over what the user wants to a program that runs already: give it to that, for
+/// `Program::asked_by`. Such a process needs no display.
+#[must_use]
+pub fn given_token() -> Option<String> {
+    VARIABLES.iter().find_map(|name| std::env::var(name).ok()).filter(|token| !token.is_empty())
+}
+
 /// Keeps the token that this program was started with from one it starts. Without a token of its
 /// own, a program would take that for its own.
 pub fn without_token(command: &mut Command) {
