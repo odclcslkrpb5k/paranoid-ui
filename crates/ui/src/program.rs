@@ -105,6 +105,7 @@ pub struct Window<M> {
     fits: bool,
     on_close: Option<M>,
     on_closed: Option<M>,
+    on_focused: Option<M>,
     on_no_hold: Option<M>,
     moment: Option<Moment>,
 }
@@ -122,6 +123,7 @@ impl<M> Window<M> {
             fits: false,
             on_close: None,
             on_closed: None,
+            on_focused: None,
             on_no_hold: None,
             moment: None,
         }
@@ -188,6 +190,14 @@ impl<M> Window<M> {
     #[must_use]
     pub fn on_close(mut self, message: M) -> Self {
         self.on_close = Some(message);
+        self
+    }
+
+    /// The message each time the window gets the keyboard, the first time included: to look again at what may have changed meanwhile, such as a file on a
+    /// network drive, of which no watch hears. A menu or popup that closes is no such time, and a dialog is.
+    #[must_use]
+    pub fn on_focused(mut self, message: M) -> Self {
+        self.on_focused = Some(message);
         self
     }
 
@@ -392,6 +402,7 @@ struct Entry<M> {
     bond: Option<(WindowId, Bond)>,
     modal: bool,
     on_closed: Option<M>,
+    on_focused: Option<M>,
 }
 
 /// Keeps the program running until the token is there.
@@ -419,7 +430,7 @@ pub struct Program<M> {
     last_launch: u64,
     answers: Answers,
     answered: Receiver<Answer>,
-    /// Messages that need no open window: of windows that have closed, of drags and of launches.
+    /// Messages of no widget: of windows that have closed or got the keyboard, of drags and of launches.
     closed: VecDeque<(Option<WindowId>, M)>,
     /// What the user did that is being handled.
     now: Option<Moment>,
@@ -467,6 +478,7 @@ impl<M: Clone + 'static> Program<M> {
             fits,
             on_close,
             on_closed,
+            on_focused,
             on_no_hold,
             moment,
         } = window;
@@ -511,7 +523,7 @@ impl<M: Clone + 'static> Program<M> {
             at_start,
         };
         self.orders.push(Order::Open(id, opening));
-        self.windows.push(Entry { id, ui, bond, modal, on_closed });
+        self.windows.push(Entry { id, ui, bond, modal, on_closed, on_focused });
         self.used.push(id);
         Ok(Some((id, made)))
     }
@@ -850,6 +862,11 @@ impl<M: Clone + 'static> Program<M> {
         }
         match event {
             Event::Active(true) => {
+                if self.focused != Some(id) {
+                    let entry = self.windows.iter().find(|entry| entry.id == id);
+                    let message = entry.and_then(|entry| entry.on_focused.clone());
+                    self.closed.extend(message.map(|message| (Some(id), message)));
+                }
                 self.focused = Some(id);
                 self.used.retain(|&used| used != id);
                 self.used.insert(0, id);

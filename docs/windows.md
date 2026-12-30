@@ -127,6 +127,7 @@ on a button. So the Enter that opened a dialog does not answer it as well. All o
 - The first windows of a program are left to the window manager, which knows how it was started: those opened at once, or else the
   first one, if it comes within a minute. Later the user is at something else.
 - Any other window opens without the keyboard. `program.demand_attention(id)` says that it waits.
+- `Window::on_focused(message)` tells each time that a window gets the keyboard: to look at a file again, say (`Document::look`).
 - `program.focused()` is the window with the keyboard, and `program.last_used()` the one that had it
   last.
 

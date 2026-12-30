@@ -371,6 +371,24 @@ fn the_program_knows_which_window_is_in_front() {
 }
 
 #[test]
+fn a_window_says_each_time_that_it_gets_the_keyboard() {
+    let mut desk = Desk::new();
+    let looks =
+        desk.open(Window::new("x").on_focused(Message::Note("again")), Message::Quit).unwrap();
+    let other = desk.window();
+    assert_eq!(desk.heard(), []);
+    desk.event(looks, Event::Active(true));
+    assert_eq!(desk.heard(), [(Some(looks), Message::Note("again"))]);
+    // Told twice, it is still the same time.
+    desk.event(looks, Event::Active(true));
+    desk.event(looks, Event::Active(false));
+    desk.event(other, Event::Active(true));
+    assert_eq!(desk.heard(), []);
+    desk.event(looks, Event::Active(true));
+    assert_eq!(desk.heard().len(), 1);
+}
+
+#[test]
 fn a_guard_keeps_the_program_and_what_was_sent_before_it_went_is_heard() {
     let mut desk = Desk::new();
     assert!(!desk.program.is_held());

@@ -65,6 +65,9 @@ The finding of installed formes (2026-12-29) brought 76: starting a program, rea
 
 Subtitles that are pictures (the same day) brought 169: the threads that the outline of text has as well, and rows of a picture that are looked through and put together. All sizes are bounded first. No new kind.
 
+Marks beside an editor's lines (2026-12-30) brought 44: the counting of characters by `unicode-segmentation`, which goes over the same text at each step of the caret, a count of marks in memory, and room for a message in a
+queue. No new kind.
+
 Tabs that leave, a window for another process, and one watcher for all documents (2026-12-30) brought 449. Most are `x11rb` once more, in the short connection that asks for the
 server's clock, and in what now lies elsewhere as the compiler put it. The others are the standard library's channel, lock, thread and random keys. A tab is taken out of its list at the index that
 was just found there. The thread that all documents share can end only by a failure in what belongs to the application, when that is dropped: the next watch then begins a new one, which a test does.

@@ -163,6 +163,8 @@ In this order (owner, 2026-12-27; Chase put next on 2026-12-28). What a project 
    Done (2026-12-30): [editor.md](editor.md).
 5. ~~Tabs that are dragged to another window, and out.~~ 6. ~~A window brought to the front by another process's token.~~ 7. ~~Documents: recovery copies that can be waited for, one watcher for all, and more.~~
    Done (2026-12-30): [drag.md](drag.md), [windows.md](windows.md), [document.md](document.md).
+8. ~~Marks beside the lines and the scrollbar.~~ 16. ~~Line and column of any byte.~~ 17. ~~Text size, wrapping and numbers changed while it is shown.~~ 18. ~~To be told when a window gets the keyboard.~~
+   Done (2026-12-30). Later: 9, a block between two lines; 11 and 12, many carets; 15, to be tried, a first picture before the window is shown.
 
 **Nothing new after that until the projects use what there is** (owner, 2026-12-29). What they report or miss is done at once.
 

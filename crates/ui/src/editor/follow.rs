@@ -48,6 +48,11 @@ pub(super) struct Shift {
 }
 
 impl Shift {
+    /// The bytes that were replaced, and how many there are now.
+    pub(super) fn place(&self) -> (Range<usize>, usize) {
+        (self.bytes.clone(), self.length)
+    }
+
     /// Where a place of the text before is in the text after.
     pub(super) fn moves(&self, byte: usize) -> usize {
         if byte <= self.bytes.start {

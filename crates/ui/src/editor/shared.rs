@@ -126,6 +126,16 @@ impl TextCopy {
         self.text.line_around(self.text.line_start(number))
     }
 
+    /// The line and the column of a byte, both from 0. A column is what a reader sees as a character. Quick in a line of any length, too.
+    #[must_use]
+    pub fn line_and_column(&self, byte: usize) -> (usize, usize) {
+        (self.text.line(byte), self.text.column(byte))
+    }
+
+    pub(super) const fn text(&self) -> &Text {
+        &self.text
+    }
+
     /// All of it piece by piece, as in a file: put together it is the text.
     pub fn chunks(&self) -> impl Iterator<Item = &str> {
         let sign = self.ends.sign();
@@ -275,6 +285,13 @@ impl EditorText {
     #[must_use]
     pub fn line_ends(&self) -> LineEnds {
         self.get().ends
+    }
+
+    /// The line and the column of a byte, both from 0. A column is what a reader sees as a character. Quick in a line of any length, too.
+    #[must_use]
+    pub fn line_and_column(&self, byte: usize) -> (usize, usize) {
+        let inner = self.get();
+        (inner.text.line(byte), inner.text.column(byte))
     }
 
     /// Which text this is. It is that of a copy made now.

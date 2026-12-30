@@ -25,6 +25,26 @@ pub(super) trait Counted {
     fn bytes(&self) -> usize;
     /// The ends of lines.
     fn lines(&self) -> usize;
+    /// The characters after the last end of a line, or all if there is none.
+    fn tail(&self) -> usize;
+}
+
+/// The characters that a reader sees.
+fn letters(text: &str) -> usize {
+    // Of these no two are ever one, but for the end of a line, which is not in here.
+    if text.is_ascii() { text.len() } else { text.graphemes(true).count() }
+}
+
+/// The characters after the last end of a line in some parts, and whether there is one.
+fn tail<T: Counted>(parts: &[T]) -> (usize, bool) {
+    let mut all = 0_usize;
+    for part in parts.iter().rev() {
+        all = all.saturating_add(part.tail());
+        if part.lines() > 0 {
+            return (all, true);
+        }
+    }
+    (all, false)
 }
 
 /// A line, or a part of a long one.
@@ -33,6 +53,8 @@ pub(super) struct Piece {
     pub(super) text: Arc<str>,
     /// The line ends after it.
     pub(super) ends: bool,
+    /// If not, how many characters it has.
+    tail: usize,
 }
 
 impl Counted for Piece {
@@ -43,6 +65,10 @@ impl Counted for Piece {
     fn lines(&self) -> usize {
         self.ends.into()
     }
+
+    fn tail(&self) -> usize {
+        self.tail
+    }
 }
 
 /// Some of the text, and what it comes to.
@@ -51,13 +77,15 @@ pub(super) struct Run<T> {
     parts: Arc<[T]>,
     bytes: usize,
     lines: usize,
+    tail: usize,
 }
 
 impl<T: Counted> Run<T> {
     fn new(parts: Vec<T>) -> Self {
         let bytes = parts.iter().map(T::bytes).fold(0, usize::saturating_add);
         let lines = parts.iter().map(T::lines).fold(0, usize::saturating_add);
-        Self { parts: parts.into(), bytes, lines }
+        let tail = tail(&parts).0;
+        Self { parts: parts.into(), bytes, lines, tail }
     }
 }
 
@@ -79,6 +107,10 @@ impl<T> Counted for Run<T> {
 
     fn lines(&self) -> usize {
         self.lines
+    }
+
+    fn tail(&self) -> usize {
+        self.tail
     }
 }
 
@@ -301,6 +333,25 @@ impl Text {
             .saturating_add(sum(self.pieces(at), at.piece, Piece::lines))
     }
 
+    /// How many characters are before a byte in its line.
+    pub(super) fn column(&self, byte: usize) -> usize {
+        let found = self.find(byte.min(self.len()));
+        let own = found.text.floor_char_boundary(byte.min(self.len()).saturating_sub(found.start));
+        let own = letters(found.text.get(..own).unwrap_or_default());
+        let At { chunk, block, piece } = found.at;
+        let (pieces, is_all) = tail(self.pieces(found.at).get(..piece).unwrap_or_default());
+        let own = own.saturating_add(pieces);
+        if is_all {
+            return own;
+        }
+        let (blocks, is_all) = tail(self.blocks(chunk).get(..block).unwrap_or_default());
+        let own = own.saturating_add(blocks);
+        if is_all {
+            return own;
+        }
+        own.saturating_add(tail(self.chunks().get(..chunk).unwrap_or_default()).0)
+    }
+
     /// The byte that a line starts at, or the last does.
     pub(super) fn line_start(&self, line: usize) -> usize {
         /// The part that so many ends of lines are in, the last of them at its end at the latest. Counts down what is before it.
@@ -425,7 +476,10 @@ fn stop_before(text: &str, byte: usize) -> usize {
 /// A text as pieces, the last of which ends a line if `ends` says so.
 fn pieces(text: &str, ends: bool) -> Vec<Piece> {
     let mut pieces = Vec::new();
-    let mut add = |text: &str, ends| pieces.push(Piece { text: text.into(), ends });
+    let mut add = |text: &str, ends| {
+        let tail = if ends { 0 } else { letters(text) };
+        pieces.push(Piece { text: text.into(), ends, tail });
+    };
     let mut lines = text.split('\n').peekable();
     while let Some(mut line) = lines.next() {
         let ends = lines.peek().is_some() || ends;
@@ -561,6 +615,30 @@ pub(super) mod tests {
         );
         assert_eq!((text.word_at(2), text.word_at(24)), (0..6, 23..24));
         assert_eq!(text.word_at(25), 25..25);
+    }
+
+    proptest! {
+        /// In lines of many pieces and blocks, and between others.
+        #[test]
+        fn a_column_is_what_one_would_count(
+            words in prop::collection::vec("[a-c \u{e9}\u{301}\u{1f600}]{1,9}|\n", 1..9),
+            times in 1..9000_usize,
+            edits in prop::collection::vec((any::<prop::sample::Index>(), 0..9000_usize, "[ab\u{e9}]{0,3}\n?"), 0..4),
+            at in any::<prop::sample::Index>(),
+        ) {
+            // An accent alone at the start of a piece would be one for some and none for others.
+            let start = ["a", &words.concat().replace("\n\u{301}", "\n")].concat().repeat(times);
+            let mut text = Text::new(&start);
+            for (at, length, new) in edits {
+                let from = text.stop_at(at.index(text.len().saturating_add(1)));
+                let to = text.stop_at(from.saturating_add(length));
+                text.replace(from..to, &new);
+            }
+            let byte = text.stop_at(at.index(text.len().saturating_add(1)));
+            let line = text.line_around(byte).start;
+            let before = text.part(line..byte);
+            prop_assert_eq!(text.column(byte), before.graphemes(true).count());
+        }
     }
 
     proptest! {

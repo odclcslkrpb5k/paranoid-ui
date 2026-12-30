@@ -23,7 +23,9 @@ ui.view(notes)?.saved(copy.version());
 - **`read_only()`** is for text to be read and copied. The application can change it all the same.
 - **Places are bytes** of the text, with one for the end of each line, whatever it is in the file. `LineEnds::read` gives a text so. `select`, `replace`, `selection` and `part` go
   by them, and move an end to the start of the character it is in. What `replace` does can be undone.
-- **`on_move`** and `line_and_column()` are for a status bar.
+- **`on_move`** and `line_and_column()` are for a status bar. `EditorText` and `TextCopy` have it for any byte. It is quick in a line of any length: 0.03 ms in the middle of 100 MB
+  without a line end (2026-12-30).
+- **How it looks can change while it is shown:** `set_text_size`, `set_wrapping`, `set_line_numbers`. The first line in sight stays there, and the caret in sight if it was.
 
 ## The text belongs to the application
 
@@ -47,6 +49,22 @@ let editor = Editor::showing(&text);
 - **`edits_since(number)`** has the changes since then, for any number of followers.
 
 A clone of an `EditorText` is the same text, and it stays on the thread of the windows.
+
+## Marks beside the lines
+
+For what has changed since the last commit, say. `with_marks(message)` makes room for them between the numbers and the text, and for where they are in all of the text at the right.
+
+```rust,ignore
+let copy = text.copy();                       // To a thread, which works out the marks of this very text.
+ui.update_view(editor, |editor| editor.set_marks(&copy, marks))?;
+```
+
+- **A `LineMark`** has some lines, a colour and whether it is hollow. A range without lines is a wedge between two. The shapes tell too, so colour need not be the only sign.
+- **They belong to the copy that they were made for.** What was typed meanwhile moves them to where their lines are now, and so does what is typed later, until the next come.
+- **All at once, at each key if need be.** The same ones again draw nothing. A letter typed takes 0.07 ms without marks and 0.17 with 5,000, and drawing all of the view 0.9 and 1.4 ms (2026-12-30,
+  1000x800, without a display, a shared cloud machine).
+- **A press on one** sends the message with its number in the list. What it does is the application's: `select`, or `scroll_to_line`.
+- **At the right** a mark is as far down as its lines are by their number. In a text where some parts have far longer lines than others that is not quite where the scrollbar's shuttle is.
 
 ## What it does by itself
 

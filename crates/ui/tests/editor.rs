@@ -6,9 +6,9 @@ use std::rc::Rc;
 use paranoid_ui::theme::CLASSIC;
 use paranoid_ui::{
     Canvas, ClipboardAsk, Color, Column, Composed, Edit, Editor, EditorText, Edits, Event, Family,
-    Find, FindBar, Finding, FontFiles, Fonts, Got, Id, Key, LineEnds, LinePart, LinePoint, Mark,
-    Modifiers, MouseButton, Point, Rect, Response, Selection, Size, TextSize, Ui, View as _,
-    Written,
+    Find, FindBar, Finding, FontFiles, Fonts, Got, Id, Key, LineEnds, LineMark, LinePart,
+    LinePoint, Mark, Modifiers, MouseButton, Point, Rect, Response, Selection, Size, TextSize, Ui,
+    View as _, Written,
 };
 use proptest::prelude::*;
 use unicode_segmentation::UnicodeSegmentation;
@@ -32,6 +32,7 @@ enum Message {
     Key(Key),
     Find(Finding),
     Sight,
+    Beside(usize),
 }
 use Message::{Changed, Moved, Sight};
 
@@ -717,6 +718,11 @@ fn lines_have_numbers_beside_them() {
     let own = plain.at(0, 20);
     plain.press(own, PLAIN, 0);
     assert_eq!(desk.view().selection(), plain.view().selection());
+    // Nor has a later piece of a line that is over 8 KiB long.
+    let long = "word ".repeat(2000);
+    let mut desk = Desk::new(Editor::new().with_text(&long).line_numbers());
+    desk.change(|editor| editor.select(8250..8250));
+    assert!(ink(&mut desk, gutter + 2..150, 10..100) && !ink(&mut desk, 2..gutter - 2, 3..110));
 }
 
 #[test]
@@ -883,6 +889,9 @@ enum Act {
     Compose(String, usize, bool),
     Write(String),
     Paint,
+    /// How large, whether broken, whether with numbers.
+    Look(u16, bool, bool),
+    Marks(Vec<(prop::sample::Index, usize, bool)>),
     /// In another window.
     Beside(String, prop::sample::Index),
     /// By another program: two places, with a text in each.
@@ -921,6 +930,8 @@ fn act() -> impl Strategy<Value = Act> {
             .prop_map(|(text, caret, is_kept)| Act::Compose(text, caret, is_kept)),
         1 => "[a-c \u{4e2d}\u{301}]{0,4}".prop_map(Act::Write),
         3 => Just(Act::Paint),
+        1 => (8..30_u16, any::<bool>(), any::<bool>()).prop_map(|(size, wraps, has)| Act::Look(size, wraps, has)),
+        1 => prop::collection::vec((any::<prop::sample::Index>(), 0..4_usize, any::<bool>()), 0..6).prop_map(Act::Marks),
         2 => ("([a-c \u{301}]|\n){0,5}", any::<prop::sample::Index>())
             .prop_map(|(text, at)| Act::Beside(text, at)),
         1 => (
@@ -939,11 +950,12 @@ proptest! {
     fn it_keeps_its_word_whatever_is_done(
         start in "([a-e \u{5d0}\u{e9}\u{4e2d}]|\n){0,300}",
         wraps in any::<bool>(),
-        (has_numbers, finds) in any::<(bool, bool)>(),
+        (has_numbers, finds, has_marks) in any::<(bool, bool, bool)>(),
         acts in prop::collection::vec(act(), 1..40),
     ) {
         let editor = Editor::new().with_text(&start);
         let editor = if wraps { editor } else { editor.without_wrapping() };
+        let editor = if has_marks { editor.with_marks(Message::Beside) } else { editor };
         let mut desk = Desk::new(if has_numbers { editor.line_numbers() } else { editor });
         if finds {
             desk.change(|editor| editor.look_for(Some(Find::new("a"))));
@@ -977,6 +989,25 @@ proptest! {
                     let parts = desk.paint();
                     prop_assert!(parts == desk.picture(), "a part of a picture is not that of the whole");
                     desk.paint();
+                }
+                Act::Look(size, wraps, has) => {
+                    let size = (size > 9).then(|| TextSize::pixels(size));
+                    desk.change(|editor| {
+                        // Each says that there is a layout to do.
+                        drop(editor.set_text_size(size));
+                        drop(editor.set_wrapping(wraps));
+                        editor.set_line_numbers(has)
+                    });
+                }
+                Act::Marks(marks) => {
+                    let copy = desk.view().shared().copy();
+                    let marks = marks.into_iter().map(|(at, length, is_hollow)| {
+                        let start = at.index(copy.lines().saturating_add(1));
+                        let lines = start..start.saturating_add(length);
+                        LineMark { lines, color: Color::rgb(200, 30, 30), is_hollow }
+                    });
+                    let marks = marks.collect();
+                    desk.change(|editor| editor.set_marks(&copy, marks));
                 }
                 Act::Beside(text, at) => {
                     let at = at.index(other.view().len().saturating_add(1));
@@ -1014,6 +1045,9 @@ proptest! {
                 let is_stop = end == text.len() || stops.any(|(at, _)| at == line.len());
                 prop_assert!(is_stop, "{:?} in {:?}", end, text);
             }
+            let lines = desk.view().lines();
+            let is_there = |mark: &LineMark| mark.lines.start <= mark.lines.end && mark.lines.end <= lines;
+            prop_assert!(desk.view().marks().iter().all(is_there));
             let scroll = desk.view().scroll();
             prop_assert_eq!(scroll.position, scroll.clamp(scroll.position));
         }
@@ -1140,4 +1174,149 @@ fn what_another_program_wrote_moves_nothing() {
     assert!(desk.view().is_changed() && desk.page() == before);
     desk.type_text("x");
     assert_eq!(shared.undone(), None);
+}
+
+/// The rows, from the top of the text, in which a strip has a colour.
+#[expect(clippy::arithmetic_side_effects, reason = "within a small picture")]
+fn rows_of(desk: &mut Desk, x: std::ops::Range<i32>, color: Color) -> Vec<i32> {
+    desk.event(Event::Exposed(Rect::of(SCREEN)));
+    desk.paint();
+    let has = |y: &i32| x.clone().any(|x| desk.canvas.pixel(x, *y + 1) == Some(color));
+    (0..SCREEN.h() - 2).filter(has).collect()
+}
+
+const RED: Color = Color::rgb(200, 30, 30);
+const BLUE: Color = Color::rgb(30, 30, 200);
+
+#[test]
+fn marks_stand_beside_their_lines() {
+    let long = "a line that is so long that it is broken in this view";
+    let text = ["one\n", long, "\nthree\nfour"].concat();
+    let mut plain = Desk::with(&text);
+    let mut desk = Desk::new(Editor::new().with_text(&text).with_marks(Message::Beside));
+    let line = desk.line();
+    let copy = desk.view().shared().copy();
+    let mark = |lines, color, is_hollow| LineMark { lines, color, is_hollow };
+    let marks = vec![mark(1..2, RED, false), mark(3..3, BLUE, false)];
+    desk.change(|editor| editor.set_marks(&copy, marks));
+    let left = 1..11;
+    // The bar is as high as all parts of the broken line.
+    let bar = rows_of(&mut desk, left.clone(), RED);
+    let parts = i32::try_from(bar.len()).unwrap() / line;
+    assert!(parts >= 2 && bar.len() == usize::try_from(parts * line).unwrap());
+    assert_eq!(bar[0], 4 + line);
+    // The wedge has its middle where the third line ends.
+    let wedge = rows_of(&mut desk, left.clone(), BLUE);
+    assert_eq!((wedge.len(), wedge[4]), (9, 4 + (parts + 2) * line));
+    // Of four lines the second is the second quarter of the strip at the right.
+    let right = SCREEN.w() - 12..SCREEN.w() - 1;
+    let height = SCREEN.h() - 2;
+    let quarter = rows_of(&mut desk, right.clone(), RED);
+    assert_eq!(
+        (quarter[0], quarter.len()),
+        (height / 4, usize::try_from(height / 2 - height / 4).unwrap())
+    );
+    // A press says which. One beside them all is one on the text, and one at the right nothing.
+    let y = |rows: &[i32]| rows[rows.len() / 2] + 1;
+    let press = |desk: &mut Desk, x: i32, y: i32| {
+        let told = desk.event(Event::Pressed(Point::new(x, y), MouseButton::Left, PLAIN, 0));
+        desk.event(Event::Released(Point::new(x, y), MouseButton::Left));
+        told
+    };
+    assert_eq!(press(&mut desk, 5, y(&bar)), [Message::Beside(0)]);
+    assert_eq!(press(&mut desk, 5, y(&wedge)), [Message::Beside(1)]);
+    assert_eq!(press(&mut desk, SCREEN.w() - 5, y(&quarter)), [Message::Beside(0)]);
+    assert_eq!(press(&mut desk, SCREEN.w() - 5, 3), []);
+    assert_eq!(desk.view().selection(), 0..0);
+    assert_eq!(press(&mut desk, 5, y(&wedge) + line - 3), [Moved]);
+    // A letter under the pointer is the same one as without marks.
+    desk.press(Point::new(12 + 4 + 15, 10), PLAIN, 5000);
+    let own = plain.at(0, 15);
+    plain.press(own, PLAIN, 5000);
+    assert_eq!(desk.view().selection(), plain.view().selection());
+    // Only the edge of a hollow one is drawn.
+    let hollow = vec![mark(1..2, RED, true)];
+    desk.change(|editor| editor.set_marks(&copy, hollow));
+    assert_eq!(rows_of(&mut desk, 5..7, RED).len(), 4);
+    // One beside a line of several pieces goes on over all of them.
+    let long = Editor::new().with_text(&"word ".repeat(2000)).with_marks(Message::Beside);
+    let mut desk = Desk::new(long);
+    let copy = desk.view().shared().copy();
+    desk.change(|editor| editor.set_marks(&copy, vec![mark(0..1, RED, false)]));
+    desk.change(|editor| editor.select(8250..8250));
+    let rows = rows_of(&mut desk, left, RED);
+    assert_eq!(rows.len(), usize::try_from(height).unwrap());
+}
+
+#[test]
+fn marks_that_come_late_go_where_their_lines_are_now() {
+    let mut desk = Desk::new(Editor::new().with_text("a\nb\nc").with_marks(Message::Beside));
+    let copy = desk.view().shared().copy();
+    let mark = |lines| vec![LineMark { lines, color: RED, is_hollow: false }];
+    // Two changes while somebody worked it out on a thread.
+    desk.type_text("x\ny\n");
+    let lines = |desk: &Desk| {
+        desk.view().marks().iter().map(|m| (m.lines.start, m.lines.end)).collect::<Vec<_>>()
+    };
+    desk.change(|editor| editor.set_marks(&copy, mark(1..2)));
+    assert_eq!(lines(&desk), [(3, 4)]);
+    // They go on with the text, whoever changes it and before it is laid out again.
+    let shared = desk.view().shared().clone();
+    shared.change(vec![Edit { bytes: 0..2, text: String::new() }], None, None).unwrap();
+    desk.change(|editor| editor.set_marks(&copy, mark(1..2)));
+    assert_eq!(lines(&desk), [(2, 3)]);
+    desk.held(Key::Char('z'), CTRL);
+    assert_eq!(lines(&desk), [(3, 4)]);
+    // More lines than there are, and a text that is no more.
+    desk.change(|editor| editor.set_marks(&shared.copy(), mark(4..9)));
+    assert_eq!(lines(&desk), [(4, 5)]);
+    desk.change(|editor| editor.set_text("another"));
+    assert_eq!(lines(&desk), []);
+    desk.change(|editor| editor.set_marks(&copy, mark(1..2)));
+    assert_eq!(lines(&desk), []);
+}
+
+#[test]
+fn what_is_changed_while_it_is_shown_is_as_if_it_was_made_so() {
+    let text =
+        ["a line that is so long that it is broken in this view\n", &numbered(50, "\n")].concat();
+    let large = TextSize::pixels(20);
+    let made = |change: &dyn Fn(Notes) -> Notes| Desk::new(change(Editor::new().with_text(&text)));
+    let mut desk = made(&|editor| editor);
+    let first = desk.page();
+    desk.change(|editor| editor.set_text_size(Some(large)));
+    assert!(desk.page() == made(&|editor| editor.text_size(large)).page() && desk.page() != first);
+    desk.change(|editor| editor.set_line_numbers(true));
+    assert!(
+        desk.page() == made(&|editor| editor.text_size(large).line_numbers()).page(),
+        "numbers"
+    );
+    desk.change(|editor| editor.set_wrapping(false));
+    let other = made(&|editor| editor.text_size(large).line_numbers().without_wrapping()).page();
+    assert!(desk.page() == other, "to the side");
+    desk.change(|editor| editor.set_text_size(None));
+    desk.change(|editor| editor.set_line_numbers(false));
+    desk.change(|editor| editor.set_wrapping(true));
+    assert!(desk.page() == first, "as at the start");
+    // The first line in sight stays the first, if no caret has to be seen.
+    desk.change(|editor| editor.scroll_to_line(LinePoint { line: 30, fraction: 0.0 }));
+    desk.change(|editor| editor.set_text_size(Some(large)));
+    assert_eq!(desk.view().in_sight().0.line, 30);
+    // And the caret stays to be seen if it was.
+    let at = text.find("line 33").unwrap();
+    desk.change(|editor| editor.set_text_size(None));
+    desk.change(|editor| editor.select(at..at));
+    desk.change(|editor| editor.set_text_size(Some(TextSize::pixels(40))));
+    let (from, to) = desk.view().in_sight();
+    assert!((from.line..=to.line).contains(&34), "{from:?} to {to:?}");
+}
+
+#[test]
+fn a_place_is_known_by_line_and_column() {
+    let text = EditorText::new("one\ncafe\u{301} ol\u{e9}\r\nend");
+    let at = |byte: usize| (text.line_and_column(byte), text.copy().line_and_column(byte));
+    let both = |place| (place, place);
+    assert_eq!((at(0), at(3), at(4)), (both((0, 0)), both((0, 3)), both((1, 0))));
+    assert_eq!(at(4 + 6), both((1, 4)), "an accent is no letter of its own");
+    assert_eq!(at(usize::MAX), both((2, 3)));
 }

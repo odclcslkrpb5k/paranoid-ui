@@ -1,5 +1,6 @@
 //! An editor for text of many lines.
 
+mod beside;
 mod compose;
 mod find;
 mod find_bar;
@@ -16,8 +17,9 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use paranoid_ui_base::{Point, Pointer, Rect, Size};
-use paranoid_ui_text::{Family, Layout, Mark, RichText, TextFace};
+use paranoid_ui_text::{Family, Layout, Mark, RichText, TextFace, TextSize};
 
+pub use self::beside::LineMark;
 use self::compose::{Within, with_composed};
 pub use self::find::Find;
 pub use self::find_bar::{FindBar, Finding};
@@ -53,7 +55,8 @@ struct Shown {
     top: i64,
     ends: bool,
     layout: Arc<Layout>,
-    /// The number of the line that begins there, if one does.
+    /// The line that it is in, and its number once more if that begins there.
+    line: usize,
     number: Option<usize>,
     /// What is looked for and is here, in bytes of the piece.
     found: Vec<Range<usize>>,
@@ -149,7 +152,7 @@ pub struct Editor<M> {
     kept: BTreeMap<(usize, usize, Arc<str>), Arc<Layout>>,
     kept_bytes: usize,
     /// What the layouts were made for: their room, and the look.
-    made_for: Option<(Option<i32>, u64)>,
+    made_for: Option<(Option<i32>, Option<TextSize>, u64)>,
     /// The text was changed from elsewhere since it was laid out, and whether the caret is to be brought in sight.
     is_stale: bool,
     is_to_reveal: bool,
@@ -165,6 +168,11 @@ pub struct Editor<M> {
     has_numbers: bool,
     gutter: i32,
     marks: Option<Marks>,
+    /// How large its text is, if not as all other.
+    size: Option<TextSize>,
+    /// What is beside its lines, and what a press on one says. Without that there is no room for them.
+    line_marks: Vec<LineMark>,
+    on_mark: Option<Box<dyn Fn(usize) -> M>>,
     /// The number of the text that `take_edits` told of last.
     told: Option<u64>,
     /// The place that is to be at the top, once the heights there are known.
@@ -235,6 +243,9 @@ impl<M> Editor<M> {
             has_numbers: false,
             gutter: 0,
             marks: None,
+            size: None,
+            line_marks: Vec::new(),
+            on_mark: None,
             told: None,
             goes_to: None,
             seen: None,
@@ -298,6 +309,13 @@ impl<M> Editor<M> {
     #[must_use]
     pub const fn tab_leaves(mut self) -> Self {
         self.takes_tab = false;
+        self
+    }
+
+    /// Its text as large as this, and not as all other. The user may want it larger here than elsewhere.
+    #[must_use]
+    pub const fn text_size(mut self, size: TextSize) -> Self {
+        self.size = Some(size);
         self
     }
 
@@ -382,10 +400,7 @@ impl<M> Editor<M> {
     /// The line and the column that the caret is in, both from 0. A column is what a reader sees as a character.
     #[must_use]
     pub fn line_and_column(&self) -> (usize, usize) {
-        use unicode_segmentation::UnicodeSegmentation;
-        let line = self.text.line(self.caret.byte);
-        let before = self.text.part(self.text.line_start(line)..self.caret.byte);
-        (line, before.graphemes(true).count())
+        (self.text.line(self.caret.byte), self.text.column(self.caret.byte))
     }
 
     /// The selected bytes, or where the caret is if nothing is.
@@ -438,6 +453,7 @@ impl<M> Editor<M> {
         self.goes_to = None;
         (self.position, self.aside, self.widest) = (0, 0, 0);
         self.made_for = None;
+        self.line_marks.clear();
         self.drag = None;
         self.text = self.shared.text();
         self.heights = Heights::new(&self.text, NO_GUESS);
@@ -451,14 +467,19 @@ impl<M> Editor<M> {
         if known == self.known {
             return;
         }
+        let mut moves = Vec::new();
         let is_known = self.shared.shifts_since(known, |shift| {
             places = (shift.moves(places.0), shift.moves(places.1));
+            if !self.line_marks.is_empty() {
+                moves.push(shift.place());
+            }
         });
         if !is_known {
             return self.begin();
         }
         let old = std::mem::replace(&mut self.text, self.shared.text());
         self.heights.follow(&old, &self.text);
+        beside::follow(&mut self.line_marks, &old, &self.text, &moves);
         // Even one that stays may be within a character now: an accent came after it.
         self.anchor = self.text.stop_at(places.0);
         let caret = self.text.stop_at(places.1);
@@ -502,6 +523,32 @@ impl<M> Editor<M> {
     pub fn restyle(&mut self) -> Response<M> {
         self.kept.clear();
         self.kept_bytes = 0;
+        self.is_stale = true;
+        Response::none().layout()
+    }
+
+    /// How large its text is, or as large as all other with `None`. The top line in sight stays there, and the caret in sight if it is.
+    pub fn set_text_size(&mut self, size: Option<TextSize>) -> Response<M> {
+        self.size = size;
+        self.looks_different()
+    }
+
+    /// Whether lines that are too long are broken, or go on to the side.
+    pub fn set_wrapping(&mut self, wraps: bool) -> Response<M> {
+        self.wraps = wraps;
+        self.looks_different()
+    }
+
+    /// Whether the numbers of its lines are beside them.
+    pub fn set_line_numbers(&mut self, has_numbers: bool) -> Response<M> {
+        self.has_numbers = has_numbers;
+        self.looks_different()
+    }
+
+    fn looks_different(&mut self) -> Response<M> {
+        let all = Rect::of(self.room);
+        let caret = self.caret_rect(self.caret);
+        self.is_to_reveal |= caret.is_some_and(|caret| !caret.intersect(all).is_empty());
         self.is_stale = true;
         Response::none().layout()
     }
@@ -613,7 +660,7 @@ impl<M> Editor<M> {
 
     /// The width that the text has.
     fn across(&self) -> i32 {
-        self.room.w().saturating_sub(self.gutter).max(0)
+        self.room.w().saturating_sub(self.gutter).saturating_sub(self.strips().1).max(0)
     }
 
     fn scroll_across(&self) -> Scroll {
@@ -631,15 +678,19 @@ impl<M> Editor<M> {
     /// Throws away what was laid out for another room or look.
     fn check_room(&mut self, cx: &Context<'_>, measure: &mut Measure<'_>) {
         self.room = cx.size;
+        let (left, right) = self.strips();
+        // With the line at its end.
+        self.gutter = left.saturating_add(left.min(1));
         if self.has_numbers {
             // For one more than there are, at three digits at least: a line more is no reason to move the text.
             let digits = self.text.lines().to_string().len().max(3);
             let width = measure.lay_out(&self.styled(&"0".repeat(digits), cx, measure), None);
-            self.gutter = width.size().w().saturating_add(GAP.saturating_mul(2));
+            let width = width.size().w().saturating_add(GAP.saturating_mul(2));
+            self.gutter = width.saturating_add(left);
         }
-        let beside = self.gutter.saturating_add(GAP.saturating_mul(2));
+        let beside = self.gutter.saturating_add(right).saturating_add(GAP.saturating_mul(2));
         let room = self.wraps.then(|| self.room.w().saturating_sub(beside).max(1));
-        let made_for = Some((room, measure.generation()));
+        let made_for = Some((room, self.size, measure.generation()));
         if self.made_for == made_for {
             return;
         }
@@ -664,7 +715,7 @@ impl<M> Editor<M> {
     }
 
     fn styled(&self, text: &str, cx: &Context<'_>, measure: &Measure<'_>) -> RichText {
-        let size = measure.typefaces().size();
+        let size = self.size.unwrap_or_else(|| measure.typefaces().size());
         let face = TextFace { family: self.family, bold: false, italic: false, size };
         // It would end a line there. Another sign that is not shown is as long.
         RichText::new(text.replace('\r', UNSEEN), face, cx.theme.text_on_view)
@@ -725,7 +776,8 @@ impl<M> Editor<M> {
         self.widest = self.widest.max(layout.size().w());
         self.heights.set(&self.text, at, layout.size().h());
         let within = made.map(|made| made.0);
-        Shown { start, top, ends, layout, number: None, found: Vec::new(), within }
+        let number = None;
+        Shown { start, top, ends, layout, line, number, found: Vec::new(), within }
     }
 
     /// Lays out what is in sight, and brings the caret there first if that is wanted.
@@ -775,7 +827,7 @@ impl<M> Editor<M> {
             let own = found.start.saturating_sub(line_start);
             let look = if self.marks.is_some() { (number, own) } else { (0, 0) };
             let mut shown = self.lay_out_piece(&found, look, top, cx, measure);
-            shown.number = (own == 0).then_some(number);
+            (shown.line, shown.number) = (number, (own == 0).then_some(number));
             if let Some(find) = &self.find {
                 shown.found = find.in_line(shown.layout.text());
             }
@@ -941,8 +993,11 @@ impl<M: 'static> View<M> for Editor<M> {
         self.takes_tab && !self.is_read_only
     }
 
-    fn pointer(&self, _at: Point) -> Pointer {
-        Pointer::Text
+    fn pointer(&self, at: Point) -> Pointer {
+        if self.is_on_mark(at) {
+            return Pointer::Link;
+        }
+        if self.is_beside(at) { Pointer::Arrow } else { Pointer::Text }
     }
 
     fn paint(&self, cx: &Context<'_>, painter: &mut Painter<'_>) {
@@ -951,7 +1006,8 @@ impl<M: 'static> View<M> for Editor<M> {
         let is_lit = cx.focused || self.find.is_some();
         let behind = if is_lit { cx.theme.selected } else { cx.theme.selected_inactive };
         self.paint_numbers(cx, painter);
-        let beside = Rect::of(self.room).skip_left(self.gutter);
+        self.paint_marks(cx, painter);
+        let beside = Rect::new(self.gutter, 0, self.across(), self.room.h());
         painter.clipped(beside, |painter| self.paint_text(cx, painter, &selection, behind));
         if cx.focused
             && selection.is_empty()
@@ -965,22 +1021,26 @@ impl<M: 'static> View<M> for Editor<M> {
 impl<M> Editor<M> {
     /// The numbers of the lines that begin in sight, at the right of their room.
     fn paint_numbers(&self, cx: &Context<'_>, painter: &mut Painter<'_>) {
-        if !self.has_numbers {
+        if self.gutter == 0 {
             return;
         }
         let edge = Rect::new(self.gutter.saturating_sub(1), 0, 1, self.room.h());
         painter.fill(edge, cx.theme.selected_inactive);
+        if !self.has_numbers {
+            return;
+        }
         let ink = cx.theme.text_on_view.over(cx.theme.view, 0xa0);
+        let right = self.gutter.saturating_sub(self.strips().0).saturating_sub(GAP);
         for shown in &self.shown {
             let y = self.corner(shown).y;
             let is_seen = y < painter.exposed().bottom()
                 && y.saturating_add(self.line) > painter.exposed().y();
             if let Some(number) = shown.number.filter(|_| is_seen) {
                 let text = number.saturating_add(1).to_string();
-                let size = painter.measure().typefaces().size();
+                let size = self.size.unwrap_or_else(|| painter.measure().typefaces().size());
                 let face = TextFace { family: self.family, bold: false, italic: false, size };
                 let layout = painter.measure().lay_out(&RichText::new(text, face, ink), None);
-                let x = self.gutter.saturating_sub(GAP).saturating_sub(layout.size().w());
+                let x = right.saturating_sub(layout.size().w());
                 painter.layout(Point::new(x, y), &layout);
             }
         }

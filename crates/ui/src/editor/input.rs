@@ -48,6 +48,11 @@ impl<M: 'static> Editor<M> {
         event: ViewEvent,
         text: &mut Measure<'_>,
     ) -> Response<M> {
+        if let ViewEvent::Pressed { at, button, count, .. } = event
+            && let Some(response) = self.press_beside(at, button, count)
+        {
+            return response;
+        }
         match event {
             ViewEvent::Key(key, held) => self.key(cx, key, held, text),
             ViewEvent::Pressed { at, button: Button::Left, held, count } => {
