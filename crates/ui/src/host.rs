@@ -433,7 +433,7 @@ impl<M: Clone + 'static> Ui<M> {
             };
             let wanted = (*rect, self.look);
             let is_moved = host.laid != Some(wanted);
-            if host.stale || is_moved {
+            if host.stale || is_moved || host.view.is_behind() {
                 if is_moved {
                     self.guest_is_stale();
                 }

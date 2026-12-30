@@ -52,7 +52,10 @@ pub use clipboard::ClipboardAsk;
 pub use dialog::Dialog;
 pub use drag::{Accept, Drag, DragPlan, Taking, Verdict, Wanted};
 pub use drawings::DrawingFonts;
-pub use editor::{Edit, Editor, Edits, Find, FindBar, Finding, LinePart, LinePoint, Version};
+pub use editor::{
+    Edit, Editor, EditorPlace, EditorText, Edits, Find, FindBar, Finding, LineEnds, LinePart,
+    LinePoint, NotInOrder, TextCopy, Version,
+};
 pub use files::{FileAnswer, FileDialog, FileEvent, FileRequest};
 pub use fonts::{FontChoice, FontFiles, Fonts, FontsError, GivenFont, Typefaces, Typesetter};
 pub use icons::{ButtonIcon, Icon};

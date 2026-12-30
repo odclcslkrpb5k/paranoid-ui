@@ -1,6 +1,11 @@
-//! The text of an editor, in pieces: a letter typed in the middle of ten megabytes costs what it does in an empty text. No drawing here.
+//! The text of an editor, in pieces: a letter typed in the middle of a hundred megabytes costs what it does in an empty text. No drawing
+//! here, and nothing that depends on where it is seen.
+//!
+//! Pieces lie in blocks, and blocks in chunks. None of them is ever changed: a change makes new ones of those that it touches, and shares all others
+//! with the text before it. So a clone costs nothing, whatever is done to the other one, and can go to a thread.
 
 use std::ops::Range;
+use std::sync::Arc;
 
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -11,69 +16,82 @@ pub(super) const LONGEST: usize = 8192;
 /// How far before the end of the longest piece a place between two characters is looked for.
 const LOOK_BACK: usize = 256;
 
-/// Pieces in a block, at most and at least, unless it is the last.
+/// Pieces in a block, at most and at least, unless it is the last of its chunk. And blocks in a chunk, unless that is the last.
 const MOST: usize = 128;
 const LEAST: usize = 32;
 
-/// How high a piece will be that was not laid out yet.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct Guess {
-    /// The height of a line.
-    pub(super) line: i32,
-    /// How many bytes have room in one.
-    pub(super) bytes: usize,
-}
-
-impl Guess {
-    fn height(self, length: usize) -> i32 {
-        let lines = length.div_ceil(self.bytes.max(1)).max(1);
-        i32::try_from(lines).unwrap_or(i32::MAX).saturating_mul(self.line)
-    }
+/// What there is in some of a text.
+pub(super) trait Counted {
+    fn bytes(&self) -> usize;
+    /// The ends of lines.
+    fn lines(&self) -> usize;
 }
 
 /// A line, or a part of a long one.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub(super) struct Piece {
-    text: String,
+    pub(super) text: Arc<str>,
     /// The line ends after it.
-    ends: bool,
-    /// As it was laid out, or as was guessed.
-    height: i32,
+    pub(super) ends: bool,
 }
 
-impl Piece {
-    /// With the end of the line.
-    const fn length(&self) -> usize {
-        self.text.len().saturating_add(if self.ends { 1 } else { 0 })
+impl Counted for Piece {
+    fn bytes(&self) -> usize {
+        self.text.len().saturating_add(self.ends.into())
+    }
+
+    fn lines(&self) -> usize {
+        self.ends.into()
     }
 }
 
-/// Some pieces, and what they come to.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-struct Block {
-    pieces: Vec<Piece>,
+/// Some of the text, and what it comes to.
+#[derive(Clone, Debug)]
+pub(super) struct Run<T> {
+    parts: Arc<[T]>,
     bytes: usize,
     lines: usize,
-    height: i64,
 }
 
-impl Block {
-    fn new(pieces: Vec<Piece>) -> Self {
-        let mut block = Self { pieces, ..Self::default() };
-        for piece in &block.pieces {
-            block.bytes = block.bytes.saturating_add(piece.length());
-            block.lines = block.lines.saturating_add(piece.ends.into());
-            block.height = block.height.saturating_add(piece.height.into());
-        }
-        block
+impl<T: Counted> Run<T> {
+    fn new(parts: Vec<T>) -> Self {
+        let bytes = parts.iter().map(T::bytes).fold(0, usize::saturating_add);
+        let lines = parts.iter().map(T::lines).fold(0, usize::saturating_add);
+        Self { parts: parts.into(), bytes, lines }
     }
 }
 
+impl<T> Run<T> {
+    pub(super) fn parts(&self) -> &[T] {
+        &self.parts
+    }
+
+    /// Whether it is the very same, and not only one that says the same.
+    pub(super) fn is(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.parts, &other.parts)
+    }
+}
+
+impl<T> Counted for Run<T> {
+    fn bytes(&self) -> usize {
+        self.bytes
+    }
+
+    fn lines(&self) -> usize {
+        self.lines
+    }
+}
+
+/// What the text is made of, from the inside to the outside.
+pub(super) type Block = Run<Piece>;
+pub(super) type Chunk = Run<Block>;
+
 /// Which piece.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct At {
-    block: usize,
-    piece: usize,
+    pub(super) chunk: usize,
+    pub(super) block: usize,
+    pub(super) piece: usize,
 }
 
 /// A piece with where it is.
@@ -83,9 +101,6 @@ pub(super) struct Found<'a> {
     pub(super) text: &'a str,
     /// The byte of the whole text that it starts at.
     pub(super) start: usize,
-    /// How far down its top is.
-    pub(super) top: i64,
-    pub(super) height: i32,
     /// The line ends after it.
     pub(super) ends: bool,
 }
@@ -100,134 +115,101 @@ impl Found<'_> {
 /// The text. Lines end with `\n`.
 #[derive(Clone, Debug)]
 pub(super) struct Text {
-    /// At least one, each with at least one piece. Only the last piece of all ends no line.
-    blocks: Vec<Block>,
-    guess: Guess,
-    bytes: usize,
-    lines: usize,
-    height: i64,
+    /// At least one chunk, with at least one block, with at least one piece. Only the last piece of all ends no line, but for parts of long ones.
+    all: Run<Chunk>,
+}
+
+/// The first of some parts that ends after a byte, or the last there is, and the byte that it starts at.
+fn part_at<T: Counted>(parts: &[T], mut start: usize, byte: usize) -> Option<(usize, &T, usize)> {
+    let last = parts.len().checked_sub(1)?;
+    for (number, part) in parts.iter().enumerate() {
+        let end = start.saturating_add(part.bytes());
+        if number == last || byte < end {
+            return Some((number, part, start));
+        }
+        start = end;
+    }
+    None
+}
+
+/// What some parts come to.
+fn sum<T>(parts: &[T], before: usize, count: impl Fn(&T) -> usize) -> usize {
+    parts.iter().take(before).map(count).fold(0, usize::saturating_add)
 }
 
 impl Text {
-    pub(super) fn new(text: &str, guess: Guess) -> Self {
-        let blocks = blocks(pieces(text, false, guess));
-        let mut new = Self { blocks, guess, bytes: 0, lines: 0, height: 0 };
-        new.count();
-        new
+    pub(super) fn new(text: &str) -> Self {
+        Self { all: Run::new(grouped(grouped(pieces(text, false)))) }
     }
 
-    /// Adds up what the blocks come to.
-    fn count(&mut self) {
-        (self.bytes, self.lines, self.height) = (0, 0, 0);
-        for block in &self.blocks {
-            self.bytes = self.bytes.saturating_add(block.bytes);
-            self.lines = self.lines.saturating_add(block.lines);
-            self.height = self.height.saturating_add(block.height);
-        }
+    pub(super) fn chunks(&self) -> &[Chunk] {
+        &self.all.parts
     }
 
     pub(super) const fn len(&self) -> usize {
-        self.bytes
+        self.all.bytes
     }
 
     /// Lines, of which an empty text has one.
     pub(super) const fn lines(&self) -> usize {
-        self.lines.saturating_add(1)
+        self.all.lines.saturating_add(1)
     }
 
-    pub(super) const fn height(&self) -> i64 {
-        self.height
+    fn blocks(&self, chunk: usize) -> &[Block] {
+        self.all.parts.get(chunk).map_or(&[], Run::parts)
     }
 
-    /// Forgets how high the pieces are, for another width or font.
-    pub(super) fn forget_heights(&mut self, guess: Guess) {
-        self.guess = guess;
-        for block in &mut self.blocks {
-            block.height = 0;
-            for piece in &mut block.pieces {
-                piece.height = guess.height(piece.text.len());
-                block.height = block.height.saturating_add(piece.height.into());
-            }
-        }
-        self.count();
+    fn pieces(&self, at: At) -> &[Piece] {
+        self.blocks(at.chunk).get(at.block).map_or(&[], Run::parts)
     }
 
-    /// Notes how high a piece turned out.
-    pub(super) fn set_height(&mut self, at: At, height: i32) {
-        let Some(block) = self.blocks.get_mut(at.block) else {
-            return;
-        };
-        if let Some(piece) = block.pieces.get_mut(at.piece) {
-            let more = i64::from(height).saturating_sub(piece.height.into());
-            piece.height = height;
-            block.height = block.height.saturating_add(more);
-            self.height = self.height.saturating_add(more);
-        }
+    /// All pieces in their order.
+    pub(super) fn all_pieces(&self) -> impl Iterator<Item = &Piece> {
+        let blocks = self.all.parts.iter().flat_map(|chunk| chunk.parts.iter());
+        blocks.flat_map(|block| block.parts.iter())
     }
 
-    /// The first piece for which this is false, or the last there is. `is_before` is told the bytes and the height up to
-    /// and with a block or a piece, and may not become true again once it was false.
-    fn search(&self, is_before: impl Fn(usize, i64) -> bool) -> Found<'_> {
-        let (mut start, mut top) = (0_usize, 0_i64);
-        let last = self.blocks.len().saturating_sub(1);
-        for (number, block) in self.blocks.iter().enumerate() {
-            let (end, bottom) =
-                (start.saturating_add(block.bytes), top.saturating_add(block.height));
-            if number < last && is_before(end, bottom) {
-                (start, top) = (end, bottom);
-                continue;
-            }
-            let last = block.pieces.len().saturating_sub(1);
-            for (piece, own) in block.pieces.iter().enumerate() {
-                let end = start.saturating_add(own.length());
-                let bottom = top.saturating_add(own.height.into());
-                if piece < last && is_before(end, bottom) {
-                    (start, top) = (end, bottom);
-                    continue;
-                }
-                let (at, ends) = (At { block: number, piece }, own.ends);
-                return Found { at, text: &own.text, start, top, height: own.height, ends };
-            }
-        }
-        let at = At { block: 0, piece: 0 };
-        Found { at, text: "", start, top, height: 0, ends: false }
-    }
-
-    /// The piece that a byte is in. That after the end of a line is in the next.
+    /// The piece that a byte is in, or the last. That after the end of a line is in the next.
     pub(super) fn find(&self, byte: usize) -> Found<'_> {
-        self.search(|end, _| end <= byte)
+        let find = || {
+            let (chunk, blocks, start) = part_at(&self.all.parts, 0, byte)?;
+            let (block, pieces, start) = part_at(&blocks.parts, start, byte)?;
+            let (piece, found, start) = part_at(&pieces.parts, start, byte)?;
+            let at = At { chunk, block, piece };
+            Some(Found { at, text: &found.text, start, ends: found.ends })
+        };
+        find().unwrap_or(Found { at: At::default(), text: "", start: 0, ends: false })
     }
 
-    /// The piece that is so far down.
-    pub(super) fn find_down(&self, y: i64) -> Found<'_> {
-        self.search(|_, bottom| bottom <= y)
+    /// The piece at a place, or the last there is.
+    pub(super) fn get(&self, at: At) -> Found<'_> {
+        let start = sum(&self.all.parts, at.chunk, Run::bytes)
+            .saturating_add(sum(self.blocks(at.chunk), at.block, Run::bytes))
+            .saturating_add(sum(self.pieces(at), at.piece, Piece::bytes));
+        match self.pieces(at).get(at.piece) {
+            Some(piece) => Found { at, text: &piece.text, start, ends: piece.ends },
+            None => self.find(usize::MAX),
+        }
     }
 
     pub(super) fn next(&self, found: &Found<'_>) -> Option<Found<'_>> {
-        let next = At { piece: found.at.piece.saturating_add(1), ..found.at };
-        let after = At { block: found.at.block.saturating_add(1), piece: 0 };
-        let (at, piece) = [next, after].into_iter().find_map(|at| Some((at, self.piece(at)?)))?;
-        Some(Found {
-            at,
-            text: &piece.text,
-            start: found.end().saturating_add(found.ends.into()),
-            top: found.top.saturating_add(found.height.into()),
-            height: piece.height,
-            ends: piece.ends,
-        })
-    }
-
-    fn piece(&self, at: At) -> Option<&Piece> {
-        self.blocks.get(at.block)?.pieces.get(at.piece)
+        let At { chunk, block, piece } = found.at;
+        let next = At { piece: piece.saturating_add(1), ..found.at };
+        let after = At { chunk, block: block.saturating_add(1), piece: 0 };
+        let beyond = At { chunk: chunk.saturating_add(1), ..At::default() };
+        let find = |at: At| Some((at, self.pieces(at).get(at.piece)?));
+        let (at, piece) = [next, after, beyond].into_iter().find_map(find)?;
+        let start = found.end().saturating_add(found.ends.into());
+        Some(Found { at, text: &piece.text, start, ends: piece.ends })
     }
 
     /// Puts another text in the place of some bytes, which are moved to the start of the characters they are in.
     pub(super) fn replace(&mut self, bytes: Range<usize>, new: &str) {
-        let first = self.find(bytes.start.min(self.bytes));
-        let last = self.find(bytes.end.clamp(bytes.start, usize::MAX).min(self.bytes));
-        let before = bytes.start.min(self.bytes).saturating_sub(first.start);
+        let first = self.find(bytes.start.min(self.len()));
+        let last = self.find(bytes.end.clamp(bytes.start, usize::MAX).min(self.len()));
+        let before = bytes.start.min(self.len()).saturating_sub(first.start);
         let before = first.text.floor_char_boundary(before);
-        let after = bytes.end.max(bytes.start).min(self.bytes).saturating_sub(last.start);
+        let after = bytes.end.max(bytes.start).min(self.len()).saturating_sub(last.start);
         let after = last.text.floor_char_boundary(after);
         let mut text = String::with_capacity(
             before.saturating_add(new.len()).saturating_add(last.text.len().saturating_sub(after)),
@@ -255,41 +237,49 @@ impl Text {
             text.push_str(next.text);
             (to, ends) = (next.at, next.ends);
         }
-        let new = pieces(&text, ends, self.guess);
+        let new = pieces(&text, ends);
         self.splice(from, to, new);
     }
 
     /// Puts pieces in the place of those from one to another, both of which go.
     fn splice(&mut self, from: At, to: At, new: Vec<Piece>) {
-        let mut tail = match self.blocks.get_mut(to.block) {
-            Some(block) => {
-                let after = to.piece.saturating_add(1).min(block.pieces.len());
-                block.pieces.split_off(after)
-            }
-            None => Vec::new(),
-        };
-        let mut all = match self.blocks.get_mut(from.block) {
-            Some(block) => std::mem::take(&mut block.pieces),
-            None => Vec::new(),
-        };
-        all.truncate(from.piece);
-        all.extend(new);
-        all.append(&mut tail);
-        let mut end = to.block.saturating_add(1).min(self.blocks.len());
+        let before = |parts: usize| parts.saturating_add(1);
+        let mut pieces: Vec<Piece> = self.pieces(from).iter().take(from.piece).cloned().collect();
+        pieces.extend(new);
+        pieces.extend(self.pieces(to).iter().skip(before(to.piece)).cloned());
         // Few are put together with those of the next.
-        if all.len() < LEAST
-            && let Some(next) = self.blocks.get_mut(end)
+        let mut rest = self.blocks(to.chunk).iter().skip(before(to.block));
+        if pieces.len() < LEAST
+            && let Some(next) = rest.next()
         {
-            all.append(&mut next.pieces);
-            end = end.saturating_add(1);
+            pieces.extend(next.parts.iter().cloned());
         }
-        self.blocks.splice(from.block.min(end)..end, blocks(all));
-        self.count();
+        let mut blocks: Vec<Block> =
+            self.blocks(from.chunk).iter().take(from.block).cloned().collect();
+        blocks.extend(grouped(pieces));
+        blocks.extend(rest.cloned());
+        let mut rest = self.all.parts.iter().skip(before(to.chunk));
+        if blocks.len() < LEAST
+            && let Some(next) = rest.next()
+        {
+            blocks.extend(next.parts.iter().cloned());
+        }
+        let mut chunks: Vec<Chunk> = self.all.parts.iter().take(from.chunk).cloned().collect();
+        chunks.extend(grouped(blocks));
+        chunks.extend(rest.cloned());
+        self.all = Run::new(chunks);
+    }
+
+    /// The start of the character that a byte is in, or the end of all.
+    pub(super) fn floor(&self, byte: usize) -> usize {
+        let found = self.find(byte.min(self.len()));
+        let own = byte.min(self.len()).saturating_sub(found.start);
+        found.start.saturating_add(found.text.floor_char_boundary(own))
     }
 
     /// Some of the text, from the start of a character to that of another.
     pub(super) fn part(&self, bytes: Range<usize>) -> String {
-        let mut part = String::with_capacity(bytes.len().min(self.bytes));
+        let mut part = String::with_capacity(bytes.len().min(self.len()));
         let mut found = Some(self.find(bytes.start));
         while let Some(piece) = found.filter(|piece| piece.start < bytes.end) {
             let own =
@@ -306,33 +296,36 @@ impl Text {
     /// The number of the line that a byte is in, from 0.
     pub(super) fn line(&self, byte: usize) -> usize {
         let at = self.find(byte).at;
-        let before = self.blocks.iter().take(at.block).map(|block| block.lines);
-        let own = self.blocks.get(at.block).into_iter().flat_map(|block| &block.pieces);
-        let own = own.take(at.piece).filter(|piece| piece.ends).count();
-        before.fold(own, usize::saturating_add)
+        sum(&self.all.parts, at.chunk, Run::lines)
+            .saturating_add(sum(self.blocks(at.chunk), at.block, Run::lines))
+            .saturating_add(sum(self.pieces(at), at.piece, Piece::lines))
     }
 
     /// The byte that a line starts at, or the last does.
     pub(super) fn line_start(&self, line: usize) -> usize {
-        let (mut start, mut left) = (0_usize, line.min(self.lines));
-        for block in &self.blocks {
-            if left > block.lines {
-                left = left.saturating_sub(block.lines);
-                start = start.saturating_add(block.bytes);
-                continue;
-            }
-            for piece in &block.pieces {
-                if left == 0 {
-                    return start;
+        /// The part that so many ends of lines are in, the last of them at its end at the latest. Counts down what is before it.
+        fn after<'a, T: Counted>(
+            parts: &'a [T],
+            left: &mut usize,
+            start: &mut usize,
+        ) -> Option<&'a T> {
+            parts.iter().find(|part| {
+                let is_before = *left > part.lines();
+                if is_before {
+                    *left = left.saturating_sub(part.lines());
+                    *start = start.saturating_add(part.bytes());
                 }
-                start = start.saturating_add(piece.length());
-                left = left.saturating_sub(piece.ends.into());
-            }
-            if left == 0 {
-                return start;
-            }
+                !is_before
+            })
         }
-        start
+        let (mut start, mut left) = (0_usize, line.min(self.all.lines));
+        if left == 0 {
+            return 0;
+        }
+        let chunk = after(&self.all.parts, &mut left, &mut start);
+        let block = chunk.and_then(|chunk| after(&chunk.parts, &mut left, &mut start));
+        let piece = block.and_then(|block| after(&block.parts, &mut left, &mut start));
+        start.saturating_add(piece.map_or(0, Piece::bytes))
     }
 
     /// Where the line of a byte starts and ends, without its end.
@@ -350,22 +343,22 @@ impl Text {
 
     /// The place between two characters at or before a byte.
     pub(super) fn stop_at(&self, byte: usize) -> usize {
-        let found = self.find(byte.min(self.bytes));
-        let own = byte.min(self.bytes).saturating_sub(found.start);
+        let found = self.find(byte.min(self.len()));
+        let own = byte.min(self.len()).saturating_sub(found.start);
         found.start.saturating_add(stop_before(found.text, own.saturating_add(1)))
     }
 
     /// The place between two characters that is next after a byte, or before it.
     pub(super) fn step(&self, byte: usize, is_forward: bool) -> usize {
-        let found = self.find(byte.min(self.bytes));
-        let own = byte.min(self.bytes).saturating_sub(found.start);
+        let found = self.find(byte.min(self.len()));
+        let own = byte.min(self.len()).saturating_sub(found.start);
         if is_forward {
             if own >= found.text.len() {
-                return found.end().saturating_add(1).min(self.bytes);
+                return found.end().saturating_add(1).min(self.len());
             }
             let rest = found.text.get(own..).unwrap_or_default();
             let next = rest.graphemes(true).next().map_or(1, str::len);
-            return byte.saturating_add(next).min(self.bytes);
+            return byte.saturating_add(next).min(self.len());
         }
         if own > 0 {
             return found.start.saturating_add(stop_before(found.text, own));
@@ -383,8 +376,8 @@ impl Text {
 
     /// Where the word that a byte is in or next to starts or ends, or the next one over: what Ctrl and an arrow go to.
     pub(super) fn word_step(&self, byte: usize, is_forward: bool) -> usize {
-        let found = self.find(byte.min(self.bytes));
-        let own = byte.min(self.bytes).saturating_sub(found.start);
+        let found = self.find(byte.min(self.len()));
+        let own = byte.min(self.len()).saturating_sub(found.start);
         let words = found.text.unicode_word_indices();
         let to = if is_forward {
             let mut ends = words.map(|(at, word)| at.saturating_add(word.len()));
@@ -403,8 +396,8 @@ impl Text {
 
     /// The word around a byte, or the spaces, or a sign: what a double click selects.
     pub(super) fn word_at(&self, byte: usize) -> Range<usize> {
-        let found = self.find(byte.min(self.bytes));
-        let own = byte.min(self.bytes).saturating_sub(found.start);
+        let found = self.find(byte.min(self.len()));
+        let own = byte.min(self.len()).saturating_sub(found.start);
         let words = found.text.split_word_bound_indices();
         let mut words = words.map(|(at, word)| at..at.saturating_add(word.len()));
         // At the end of a line that is the last of it.
@@ -430,11 +423,9 @@ fn stop_before(text: &str, byte: usize) -> usize {
 }
 
 /// A text as pieces, the last of which ends a line if `ends` says so.
-fn pieces(text: &str, ends: bool, guess: Guess) -> Vec<Piece> {
+fn pieces(text: &str, ends: bool) -> Vec<Piece> {
     let mut pieces = Vec::new();
-    let mut add = |text: &str, ends| {
-        pieces.push(Piece { text: text.to_owned(), ends, height: guess.height(text.len()) });
-    };
+    let mut add = |text: &str, ends| pieces.push(Piece { text: text.into(), ends });
     let mut lines = text.split('\n').peekable();
     while let Some(mut line) = lines.next() {
         let ends = lines.peek().is_some() || ends;
@@ -450,45 +441,50 @@ fn pieces(text: &str, ends: bool, guess: Guess) -> Vec<Piece> {
     pieces
 }
 
-fn blocks(pieces: Vec<Piece>) -> Vec<Block> {
-    if pieces.len() <= MOST {
-        return vec![Block::new(pieces)];
+/// Puts parts together, no more than there may be.
+fn grouped<T: Counted>(parts: Vec<T>) -> Vec<Run<T>> {
+    if parts.len() <= MOST {
+        return vec![Run::new(parts)];
     }
     // Half full, for more may come.
-    let mut blocks = Vec::with_capacity(pieces.len().div_ceil(MOST / 2));
-    let mut pieces = pieces.into_iter();
-    while pieces.len() > 0 {
-        blocks.push(Block::new(pieces.by_ref().take(MOST / 2).collect()));
+    let mut runs = Vec::with_capacity(parts.len().div_ceil(MOST / 2));
+    let mut parts = parts.into_iter();
+    while parts.len() > 0 {
+        runs.push(Run::new(parts.by_ref().take(MOST / 2).collect()));
     }
-    blocks
+    runs
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use proptest::prelude::*;
 
     use super::*;
 
-    const GUESS: Guess = Guess { line: 10, bytes: 7 };
-
     /// All that has to be true of it, whatever was done.
-    fn check(text: &Text, model: &str) {
+    pub(in crate::editor) fn check(text: &Text, model: &str) {
         assert_eq!(text.part(0..text.len()), model);
         assert_eq!((text.len(), text.lines()), (model.len(), model.split('\n').count()));
-        let pieces: Vec<&Piece> = text.blocks.iter().flat_map(|block| &block.pieces).collect();
+        let pieces: Vec<&Piece> = text.all_pieces().collect();
         let (last, others) = pieces.split_last().unwrap();
         assert!(!last.ends);
         assert!(others.iter().all(|piece| piece.ends || !piece.text.is_empty()));
         assert!(pieces.iter().all(|piece| piece.text.len() <= LONGEST));
-        assert!(text.blocks.iter().all(|block| (1..=MOST).contains(&block.pieces.len())));
-        let height: i64 = pieces.iter().map(|piece| i64::from(piece.height)).sum();
-        assert_eq!(text.height(), height);
+        assert!((1..=MOST).contains(&text.chunks().len()) || model.len() > 1 << 20);
+        for chunk in text.chunks() {
+            assert!((1..=MOST).contains(&chunk.parts.len()));
+            assert!(chunk.parts.iter().all(|block| (1..=MOST).contains(&block.parts.len())));
+        }
+    }
+
+    fn first_block(text: &Text) -> usize {
+        text.pieces(At::default()).len()
     }
 
     #[test]
     fn a_long_line_is_several_pieces_and_one_again() {
         let long = "ab \u{e9}".repeat(5000);
-        let mut text = Text::new(&long, GUESS);
+        let mut text = Text::new(&long);
         check(&text, &long);
         assert_eq!(text.lines(), 1);
         assert_eq!(text.line_around(12_000), 0..long.len());
@@ -499,25 +495,25 @@ mod tests {
         assert_eq!(text.step(before, true), seam);
         text.replace(100..long.len(), "");
         check(&text, long.get(..100).unwrap());
-        assert_eq!(text.blocks[0].pieces.len(), 1);
+        assert_eq!(first_block(&text), 1);
         // So it is when what is left has room in one.
-        let mut text = Text::new(&"x".repeat(12_000), GUESS);
+        let mut text = Text::new(&"x".repeat(12_000));
         text.replace(0..8000, "");
-        assert_eq!(text.blocks[0].pieces.len(), 1);
-        let mut text = Text::new(&"x".repeat(12_000), GUESS);
+        assert_eq!(first_block(&text), 1);
+        let mut text = Text::new(&"x".repeat(12_000));
         text.replace(LONGEST..11_000, "");
         text.replace(5000..LONGEST, "");
-        assert_eq!(text.blocks[0].pieces.len(), 1);
+        assert_eq!(first_block(&text), 1);
     }
 
     #[test]
     fn an_accent_at_a_seam_joins_its_letter() {
-        let mut text = Text::new(&"x".repeat(12_000), GUESS);
+        let mut text = Text::new(&"x".repeat(12_000));
         assert_eq!(text.find(LONGEST).start, LONGEST);
         text.replace(LONGEST..LONGEST, "\u{301}");
         assert_eq!(text.step(LONGEST - 1, true), LONGEST + 2);
         // So it does when what was between them is deleted.
-        let mut text = Text::new(&["x".repeat(LONGEST), "y\u{301}".repeat(1000)].concat(), GUESS);
+        let mut text = Text::new(&["x".repeat(LONGEST), "y\u{301}".repeat(1000)].concat());
         text.replace(LONGEST..LONGEST + 1, "");
         assert_eq!(text.step(LONGEST - 1, true), LONGEST + 2);
     }
@@ -525,20 +521,20 @@ mod tests {
     #[test]
     fn many_lines_are_many_blocks_and_few_again() {
         let many: String = (0..5000).map(|n| [&n.to_string(), "\n"].concat()).collect();
-        let mut text = Text::new(&many, GUESS);
+        let mut text = Text::new(&many);
         check(&text, &many);
         assert_eq!((text.lines(), text.line(text.line_start(4321))), (5001, 4321));
         assert_eq!(text.part(text.line_around(text.line_start(4321))), "4321");
         let (from, to) = (text.line_start(3), text.line_start(4990));
         text.replace(from..to, "");
         check(&text, &[many.get(..from).unwrap(), many.get(to..).unwrap()].concat());
-        assert_eq!(text.blocks.len(), 1);
+        assert_eq!(text.blocks(0).len(), 1);
     }
 
     #[test]
     fn words_and_characters_are_gone_over_whole() {
         let model = "Cafe\u{301}, the \u{1f468}\u{200d}\u{1f4bb}.\n\n  end";
-        let text = Text::new(model, GUESS);
+        let text = Text::new(model);
         let walk = |from: usize, step: &dyn Fn(usize) -> usize| {
             let mut stops = vec![from];
             loop {
@@ -578,7 +574,7 @@ mod tests {
             ),
         ) {
             let mut model = start;
-            let mut text = Text::new(&model, GUESS);
+            let mut text = Text::new(&model);
             for (at, length, new, times) in edits {
                 let from = model.floor_char_boundary(at.index(model.len().saturating_add(1)));
                 let to = from.saturating_add(length).min(model.len());
@@ -598,7 +594,8 @@ mod tests {
                 prop_assert_eq!(text.line_start(line), around.start);
                 prop_assert_eq!(text.part(from..around.end), rest);
                 let found = text.find(from);
-                prop_assert_eq!(text.find_down(found.top).at, found.at);
+                prop_assert_eq!(text.get(found.at).start, found.start);
+                prop_assert_eq!(text.floor(from.saturating_add(1)), model.floor_char_boundary(from.saturating_add(1)));
             }
         }
     }

@@ -157,6 +157,12 @@ In this order (owner, 2026-12-27; Chase put next on 2026-12-28). What a project 
 7. ~~A crate for documents beside the toolkit's: opening, encodings, saving in one step, watching and recovery.~~ Done (2026-12-28):
    [document.md](document.md).
 
+**What Foresheet needs for its first version** (owner, 2026-12-30), an editor to replace Mousepad. Its list is `docs/toolkit-needs.md` in its repository; items 1 to 7, in that order:
+
+1. ~~A text that lives outside a window.~~ 2. ~~A copy of it that costs nothing.~~ 3. ~~Going from line to line.~~ 4. ~~Several places changed as one step, for what another program wrote.~~
+   Done (2026-12-30): [editor.md](editor.md).
+5. Tabs that are dragged to another window, and out. 6. A window brought to the front by another process's token. 7. Documents: recovery copies that can be waited for, one watcher for all, and more.
+
 **Nothing new after that until the projects use what there is** (owner, 2026-12-29). What they report or miss is done at once.
 
 Not in it, and missing: an accessibility interface, which nobody has asked for and which gets harder to add with each widget. It waits as well.

@@ -54,6 +54,12 @@ pub trait View<M>: Any {
         None
     }
 
+    /// Whether what it shows was changed by somebody else, another view of the same, say, so that it has to be laid out again. Asked before each
+    /// frame, so it should be quick.
+    fn is_behind(&self) -> bool {
+        false
+    }
+
     /// What the scrollbar shows. Asked after each call to `layout` and `event`.
     fn scroll(&self) -> Scroll {
         Scroll::default()

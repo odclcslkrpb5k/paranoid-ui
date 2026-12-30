@@ -65,6 +65,9 @@ The finding of installed formes (2026-12-29) brought 76: starting a program, rea
 
 Subtitles that are pictures (the same day) brought 169: the threads that the outline of text has as well, and rows of a picture that are looked through and put together. All sizes are bounded first. No new kind.
 
+The editor's text in shared pieces (2026-12-30) brought 109. The new ones by kind are the text's `RefCell`: it is borrowed only within the methods of `EditorText`, none of which calls anything of the
+application's, so no borrow meets another. `Heights::follow` takes parts out of a list at places that it has bounded by its length. The rest is searching for `\r\n`, and what was there under other names.
+
 ## What was found
 
 No line of ours was found that outside data can make panic. By kind:

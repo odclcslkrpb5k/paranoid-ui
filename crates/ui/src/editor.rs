@@ -4,11 +4,12 @@ mod compose;
 mod find;
 mod find_bar;
 mod follow;
+mod heights;
 mod history;
 mod input;
+mod shared;
 mod text;
 
-use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::fmt;
 use std::ops::Range;
@@ -20,11 +21,12 @@ use paranoid_ui_text::{Family, Layout, Mark, RichText, TextFace};
 use self::compose::{Within, with_composed};
 pub use self::find::Find;
 pub use self::find_bar::{FindBar, Finding};
-use self::follow::Log;
 pub use self::follow::{Edit, Edits, LinePoint};
+use self::heights::{Guess, Heights};
+use self::history::Kind;
 pub use self::history::Version;
-use self::history::{History, Kind, Step};
-use self::text::{Guess, Text};
+pub use self::shared::{EditorText, LineEnds, NotInOrder, TextCopy};
+use self::text::{Found, Text};
 use crate::view::{Context, Measure, Painter, Response, Scroll, View, ViewEvent};
 use crate::writing::{Composed, Written};
 
@@ -73,6 +75,19 @@ impl Place {
     }
 }
 
+/// Where an editor is in its text: what is selected and what is in sight. For another editor of the same text that goes on in its place, in
+/// another window, say: `Editor::at`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct EditorPlace {
+    /// Of the text with this number.
+    number: u64,
+    anchor: usize,
+    caret: Place,
+    top: LinePoint,
+    aside: i64,
+    widest: i32,
+}
+
 /// What a drag selects by.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum By {
@@ -107,13 +122,15 @@ pub struct LinePart<'a> {
 /// ```
 #[expect(clippy::struct_excessive_bools, reason = "independent facts, not one state")]
 pub struct Editor<M> {
+    /// The text as the application has it, which others may change too.
+    shared: EditorText,
+    /// As this editor knows it, with its number. All below is about this one.
     text: Text,
-    /// Lines ended with `\r\n` when it was set, and do so when it is read.
-    is_dos: bool,
+    known: u64,
+    heights: Heights,
     caret: Place,
     /// The other end of the selection.
     anchor: usize,
-    history: History,
     /// How far to the right Up and Down go, once they were used.
     goal: Option<i32>,
     /// What the left button selects by while it is down, and the first of it.
@@ -124,8 +141,9 @@ pub struct Editor<M> {
     aside: i64,
     room: Size,
     line: i32,
-    /// The widest line seen yet, if none is broken.
+    /// The widest line seen yet, if none is broken. And what another editor had seen that was here before.
     widest: i32,
+    told_widest: i32,
     shown: Vec<Shown>,
     /// Layouts by their text, and by the line and the place in it if they are styled. And the length of those texts.
     kept: BTreeMap<(usize, usize, Arc<str>), Arc<Layout>>,
@@ -147,7 +165,8 @@ pub struct Editor<M> {
     has_numbers: bool,
     gutter: i32,
     marks: Option<Marks>,
-    log: Option<Log>,
+    /// The number of the text that `take_edits` told of last.
+    told: Option<u64>,
     /// The place that is to be at the top, once the heights there are known.
     goes_to: Option<LinePoint>,
     /// What was in sight before something was done for the user, which is told once it is laid out.
@@ -176,12 +195,21 @@ const NO_GUESS: Guess = Guess { line: 1, bytes: 80 };
 impl<M> Editor<M> {
     #[must_use]
     pub fn new() -> Self {
+        Self::showing(&EditorText::default())
+    }
+
+    /// One that shows a text of the application's. There may be several of one text, in several windows: what is typed in one is seen in
+    /// all. Each has its own caret and its own place.
+    #[must_use]
+    pub fn showing(text: &EditorText) -> Self {
+        let own = text.text();
         Self {
-            text: Text::new("", NO_GUESS),
-            is_dos: false,
+            heights: Heights::new(&own, NO_GUESS),
+            text: own,
+            known: text.number(),
+            shared: text.clone(),
             caret: Place::default(),
             anchor: 0,
-            history: History::default(),
             goal: None,
             drag: None,
             composed: None,
@@ -190,6 +218,7 @@ impl<M> Editor<M> {
             room: Size::default(),
             line: 1,
             widest: 0,
+            told_widest: 0,
             shown: Vec::new(),
             kept: BTreeMap::new(),
             kept_bytes: 0,
@@ -206,7 +235,7 @@ impl<M> Editor<M> {
             has_numbers: false,
             gutter: 0,
             marks: None,
-            log: None,
+            told: None,
             goes_to: None,
             seen: None,
             on_sight: None,
@@ -215,10 +244,32 @@ impl<M> Editor<M> {
         }
     }
 
-    /// The text at the start.
+    /// Begins where another editor of the same text was.
+    #[must_use]
+    pub fn at(mut self, place: EditorPlace) -> Self {
+        (self.known, self.anchor, self.caret) = (place.number, place.anchor, place.caret);
+        // Ours is the text of that number, unless it was changed since.
+        self.follow();
+        self.anchor = self.text.stop_at(self.anchor);
+        self.caret.byte = self.text.stop_at(self.caret.byte);
+        (self.goes_to, self.aside) = (Some(place.top), place.aside);
+        self.told_widest = place.widest;
+        self
+    }
+
+    /// Where it is, for `at`.
+    #[must_use]
+    pub fn place(&self) -> EditorPlace {
+        let (top, _) = self.in_sight();
+        let (anchor, caret, aside) = (self.anchor, self.caret, self.scroll_across().position);
+        EditorPlace { number: self.known, anchor, caret, top, aside, widest: self.widest }
+    }
+
+    /// The text at the start. If others show it as well, they have it too.
     #[must_use]
     pub fn with_text(mut self, text: &str) -> Self {
-        self.put(text);
+        self.shared.set(text);
+        self.follow();
         self
     }
 
@@ -299,11 +350,16 @@ impl<M> Editor<M> {
         self
     }
 
-    /// The whole text, with the line ends that it was set with.
+    /// The text that it shows, for another editor of it, or for the application to keep.
+    #[must_use]
+    pub const fn shared(&self) -> &EditorText {
+        &self.shared
+    }
+
+    /// The whole text, with the line ends that it was set with. For a long one, or for a thread, there is `shared().copy()`.
     #[must_use]
     pub fn text(&self) -> String {
-        let text = self.text.part(0..self.text.len());
-        if self.is_dos { text.replace('\n', "\r\n") } else { text }
+        self.shared.copy().to_string()
     }
 
     /// Bytes in the text, with one for the end of each line. All places in it count so.
@@ -352,49 +408,84 @@ impl<M> Editor<M> {
     /// Whether the text is another than it was when it was set, or than the last one that was `saved`. Undoing back to that is as good.
     #[must_use]
     pub fn is_changed(&self) -> bool {
-        !self.history.is_saved()
+        self.shared.is_changed()
     }
 
     /// Which text this is. Read it together with the text that is to be saved, and give it to `saved`.
     #[must_use]
-    pub const fn version(&self) -> Version {
-        self.history.now()
+    pub fn version(&self) -> Version {
+        self.shared.version()
     }
 
     /// The text that had this version has been saved. What was typed while it was written is not, and `is_changed` says so.
-    pub fn saved(&mut self, version: Version) {
-        self.history.save(version);
+    pub fn saved(&self, version: Version) {
+        self.shared.saved(version);
     }
 
     #[must_use]
     pub fn can_undo(&self) -> bool {
-        self.history.can_undo()
+        self.shared.can_undo()
     }
 
     #[must_use]
-    pub const fn can_redo(&self) -> bool {
-        self.history.can_redo()
+    pub fn can_redo(&self) -> bool {
+        self.shared.can_redo()
     }
 
-    fn put(&mut self, text: &str) {
-        let ends = text.matches('\n').count();
-        // Only if all do. Else what is there stays there, unseen.
-        self.is_dos = ends > 0 && text.matches("\r\n").count() == ends;
-        self.text = if self.is_dos {
-            Text::new(&text.replace("\r\n", "\n"), NO_GUESS)
-        } else {
-            Text::new(text, NO_GUESS)
-        };
+    /// Another text was set: begins at its start.
+    fn begin(&mut self) {
         (self.caret, self.anchor, self.goal) = (Place::default(), 0, None);
-        self.history.restart();
-        if let Some(log) = &mut self.log {
-            log.forget();
-        }
         self.goes_to = None;
         (self.position, self.aside, self.widest) = (0, 0, 0);
         self.made_for = None;
         self.drag = None;
+        self.text = self.shared.text();
+        self.heights = Heights::new(&self.text, NO_GUESS);
         self.is_stale = true;
+    }
+
+    /// Goes over to the text as it is now. What is selected stays where it is in the text.
+    fn follow(&mut self) {
+        let mut places = (self.anchor, self.caret.byte);
+        let known = std::mem::replace(&mut self.known, self.shared.number());
+        if known == self.known {
+            return;
+        }
+        let is_known = self.shared.shifts_since(known, |shift| {
+            places = (shift.moves(places.0), shift.moves(places.1));
+        });
+        if !is_known {
+            return self.begin();
+        }
+        let old = std::mem::replace(&mut self.text, self.shared.text());
+        self.heights.follow(&old, &self.text);
+        // Even one that stays may be within a character now: an accent came after it.
+        self.anchor = self.text.stop_at(places.0);
+        let caret = self.text.stop_at(places.1);
+        if caret != self.caret.byte {
+            self.caret = Place::at(caret);
+        }
+        self.is_stale = true;
+    }
+
+    /// The same if somebody else has changed it: what is in sight stays there as well, and a drag that began in the old text is over.
+    fn follow_others(&mut self) {
+        let known = self.known;
+        if known == self.shared.number() {
+            return;
+        }
+        let y = self.scroll_down().position.saturating_sub(GAP.into());
+        let first = self.text.get(self.heights.find_down(&self.text, y));
+        let (mut top, own) =
+            (first.start, y.saturating_sub(self.heights.top(&self.text, first.at)));
+        let is_known = self.shared.shifts_since(known, |shift| top = shift.moves(top));
+        self.follow();
+        self.drag = None;
+        // At the very top it stays at the top, whatever is new there.
+        if is_known && self.position > 0 && self.goes_to.is_none() {
+            let top = self.heights.top(&self.text, self.text.find(top).at);
+            self.position = top.saturating_add(own).saturating_add(GAP.into());
+        }
     }
 }
 
@@ -402,7 +493,8 @@ impl<M> Editor<M> {
 impl<M> Editor<M> {
     /// Another text, with nothing to undo and the caret at its start.
     pub fn set_text(&mut self, text: &str) -> Response<M> {
-        self.put(text);
+        self.shared.set(text);
+        self.follow();
         Response::none().layout()
     }
 
@@ -416,25 +508,27 @@ impl<M> Editor<M> {
 
     /// Selects these bytes, or puts the caret there if there are none, and brings the end in sight.
     pub fn select(&mut self, bytes: Range<usize>) -> Response<M> {
+        self.follow_others();
         self.anchor = self.text.stop_at(bytes.start);
         self.caret = Place::at(self.text.stop_at(bytes.end.max(bytes.start)));
         self.moved_from_outside()
     }
 
-    /// Puts a text in the place of these bytes, which can be undone. The caret goes after it. Its lines end as the others
-    /// do, whether that is with `\n` or `\r\n`.
+    /// Puts a text in the place of these bytes, which can be undone. The caret goes after it. Its lines end as the others do, whether that is
+    /// with `\n` or `\r\n`. For what another program wrote there is `EditorText::change`, which moves nothing.
     pub fn replace(&mut self, bytes: Range<usize>, new: &str) -> Response<M> {
+        self.follow_others();
         let start = self.text.stop_at(bytes.start);
         let end = self.text.stop_at(bytes.end.max(bytes.start));
         // In a text whose lines all end so, each end has its `\r` when the text is read.
-        let new =
-            if self.is_dos { Cow::Owned(new.replace("\r\n", "\n")) } else { Cow::Borrowed(new) };
+        let new = self.shared.line_ends().fit(new);
         self.change(start..end, &new, Kind::Other);
         self.moved_from_outside()
     }
 
     /// Takes the last step back.
     pub fn undo(&mut self) -> Response<M> {
+        self.follow_others();
         self.note_sight();
         self.turn_back();
         self.moved_from_outside()
@@ -442,13 +536,14 @@ impl<M> Editor<M> {
 
     /// Does again what was undone last.
     pub fn redo(&mut self) -> Response<M> {
+        self.follow_others();
         self.note_sight();
         self.turn_forward();
         self.moved_from_outside()
     }
 
     fn moved_from_outside(&mut self) -> Response<M> {
-        self.history.close();
+        self.shared.close_step();
         self.goal = None;
         (self.is_stale, self.is_to_reveal) = (true, true);
         Response::none().layout()
@@ -459,25 +554,10 @@ impl<M> Editor<M> {
 impl<M> Editor<M> {
     /// Every change goes through here. The caret goes after what is new.
     fn change(&mut self, bytes: Range<usize>, new: &str, kind: Kind) {
-        let removed = self.text.part(bytes.clone());
-        let step = Step {
-            at: bytes.start,
-            removed,
-            inserted: new.to_owned(),
-            before: (self.anchor, self.caret.byte),
-        };
-        let end = step.new_bytes().end;
-        self.put_in(bytes, new);
-        self.history.add(step, kind);
+        let end = bytes.start.saturating_add(new.len());
+        self.shared.swap(bytes, new, kind, (self.anchor, self.caret.byte));
+        self.follow();
         self.put_caret(end);
-    }
-
-    /// Changes the text, and notes that for whoever follows it.
-    fn put_in(&mut self, bytes: Range<usize>, new: &str) {
-        self.text.replace(bytes.clone(), new);
-        if let Some(log) = &mut self.log {
-            log.add(bytes, new);
-        }
     }
 
     /// Puts the caret at a byte, or after the character that this is in: an accent that was typed joins the letter before it.
@@ -489,20 +569,30 @@ impl<M> Editor<M> {
 
     /// False if there is nothing to undo.
     fn turn_back(&mut self) -> bool {
-        let Some(step) = self.history.undo() else {
+        let Some(step) = self.shared.turn_back() else {
             return false;
         };
-        self.put_in(step.new_bytes(), &step.removed);
-        (self.anchor, self.caret) = (step.before.0, Place::at(step.before.1));
+        // What nobody did with a caret moves none, and nothing that is in sight.
+        match step.before {
+            Some((anchor, caret)) => {
+                self.follow();
+                (self.anchor, self.caret) = (anchor, Place::at(caret));
+            }
+            None => self.follow_others(),
+        }
         true
     }
 
     fn turn_forward(&mut self) -> bool {
-        let Some(step) = self.history.redo() else {
+        let Some(step) = self.shared.turn_forward() else {
             return false;
         };
-        self.put_in(step.old_bytes(), &step.inserted);
-        self.put_caret(step.new_bytes().end);
+        if step.before.is_some() {
+            self.follow();
+            self.put_caret(step.end());
+        } else {
+            self.follow_others();
+        }
         true
     }
 }
@@ -511,7 +601,7 @@ impl<M> Editor<M> {
 impl<M> Editor<M> {
     /// The height of all, with the room around it.
     fn length(&self) -> i64 {
-        self.text.height().saturating_add(i64::from(GAP).saturating_mul(2))
+        self.heights.all().saturating_add(i64::from(GAP).saturating_mul(2))
     }
 
     fn scroll_down(&self) -> Scroll {
@@ -556,7 +646,7 @@ impl<M> Editor<M> {
         self.made_for = made_for;
         self.kept.clear();
         self.kept_bytes = 0;
-        self.widest = 0;
+        self.widest = std::mem::take(&mut self.told_widest);
         // What a line of common letters takes says how high the rest may be.
         let sample = "The quick brown fox jumps over the lazy dog. ";
         let layout = measure.lay_out(&self.styled(sample, cx, measure), None);
@@ -570,7 +660,7 @@ impl<M> Editor<M> {
         if self.goes_to.is_none() && self.position > 0 {
             self.goes_to = Some(self.in_sight().0);
         }
-        self.text.forget_heights(Guess { line: self.line, bytes });
+        self.heights = Heights::new(&self.text, Guess { line: self.line, bytes });
     }
 
     fn styled(&self, text: &str, cx: &Context<'_>, measure: &Measure<'_>) -> RichText {
@@ -580,14 +670,31 @@ impl<M> Editor<M> {
         RichText::new(text.replace('\r', UNSEEN), face, cx.theme.text_on_view)
     }
 
-    /// The layout of a piece that starts at a byte, and notes how high it is.
-    fn lay_out(&mut self, start: usize, cx: &Context<'_>, measure: &mut Measure<'_>) -> Shown {
-        let found = self.text.find(start);
-        let (at, start, top, ends) = (found.at, found.start, found.top, found.ends);
+    /// The layout of the piece that a byte is in, and notes how high it is.
+    fn lay_out(&mut self, byte: usize, cx: &Context<'_>, measure: &mut Measure<'_>) -> Shown {
+        let text = self.text.clone();
+        let found = text.find(byte);
         // Lines that say the same look the same, unless their looks go by their numbers.
-        let line = if self.marks.is_some() { self.text.line(start) } else { 0 };
-        let within =
-            if self.marks.is_some() { start.saturating_sub(self.text.line_start(line)) } else { 0 };
+        let line = if self.marks.is_some() { text.line(found.start) } else { 0 };
+        let within = if self.marks.is_some() {
+            found.start.saturating_sub(text.line_start(line))
+        } else {
+            0
+        };
+        let top = self.heights.top(&text, found.at);
+        self.lay_out_piece(&found, (line, within), top, cx, measure)
+    }
+
+    /// The same for one that was found, with the number of its line, where it is in that, and how far down.
+    fn lay_out_piece(
+        &mut self,
+        found: &Found<'_>,
+        (line, within): (usize, usize),
+        top: i64,
+        cx: &Context<'_>,
+        measure: &mut Measure<'_>,
+    ) -> Shown {
+        let (at, start, ends) = (found.at, found.start, found.ends);
         let made = self.made_in(start);
         let text: Arc<str> = found.text.into();
         let key = (line, within, Arc::clone(&text));
@@ -616,7 +723,7 @@ impl<M> Editor<M> {
             layout
         };
         self.widest = self.widest.max(layout.size().w());
-        self.text.set_height(at, layout.size().h());
+        self.heights.set(&self.text, at, layout.size().h());
         let within = made.map(|made| made.0);
         Shown { start, top, ends, layout, number: None, found: Vec::new(), within }
     }
@@ -635,10 +742,10 @@ impl<M> Editor<M> {
             }
             self.position = self.scroll_down().position;
             self.show(cx, measure);
-            if (position, length) == (self.position, self.text.height()) {
+            if (position, length) == (self.position, self.heights.all()) {
                 break;
             }
-            (position, length) = (self.position, self.text.height());
+            (position, length) = (self.position, self.heights.all());
         }
         self.goes_to = None;
         self.position = self.scroll_down().position;
@@ -647,33 +754,40 @@ impl<M> Editor<M> {
 
     /// Lays out what the application changed since the last time, before anything else is done to it.
     fn catch_up(&mut self, cx: &Context<'_>, measure: &mut Measure<'_>) {
+        self.follow_others();
         if self.is_stale {
             let is_to_reveal = self.is_to_reveal;
             self.settle(is_to_reveal, cx, measure);
         }
     }
 
-    /// Lays out the pieces from the first in sight to the last.
+    /// Lays out the pieces from the first in sight to the last, going from one to the next.
     fn show(&mut self, cx: &Context<'_>, measure: &mut Measure<'_>) {
         self.shown.clear();
+        let text = self.text.clone();
         let bottom = self.position.saturating_add(self.room.h().into());
-        let mut start = self.text.find_down(self.position.saturating_sub(GAP.into())).start;
-        let mut number = self.text.line(start);
-        let mut is_first = self.text.line_start(number) == start;
+        let y = self.position.saturating_sub(GAP.into());
+        let mut found = text.get(self.heights.find_down(&text, y));
+        let mut top = self.heights.top(&text, found.at);
+        let mut number = text.line(found.start);
+        let mut line_start = text.line_start(number);
         loop {
-            let mut shown = self.lay_out(start, cx, measure);
-            shown.number = is_first.then_some(number);
-            (is_first, number) = (shown.ends, number.saturating_add(shown.ends.into()));
+            let own = found.start.saturating_sub(line_start);
+            let look = if self.marks.is_some() { (number, own) } else { (0, 0) };
+            let mut shown = self.lay_out_piece(&found, look, top, cx, measure);
+            shown.number = (own == 0).then_some(number);
             if let Some(find) = &self.find {
                 shown.found = find.in_line(shown.layout.text());
             }
-            let end = shown.top.saturating_add(shown.layout.size().h().into());
+            top = top.saturating_add(shown.layout.size().h().into());
             self.shown.push(shown);
-            let next = self.text.next(&self.text.find(start)).map(|next| next.start);
-            match next.filter(|_| end < bottom) {
-                Some(next) => start = next,
-                None => break,
+            let Some(next) = text.next(&found).filter(|_| top < bottom) else {
+                break;
+            };
+            if found.ends {
+                (number, line_start) = (number.saturating_add(1), next.start);
             }
+            found = next;
         }
     }
 
@@ -751,6 +865,7 @@ fn place_in(shown: &Shown, at: Point) -> Place {
 
 impl<M: 'static> View<M> for Editor<M> {
     fn layout(&mut self, cx: &Context<'_>, text: &mut Measure<'_>) -> Response<M> {
+        self.follow_others();
         // In another room the lines before it may take more.
         let all = Rect::of(self.room);
         let was_seen = self.room != cx.size
@@ -759,6 +874,10 @@ impl<M: 'static> View<M> for Editor<M> {
         self.settle(is_to_reveal, cx, text);
         let before = self.seen.take();
         self.tell_sight(before, Response::none())
+    }
+
+    fn is_behind(&self) -> bool {
+        self.known != self.shared.number()
     }
 
     fn scroll(&self) -> Scroll {

@@ -5,9 +5,10 @@ use std::rc::Rc;
 
 use paranoid_ui::theme::CLASSIC;
 use paranoid_ui::{
-    Canvas, ClipboardAsk, Color, Column, Composed, Editor, Edits, Event, Family, Find, FindBar,
-    Finding, FontFiles, Fonts, Got, Id, Key, LinePart, LinePoint, Mark, Modifiers, MouseButton,
-    Point, Rect, Response, Selection, Size, TextSize, Ui, View as _, Written,
+    Canvas, ClipboardAsk, Color, Column, Composed, Edit, Editor, EditorText, Edits, Event, Family,
+    Find, FindBar, Finding, FontFiles, Fonts, Got, Id, Key, LineEnds, LinePart, LinePoint, Mark,
+    Modifiers, MouseButton, Point, Rect, Response, Selection, Size, TextSize, Ui, View as _,
+    Written,
 };
 use proptest::prelude::*;
 use unicode_segmentation::UnicodeSegmentation;
@@ -169,6 +170,14 @@ impl Desk {
         self.ui.layout(SCREEN);
         self.ui.paint(&mut self.canvas);
         self.canvas.rows(Rect::of(SCREEN)).to_vec()
+    }
+
+    /// What is seen of the text, without the scrollbars.
+    fn page(&mut self) -> Vec<u8> {
+        let all = self.picture();
+        let across = usize::try_from(SCREEN.w()).unwrap() * 4;
+        let rows = all.chunks(across).take(100);
+        rows.flat_map(|row| row.get(..across - 80).unwrap().to_vec()).collect()
     }
 
     /// Paints all of it anew.
@@ -740,7 +749,7 @@ fn undoing_elsewhere_leaves_no_second_caret() {
 
 #[test]
 fn whoever_follows_it_is_given_each_change() {
-    let mut desk = Desk::new(Editor::new().with_text("ab").keeps_edits());
+    let mut desk = Desk::new(Editor::new().with_text("ab"));
     let first = desk.edits();
     assert_eq!((first.from, first.edits), (0, None), "all is new");
     assert_eq!(desk.edits(), Edits { from: first.to, to: first.to, edits: Some(Vec::new()) });
@@ -874,6 +883,10 @@ enum Act {
     Compose(String, usize, bool),
     Write(String),
     Paint,
+    /// In another window.
+    Beside(String, prop::sample::Index),
+    /// By another program: two places, with a text in each.
+    Outside([prop::sample::Index; 4], [String; 2], LineEnds),
 }
 
 fn act() -> impl Strategy<Value = Act> {
@@ -908,6 +921,14 @@ fn act() -> impl Strategy<Value = Act> {
             .prop_map(|(text, caret, is_kept)| Act::Compose(text, caret, is_kept)),
         1 => "[a-c \u{4e2d}\u{301}]{0,4}".prop_map(Act::Write),
         3 => Just(Act::Paint),
+        2 => ("([a-c \u{301}]|\n){0,5}", any::<prop::sample::Index>())
+            .prop_map(|(text, at)| Act::Beside(text, at)),
+        1 => (
+            any::<[prop::sample::Index; 4]>(),
+            ["([a-c \u{301}]|\n){0,9}", "([a-c]|\n){0,9}"],
+            prop::sample::select(vec![LineEnds::Unix, LineEnds::Dos]),
+        )
+            .prop_map(|(places, texts, ends)| Act::Outside(places, texts, ends)),
     ]
 }
 
@@ -922,11 +943,12 @@ proptest! {
         acts in prop::collection::vec(act(), 1..40),
     ) {
         let editor = Editor::new().with_text(&start);
-        let editor = if wraps { editor } else { editor.without_wrapping() }.keeps_edits();
+        let editor = if wraps { editor } else { editor.without_wrapping() };
         let mut desk = Desk::new(if has_numbers { editor.line_numbers() } else { editor });
         if finds {
             desk.change(|editor| editor.look_for(Some(Find::new("a"))));
         }
+        let mut other = beside(&desk);
         let (mut time, mut follower) = (0_u32, start.clone());
         let mut number = desk.edits().to;
         for act in acts {
@@ -956,8 +978,27 @@ proptest! {
                     prop_assert!(parts == desk.picture(), "a part of a picture is not that of the whole");
                     desk.paint();
                 }
+                Act::Beside(text, at) => {
+                    let at = at.index(other.view().len().saturating_add(1));
+                    other.change(|editor| editor.select(at..at));
+                    other.type_text(&text);
+                }
+                Act::Outside(places, texts, ends) => {
+                    let shared = desk.view().shared().clone();
+                    let mut places = places.map(|place| place.index(shared.len().saturating_add(1)));
+                    places.sort_unstable();
+                    let [a, b, c, d] = places;
+                    let edits = [a..b, c..d].into_iter().zip(texts);
+                    let edits = edits.map(|(bytes, text)| Edit { bytes, text }).collect();
+                    shared.change(edits, Some(ends), None).unwrap();
+                }
             }
-            let text = desk.text();
+            desk.ui.layout(SCREEN);
+            let parts = other.paint();
+            prop_assert!(parts == other.picture(), "the other window has an old picture");
+            other.paint();
+            prop_assert_eq!(other.text(), desk.text());
+            let text = desk.view().shared().copy().part(0..usize::MAX);
             // Whoever makes the same changes has the same text.
             let edits = desk.edits();
             prop_assert_eq!(std::mem::replace(&mut number, edits.to), edits.from);
@@ -965,8 +1006,8 @@ proptest! {
                 follower.replace_range(edit.bytes, &edit.text);
             }
             prop_assert_eq!(&follower, &text);
-            let selection = desk.view().selection();
-            for end in [selection.start, selection.end] {
+            let (one, two) = (desk.view().selection(), other.view().selection());
+            for end in [one.start, one.end, two.start, two.end] {
                 let line = text.get(..end).unwrap_or_default().rsplit('\n').next().unwrap_or_default();
                 let start = end.saturating_sub(line.len());
                 let mut stops = text.get(start..).unwrap_or_default().grapheme_indices(true);
@@ -982,4 +1023,121 @@ proptest! {
         prop_assert_eq!(desk.text(), start);
         prop_assert!(!desk.view().is_changed());
     }
+}
+
+/// Lines that say which they are.
+fn numbered(count: usize, end: &str) -> String {
+    (0..count).map(|n| ["line ", &n.to_string(), end].concat()).collect()
+}
+
+/// A second editor of the same text, in a window of its own.
+fn beside(desk: &Desk) -> Desk {
+    Desk::new(Editor::showing(desk.view().shared()))
+}
+
+#[test]
+fn two_editors_of_a_text_have_places_of_their_own() {
+    let lines = numbered(200, "\n");
+    let mut one = Desk::with(&lines);
+    let mut two = beside(&one);
+    let place = |line: usize| lines.lines().take(line).map(|line| line.len() + 1).sum::<usize>();
+    // The second looks at line 100, with "100" selected.
+    two.change(|editor| editor.scroll_to_line(LinePoint { line: 98, fraction: 0.5 }));
+    let hundred = place(100) + 5..place(100) + 8;
+    two.change(|editor| editor.select(hundred.clone()));
+    two.change(|editor| editor.scroll_to_line(LinePoint { line: 98, fraction: 0.5 }));
+    let (seen, picture) = (two.view().in_sight().0, two.page());
+    // What is typed above does not move what is seen below, and is not told there.
+    one.type_text("one\ntwo\nthree");
+    assert_eq!(two.view().selected_text(), "100");
+    two.ui.layout(SCREEN);
+    assert_eq!(two.ui.take_messages(), []);
+    assert_eq!(two.view().selection(), hundred.start + 13..hundred.end + 13);
+    let now = two.view().in_sight().0;
+    assert_eq!((now.line, now.fraction.to_bits()), (100, seen.fraction.to_bits()));
+    assert!(two.page() == picture, "the same lines are at the same place");
+    // Typed below, it is seen above, and only one of them has the caret there.
+    two.type_text("x");
+    one.ui.layout(SCREEN);
+    assert_eq!(one.view().selection(), 13..13);
+    assert!(one.text().contains("line x\n") && one.text() == two.text());
+    // Whoever undoes: it is one text with one history.
+    assert_eq!(one.held(Key::Char('z'), CTRL), [Changed, Moved]);
+    assert!(two.text().contains("line 100\n"));
+    two.ui.layout(SCREEN);
+    let end = hundred.end + 13;
+    assert_eq!(two.view().selection(), end..end, "after what came back, as it was after the x");
+    // One goes, and the text stays.
+    let kept = one.view().shared().clone();
+    drop((one, two));
+    assert_eq!(kept.copy().lines(), 203);
+}
+
+#[test]
+fn an_accent_typed_elsewhere_moves_the_caret_before_its_letter() {
+    let mut one = Desk::with("ab");
+    let mut two = beside(&one);
+    one.change(|editor| editor.select(1..1));
+    two.change(|editor| editor.select(1..1));
+    two.type_text("\u{301}");
+    one.ui.layout(SCREEN);
+    assert_eq!((one.marked(), two.marked()), ("|a\u{301}b".into(), "a\u{301}|b".into()));
+}
+
+#[test]
+fn an_editor_goes_on_where_another_was() {
+    let lines: String = (0..200).map(|n| ["word ".repeat(n % 40), "\n".into()].concat()).collect();
+    for wraps in [true, false] {
+        let make = |text: &EditorText| {
+            let editor: Notes = Editor::showing(text);
+            if wraps { editor } else { editor.without_wrapping() }
+        };
+        let mut old = Desk::new(make(&EditorText::new(&lines)));
+        old.event(Event::Wheel(Point::new(50, 50), 5000, PLAIN));
+        old.press(Point::new(150, 40), PLAIN, 0);
+        old.held(Key::Right, BOTH);
+        old.event(Event::Wheel(Point::new(50, 50), 50, SHIFT));
+        let (text, place) = (old.view().shared().clone(), old.view().place());
+        let page = old.page();
+        let mut new = Desk::new(make(&text).at(place));
+        // It is there before the other is gone.
+        assert!(new.page() == page, "wraps: {wraps}");
+        drop(old);
+        assert_eq!(new.held(Key::Char('z'), CTRL), []);
+        new.type_text("x");
+        assert!(new.text().contains('x') && text.can_undo());
+    }
+}
+
+#[test]
+fn what_another_program_wrote_moves_nothing() {
+    let old = numbered(100, "\r\n");
+    let mut desk = Desk::with(&old);
+    desk.change(|editor| editor.scroll_to_line(LinePoint { line: 50, fraction: 0.0 }));
+    let caret = desk.text().replace("\r\n", "\n").find("line 52").unwrap() + 4;
+    desk.change(|editor| editor.select(caret..caret));
+    let before = desk.page();
+    // It added two lines at the top, took one away at the end, and all lines end otherwise.
+    let new = ["first\nsecond\n", &old.replace("\r\n", "\n").replace("line 99\n", "")].concat();
+    let shared = desk.view().shared().clone();
+    let length = shared.len();
+    let edits = vec![
+        Edit { bytes: 0..0, text: "first\nsecond\n".into() },
+        Edit { bytes: length - 8..length, text: String::new() },
+    ];
+    shared.change(edits, Some(LineEnds::Unix), Some(7)).unwrap();
+    shared.saved(shared.version());
+    assert_eq!(desk.text(), new);
+    assert!(desk.page().iter().eq(&before));
+    assert_eq!(
+        (desk.view().selection(), desk.view().is_changed()),
+        (caret + 13..caret + 13, false)
+    );
+    assert_eq!(desk.ui.take_messages(), []);
+    // One step takes it back, and the application can say so.
+    assert_eq!(desk.held(Key::Char('z'), CTRL), [Changed, Moved]);
+    assert_eq!((desk.text(), shared.undone()), (old, Some(7)));
+    assert!(desk.view().is_changed() && desk.page() == before);
+    desk.type_text("x");
+    assert_eq!(shared.undone(), None);
 }

@@ -172,14 +172,11 @@ impl Text {
 mod tests {
     use proptest::prelude::*;
 
-    use super::super::text::Guess;
     use super::*;
-
-    const GUESS: Guess = Guess { line: 10, bytes: 7 };
 
     fn all(text: &str, find: &Find) -> Vec<Range<usize>> {
         let mut found = Vec::new();
-        Text::new(text, GUESS).find_all(find, |range| {
+        Text::new(text).find_all(find, |range| {
             found.push(range);
             true
         });
@@ -217,7 +214,7 @@ mod tests {
         fn forward_and_back_find_the_same(text in "([abAB\u{e9}\u{c9}]|\n){0,50}", what in "[ab\u{e9}]{1,3}", from in 0..9_usize) {
             let find = Find::new(what);
             let all = all(&text, &find);
-            let own = Text::new(&text, GUESS);
+            let own = Text::new(&text);
             let line = from.min(own.lines().saturating_sub(1));
             let start = own.line_start(line);
             let walk = |is_forward| {

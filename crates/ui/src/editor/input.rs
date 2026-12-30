@@ -89,7 +89,7 @@ impl<M: 'static> Editor<M> {
                 self.scrolled_aside()
             }
             ViewEvent::Focus(_) => {
-                self.history.close();
+                self.shared.close_step();
                 Response::none().redraw()
             }
             ViewEvent::Pressed { .. }
@@ -121,7 +121,7 @@ impl<M: 'static> Editor<M> {
             caret: self.caret,
             selection: self.selection(),
             position: (self.position, self.aside),
-            size: (self.text.len(), self.text.height()),
+            size: (self.text.len(), self.heights.all()),
             lines: self.text.lines(),
             place: self.caret_rect(self.caret).zip(Some(self.piece_rect(self.caret.byte))),
             is_long: (is_long(self.scroll()), is_long(self.scroll_aside())),
@@ -206,7 +206,7 @@ impl<M: 'static> Editor<M> {
     ) -> Response<M> {
         let before = self.before();
         self.goal = None;
-        self.history.close();
+        self.shared.close_step();
         let place = self.place_at(at);
         let by = match count {
             0 | 1 => By::Letters,
@@ -307,7 +307,7 @@ impl<M: 'static> Editor<M> {
         }
         let before = self.before();
         if let Some(place) = self.goes_to(key, held, cx, text) {
-            self.history.close();
+            self.shared.close_step();
             if !matches!(key, Key::Up | Key::Down | Key::PageUp | Key::PageDown) {
                 self.goal = None;
             }
@@ -357,7 +357,7 @@ impl<M: 'static> Editor<M> {
         match letter {
             'a' if !held.shift => {
                 (self.anchor, self.caret) = (0, Place::at(self.text.len()));
-                self.history.close();
+                self.shared.close_step();
                 self.goal = None;
                 // What is in sight stays so.
                 self.settle(false, cx, text);

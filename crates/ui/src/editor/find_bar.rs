@@ -215,6 +215,7 @@ impl<M> Editor<M> {
     /// Selects the next that is found after what is selected, or the one before. After the last comes the first. A beep if
     /// there is none.
     pub fn find_next(&mut self, is_forward: bool) -> Response<M> {
+        self.follow_others();
         let selection = self.selection();
         let is_there = |range: &std::ops::Range<usize>| {
             if is_forward {
@@ -228,6 +229,7 @@ impl<M> Editor<M> {
 
     /// Selects the first that is found from the start of what is selected on: while it is typed what to look for.
     pub(super) fn find_here(&mut self) -> Response<M> {
+        self.follow_others();
         let start = self.selection().start;
         if self.find.as_ref().is_none_or(Find::is_empty) {
             return Response::none();
@@ -268,6 +270,7 @@ impl<M> Editor<M> {
 
     /// Puts a text in the place of what is selected, if that is what is looked for, and goes on to the next.
     pub fn replace_found(&mut self, new: &str) -> Response<M> {
+        self.follow_others();
         let selection = self.selection();
         let mut is_found = false;
         if let Some(find) = &self.find {
@@ -293,6 +296,7 @@ impl<M> Editor<M> {
 
     /// Puts a text in the place of all that are found, as one step to undo. Nothing is done if the text would be too long.
     pub fn replace_all(&mut self, new: &str) -> Response<M> {
+        self.follow_others();
         let (mut all, mut last, mut first) = (String::new(), 0, None);
         if let Some(find) = &self.find {
             self.text.find_all(find, |range| {

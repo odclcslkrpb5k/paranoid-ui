@@ -3,6 +3,8 @@
 use std::collections::VecDeque;
 use std::ops::Range;
 
+use super::shared::LineEnds;
+
 /// Which of all texts that an editor has had: that after a change, or before the first. Undoing back to a text gives the same one.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Version(u64);
@@ -22,48 +24,85 @@ pub(super) enum Kind {
 
 /// Some bytes in the place of others.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct Step {
+pub(super) struct Swap {
+    /// Where, in the text before the step.
     pub(super) at: usize,
     pub(super) removed: String,
     pub(super) inserted: String,
-    /// What was selected before: from where, and to where the caret was.
-    pub(super) before: (usize, usize),
+}
+
+impl Swap {
+    fn end(&self) -> usize {
+        self.at.saturating_add(self.inserted.len())
+    }
+}
+
+/// What is taken back at once.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct Step {
+    /// In the order of the text, none of them over another.
+    pub(super) swaps: Vec<Swap>,
+    /// What was selected before: from where, and to where the caret was. Nothing if nobody did it with a caret.
+    pub(super) before: Option<(usize, usize)>,
+    /// How lines ended before it, and after, if that is another.
+    pub(super) ends: Option<(LineEnds, LineEnds)>,
+    /// What the application calls it.
+    pub(super) mark: Option<u64>,
 }
 
 impl Step {
-    const fn bytes(&self) -> usize {
-        self.removed.len().saturating_add(self.inserted.len())
+    fn bytes(&self) -> usize {
+        let bytes = |swap: &Swap| swap.removed.len().saturating_add(swap.inserted.len());
+        self.swaps.iter().map(bytes).fold(0, usize::saturating_add)
     }
 
-    /// Where what was inserted is.
-    pub(super) const fn new_bytes(&self) -> Range<usize> {
-        self.at..self.at.saturating_add(self.inserted.len())
+    /// What it does, one after the other: from the last place to the first, so that none moves those that are still to come.
+    pub(super) fn forward(&self) -> impl Iterator<Item = (Range<usize>, &str)> {
+        let one = |swap: &Swap| swap.at..swap.at.saturating_add(swap.removed.len());
+        self.swaps.iter().rev().map(move |swap| (one(swap), swap.inserted.as_str()))
     }
 
-    /// Where what was removed is once it is back.
-    pub(super) const fn old_bytes(&self) -> Range<usize> {
-        self.at..self.at.saturating_add(self.removed.len())
+    /// The same for taking it back.
+    pub(super) fn backward(&self) -> Vec<(Range<usize>, &str)> {
+        let (mut removed, mut inserted) = (0_usize, 0_usize);
+        let one = |swap| {
+            let Swap { at, removed: old, inserted: new }: &Swap = swap;
+            let start = at.saturating_sub(removed).saturating_add(inserted);
+            removed = removed.saturating_add(old.len());
+            inserted = inserted.saturating_add(new.len());
+            (start..start.saturating_add(new.len()), old.as_str())
+        };
+        let mut all: Vec<_> = self.swaps.iter().map(one).collect();
+        all.reverse();
+        all
+    }
+
+    /// The end of what the first of its places has now, for the caret.
+    pub(super) fn end(&self) -> usize {
+        self.swaps.first().map_or(0, Swap::end)
     }
 
     /// Makes another part of this one, if it goes on where this stopped and begins no new word.
     fn takes(&mut self, next: &Self, kind: Kind) -> bool {
+        let ([own], [next]) = (self.swaps.as_mut_slice(), next.swaps.as_slice()) else {
+            return false;
+        };
         match kind {
-            Kind::Typed if next.removed.is_empty() && self.new_bytes().end == next.at => {
-                let was_space = self.inserted.ends_with(char::is_whitespace);
+            Kind::Typed if next.removed.is_empty() && own.end() == next.at => {
+                let was_space = own.inserted.ends_with(char::is_whitespace);
                 let is_space = next.inserted.starts_with(char::is_whitespace);
                 let is_new = was_space && !is_space || next.inserted.contains('\n');
                 if !is_new {
-                    self.inserted.push_str(&next.inserted);
+                    own.inserted.push_str(&next.inserted);
                 }
                 !is_new
             }
-            Kind::Erased if next.inserted.is_empty() && self.inserted.is_empty() => {
-                let is_before = next.old_bytes().end == self.at;
-                if is_before {
-                    self.removed.insert_str(0, &next.removed);
-                    self.at = next.at;
-                } else if next.at == self.at {
-                    self.removed.push_str(&next.removed);
+            Kind::Erased if next.inserted.is_empty() && own.inserted.is_empty() => {
+                if next.at.saturating_add(next.removed.len()) == own.at {
+                    own.removed.insert_str(0, &next.removed);
+                    own.at = next.at;
+                } else if next.at == own.at {
+                    own.removed.push_str(&next.removed);
                 } else {
                     return false;
                 }
@@ -198,7 +237,12 @@ mod tests {
     use super::*;
 
     fn step(at: usize, removed: &str, inserted: &str) -> Step {
-        Step { at, removed: removed.into(), inserted: inserted.into(), before: (at, at) }
+        let swap = Swap { at, removed: removed.into(), inserted: inserted.into() };
+        Step { swaps: vec![swap], before: Some((at, at)), ..Step::default() }
+    }
+
+    fn new(step: &Step) -> String {
+        step.swaps.iter().map(|swap| swap.inserted.as_str()).collect()
     }
 
     fn typed(history: &mut History, text: &str) {
@@ -213,16 +257,16 @@ mod tests {
         typed(&mut history, "two words\nand");
         let mut undone = Vec::new();
         while let Some(step) = history.undo() {
-            undone.push(step.inserted);
+            undone.push(new(&step));
         }
         assert_eq!(undone, ["and", "\n", "words", "two "]);
-        assert_eq!(history.redo().map(|step| step.inserted), Some("two ".into()));
+        assert_eq!(history.redo().map(|step| new(&step)), Some("two ".into()));
         // What is done now is instead of what was undone.
         history.add(step(4, "", "x"), Kind::Typed);
         assert!(!history.can_redo());
         history.close();
         history.add(step(5, "", "y"), Kind::Typed);
-        assert_eq!(history.undo().map(|step| step.inserted), Some("y".into()));
+        assert_eq!(history.undo().map(|step| new(&step)), Some("y".into()));
     }
 
     #[test]
@@ -231,7 +275,7 @@ mod tests {
         for (at, c) in [(2, "c"), (1, "b"), (1, "d"), (1, "e")] {
             history.add(step(at, c, ""), Kind::Erased);
         }
-        assert_eq!(history.undo(), Some(Step { before: (2, 2), ..step(1, "bcde", "") }));
+        assert_eq!(history.undo(), Some(Step { before: Some((2, 2)), ..step(1, "bcde", "") }));
         assert!(!history.can_undo());
     }
 

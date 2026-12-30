@@ -7,8 +7,8 @@ use std::sync::Arc;
 use std::thread;
 
 use paranoid_ui::{
-    App, Dialog, Editor, Family, Id, Key, Label, Options, Program, Proxy, Response, Size, UiError,
-    Version, Window, WindowId, run,
+    App, Dialog, Editor, Family, Id, Key, Label, Options, Program, Proxy, Size, UiError, Version,
+    Window, WindowId, run,
 };
 use paranoid_ui_document::{
     Document, Encoding, FileText, Found, Kept, Left, News, Over, ReadError, Recovery, RecoveryNews,
@@ -75,12 +75,12 @@ impl Notes {
             return Ok(());
         }
         self.is_saving = true;
-        let editor = ui.view(self.editor)?;
-        let (version, text) = (editor.version(), editor.text());
+        // It costs nothing here, however long the text is.
+        let copy = ui.view(self.editor)?.shared().copy();
         let (document, encoding, over) = (self.document.clone(), self.encoding, self.over);
         drop(thread::spawn(move || {
-            let saved = document.save(&text, encoding, over);
-            drop(proxy.send(Message::Saved(version, Arc::new(saved))));
+            let saved = document.save(&copy.to_string(), encoding, over);
+            drop(proxy.send(Message::Saved(copy.version(), Arc::new(saved))));
             drop(keep);
         }));
         Ok(())
@@ -107,10 +107,7 @@ impl Notes {
         };
         self.over = Over::Version(saved.version);
         if let Some(ui) = program.window(self.window) {
-            ui.update_view(self.editor, |editor| {
-                editor.saved(version);
-                Response::none()
-            })?;
+            ui.view(self.editor)?.saved(version);
         }
         // Typed while the thread was writing?
         let is_changed = self.is_changed(program)?;
@@ -140,11 +137,10 @@ impl Notes {
         self.encoding = text.encoding;
         self.over = Over::Version(text.version);
         if let Some(ui) = program.window(self.window) {
-            ui.update_view(self.editor, |editor| {
-                let set = editor.set_text(&text.text);
-                editor.saved(editor.version());
-                set
-            })?;
+            // With its line ends, and as a step that can be undone. What is in sight stays.
+            let shared = ui.view(self.editor)?.shared();
+            shared.turn_into(&text.text, None);
+            shared.saved(shared.version());
         }
         if let Some(recovery) = &self.recovery {
             recovery.clear();
@@ -300,7 +296,7 @@ fn open(program: &mut Program<Message>, start: Start) -> Result<Notes, Failure> 
         ui.focus(editor)?;
         if let Some(kept) = &kept {
             // Over what is in the file, so that undoing leads back to that.
-            ui.update_view(editor, |editor| editor.replace(0..usize::MAX, &kept.text))?;
+            ui.view(editor)?.shared().turn_into(&kept.text, None);
             ui.set_text(status, "This was not saved when the program stopped")?;
         }
         Ok((editor, status))
@@ -326,7 +322,13 @@ fn open(program: &mut Program<Message>, start: Start) -> Result<Notes, Failure> 
         recovery,
         _watch: watch,
     };
-    debug_assert!(!is_recovered || notes.is_changed(program)?, "what was recovered is unsaved");
+    // What was kept may have come into the file all the same.
+    if is_recovered
+        && !notes.is_changed(program)?
+        && let Some(recovery) = &notes.recovery
+    {
+        recovery.clear();
+    }
     Ok(notes)
 }
 
