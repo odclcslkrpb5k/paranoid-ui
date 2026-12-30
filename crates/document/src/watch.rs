@@ -435,28 +435,47 @@ impl Watcher {
 mod tests {
     use super::*;
 
-    /// The watch waits for a save of ours to end, and reads just when somebody has emptied the file to fill it again.
+    /// It is looked at just when somebody has emptied it to fill it again. Step by step, as no clock would hit that moment each time.
     #[test]
     fn a_file_that_is_empty_for_a_moment_is_not_told() {
         let path = std::env::temp_dir().join(format!("paranoid-empty-{}", std::process::id()));
         std::fs::write(&path, "text").unwrap();
         let (document, _) = Document::open(&path, 100).unwrap();
-        let (sender, news) = std::sync::mpsc::channel();
-        let _watch = document.watch(move |new| drop(sender.send(new))).unwrap();
-        thread::sleep(SETTLE);
-        let held = document.known();
-        std::fs::write(&path, "text").unwrap();
-        // By now it wants to read.
-        thread::sleep(SETTLE * 2);
+        let events = inotify::init(CreateFlags::CLOEXEC | CreateFlags::NONBLOCK).unwrap();
+        let folders = Folders { events, uses: Mutex::default() };
+        let (sender, news) = channel();
+        let mut watched = Watched {
+            number: 1,
+            document: document.clone(),
+            tell: Box::new(move |new| drop(sender.send(new))),
+            places: Vec::new(),
+            due: None,
+            retry: RETRY,
+        };
+        let mut look = |what| {
+            watched.after(Instant::now(), Duration::ZERO, what);
+            assert!(watched.work(&folders));
+            watched.due.map(|due| due.what)
+        };
         std::fs::write(&path, "").unwrap();
-        drop(held);
-        thread::sleep(CONFIRM / 4);
+        assert_eq!(look(What::Look), Some(What::Confirm));
+        assert!(news.try_recv().is_err());
         std::fs::write(&path, "text").unwrap();
-        assert!(news.recv_timeout(CONFIRM * 3).is_err());
+        assert_eq!(look(What::Confirm), None);
+        assert!(news.try_recv().is_err());
         // One that stays empty is told.
         std::fs::write(&path, "").unwrap();
-        let new = news.recv_timeout(Duration::from_secs(20));
-        assert!(matches!(new, Ok(News::Changed(text)) if text.text.is_empty()));
+        assert_eq!(look(What::Look), Some(What::Confirm));
+        assert_eq!(look(What::Confirm), None);
+        assert!(matches!(news.try_recv(), Ok(News::Changed(text)) if text.text.is_empty()));
+        // While this program saves, it looks again a little later.
+        std::fs::write(&path, "new").unwrap();
+        let held = document.known();
+        assert_eq!(look(What::Look), Some(What::Look));
+        assert!(news.try_recv().is_err());
+        drop(held);
+        assert_eq!(look(What::Look), None);
+        assert!(matches!(news.try_recv(), Ok(News::Changed(text)) if text.text == "new"));
         std::fs::remove_file(&path).unwrap();
     }
 
