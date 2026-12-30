@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# Keeps names that the owner holds private out of this public repository. Which they are only the owner's
+# own tool, agora, knows. Where that is not installed this does nothing.
+set -euo pipefail
+
+guard="${AGORA_DATA:-$HOME/.local/share/agora}/guard-agora"
+if [[ -x "$guard" ]]; then
+  exec "$guard" guard check "$@"
+fi

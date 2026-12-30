@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# The same as pre-commit, for the message, which is in the file that git names.
+set -euo pipefail
+
+exec "${BASH_SOURCE[0]%/*}/pre-commit" --message "$1"
