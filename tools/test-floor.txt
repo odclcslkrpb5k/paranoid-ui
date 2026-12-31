@@ -49,7 +49,7 @@ paranoid-ui::buttons 9
 paranoid-ui::chart 7
 paranoid-ui::choices 21
 paranoid-ui::drag 10
-paranoid-ui::editor 50
+paranoid-ui::editor 52
 paranoid-ui::forms 18
 paranoid-ui::given 2
 paranoid-ui::hotkey 4

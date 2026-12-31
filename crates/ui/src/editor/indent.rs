@@ -115,7 +115,8 @@ impl<M: 'static> Editor<M> {
         }
         let before = self.before();
         self.change_places(swaps);
-        self.changed(cx, &before, text)
+        // The start of a long line is not where its caret is.
+        self.changed(cx, &before, text).redraw()
     }
 
     /// What Tab types at the caret. `last` is the line of the one before it in the text, how far that has moved what is after it, and where it ended.

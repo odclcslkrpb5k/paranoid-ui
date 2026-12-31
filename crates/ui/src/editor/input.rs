@@ -26,6 +26,8 @@ pub(super) struct Before {
     position: (i64, i64),
     size: (usize, i64),
     lines: usize,
+    /// The number of the text.
+    number: u64,
     /// Where the caret is seen, and the piece that it is in.
     place: Option<(Rect, Rect)>,
     is_long: (bool, bool),
@@ -138,6 +140,7 @@ impl<M: 'static> Editor<M> {
             position: (self.position, self.aside),
             size: (self.text.len(), self.heights.all()),
             lines: self.text.lines(),
+            number: self.known,
             place: self.caret_rect(self.caret).zip(Some(self.piece_rect(self.caret.byte))),
             is_long: (is_long(self.scroll()), is_long(self.scroll_aside())),
             others: self.others.clone(),
@@ -172,7 +175,7 @@ impl<M: 'static> Editor<M> {
                     && now.selection.is_empty() =>
             {
                 // A letter typed, or the caret moved: the pieces that it is in, and was in.
-                let is_same = now.size.0 == before.size.0;
+                let is_same = now.number == before.number;
                 let of = |(caret, piece): (Rect, Rect)| if is_same { caret } else { piece };
                 response.redraw_only(of(from)).redraw_only(of(to))
             }
@@ -426,14 +429,15 @@ impl<M: 'static> Editor<M> {
             'v' if can_change => Response::none().paste(Want::text()),
             'z' if can_change && !held.shift => {
                 if self.turn_back() {
-                    self.changed(cx, &before, text)
+                    // It may have been anywhere, and not at the caret.
+                    self.changed(cx, &before, text).redraw()
                 } else {
                     Response::none()
                 }
             }
             'z' | 'y' if can_change => {
                 if self.turn_forward() {
-                    self.changed(cx, &before, text)
+                    self.changed(cx, &before, text).redraw()
                 } else {
                     Response::none()
                 }

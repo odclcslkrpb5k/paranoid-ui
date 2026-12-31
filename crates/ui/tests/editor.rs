@@ -1910,3 +1910,55 @@ fn what_is_too_much_for_many_is_not_put_together() {
     desk.held(Key::Char('c'), CTRL);
     assert_eq!(desk.clipboard(Selection::Clipboard).0, [long]);
 }
+
+#[test]
+fn what_is_done_elsewhere_than_at_the_caret_is_drawn() {
+    // As many lines as before, all of them others, and the caret is moved in between.
+    let mut desk = Desk::with("a\n\na");
+    desk.change(|editor| editor.select(0..4));
+    desk.paste("x\ny\nz");
+    desk.held(Key::Char('z'), CTRL);
+    desk.key(Key::Right);
+    desk.paint();
+    desk.held(Key::Char('z'), BOTH);
+    let parts = desk.paint();
+    assert!(parts == desk.picture(), "all of what was done again");
+    // The same length, and another letter.
+    let mut desk = Desk::with("a");
+    desk.change(|editor| editor.select(0..1));
+    desk.paste("x");
+    desk.held(Key::Char('z'), CTRL);
+    desk.key(Key::Left);
+    desk.paint();
+    desk.held(Key::Char('z'), BOTH);
+    let parts = desk.paint();
+    assert!(parts == desk.picture(), "another letter in the place of one");
+    // The start of a line of several pieces, seen above the caret.
+    let long = ["    ", &"word ".repeat(2000)].concat();
+    let editor = Editor::new().with_text(&long).without_wrapping();
+    let mut desk = Desk::new(editor.indents_with(spaces(4)));
+    desk.change(|editor| editor.select(8210..8210));
+    // The first key also shows where the keyboard is, and draws all for that.
+    desk.key(Key::Left);
+    desk.paint();
+    desk.held(Key::Tab, SHIFT);
+    let parts = desk.paint();
+    assert!(parts == desk.picture(), "a line taken out");
+}
+
+#[test]
+fn all_that_is_found_can_have_a_caret() {
+    let mut desk = many_of("one two\nOne, once");
+    assert_eq!(desk.view().found_all(), []);
+    desk.change(|editor| editor.look_for(Some(Find::new("one"))));
+    let all = desk.view().found_all();
+    assert_eq!(all, [0..3, 8..11]);
+    let all: Vec<_> =
+        all.into_iter().map(|range| Selected { anchor: range.start, caret: range.end }).collect();
+    desk.change(|editor| editor.select_many(&all));
+    assert_eq!(marked_all(&desk), "[one] two\n[One], once");
+    let many = "a ".repeat(Notes::MOST_COUNTED + 5);
+    desk.change(|editor| editor.set_text(&many));
+    desk.change(|editor| editor.look_for(Some(Find::new("a"))));
+    assert_eq!(desk.view().found_all().len(), Notes::MOST_COUNTED);
+}

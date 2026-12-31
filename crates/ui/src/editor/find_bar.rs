@@ -212,6 +212,19 @@ impl<M> Editor<M> {
         (at, count)
     }
 
+    /// The bytes of all that are found, in the order of the text, up to `MOST_COUNTED`. For a caret at each: `select_many`.
+    #[must_use]
+    pub fn found_all(&self) -> Vec<std::ops::Range<usize>> {
+        let mut all = Vec::new();
+        if let Some(find) = &self.find {
+            self.text.find_all(find, |range| {
+                all.push(range);
+                all.len() < Self::MOST_COUNTED
+            });
+        }
+        all
+    }
+
     /// Selects the next that is found after what is selected, or the one before. After the last comes the first. A beep if
     /// there is none.
     pub fn find_next(&mut self, is_forward: bool) -> Response<M> {

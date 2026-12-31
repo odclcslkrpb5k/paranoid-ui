@@ -133,7 +133,7 @@ ui.update_view(editor, |editor| editor.set_block(&copy, Some(block)))?;   // `No
 are, and what to put in its place. Give its messages to `bar.act(ui, editor, what)`. The application has the shortcuts: `bar.open` for
 Ctrl+F, which looks for what is selected, and `bar.close` for Escape. What was found is lit wherever it is in sight.
 
-Without the bar: `look_for`, `find_next`, `replace_found`, `replace_all` and `found`.
+Without the bar: `look_for`, `find_next`, `replace_found`, `replace_all`, `found`, and `found_all` with the places of all, for a caret at each.
 
 - **A match is in one line.** After the last comes the first.
 - **An `e` is not found in one with an accent on it,** and no half of any other character.
