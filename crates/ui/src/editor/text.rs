@@ -57,6 +57,13 @@ pub(super) struct Piece {
     tail: usize,
 }
 
+impl Piece {
+    /// By which it is known among those that there are.
+    pub(super) fn key(&self) -> *const () {
+        Arc::as_ptr(&self.text).cast()
+    }
+}
+
 impl Counted for Piece {
     fn bytes(&self) -> usize {
         self.text.len().saturating_add(self.ends.into())
@@ -97,6 +104,23 @@ impl<T> Run<T> {
     /// Whether it is the very same, and not only one that says the same.
     pub(super) fn is(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.parts, &other.parts)
+    }
+
+    /// By which it is known among those that there are.
+    pub(super) fn key(&self) -> *const () {
+        Arc::as_ptr(&self.parts).cast()
+    }
+}
+
+impl Block {
+    fn ends_a_line(&self) -> bool {
+        self.parts.last().is_none_or(|piece| piece.ends)
+    }
+}
+
+impl Chunk {
+    fn ends_a_line(&self) -> bool {
+        self.parts.last().is_none_or(Block::ends_a_line)
     }
 }
 
@@ -271,6 +295,61 @@ impl Text {
         }
         let new = pieces(&text, ends);
         self.splice(from, to, new);
+    }
+
+    /// Puts texts in the place of several parts, which are in order and none over another, between two characters each. All in one pass over the blocks.
+    pub(super) fn replace_all(&mut self, edits: &[(Range<usize>, &str)]) {
+        if let [(bytes, new)] = edits {
+            return self.replace(bytes.clone(), new);
+        }
+        let last = self.chunks().last().map(Run::key);
+        let mut edits = edits.iter().peekable();
+        let (mut chunks, mut later) = (Vec::new(), Vec::new());
+        // How many bytes there are more now, before the place that it is at, as two numbers.
+        let (mut gone, mut come) = (0_usize, 0_usize);
+        let (mut start, mut is_after_end) = (0_usize, true);
+        for chunk in self.all.parts.iter() {
+            let end = start.saturating_add(chunk.bytes);
+            let is_last_chunk = Some(chunk.key()) == last;
+            if edits.peek().is_none_or(|edit| edit.0.start >= end && !is_last_chunk) {
+                is_after_end = chunk.ends_a_line();
+                chunks.push(chunk.clone());
+                start = end;
+                continue;
+            }
+            let mut blocks = Vec::new();
+            for (number, block) in (1_usize..).zip(chunk.parts.iter()) {
+                let end = start.saturating_add(block.bytes);
+                // It may have no byte, after a line that ends the one before.
+                let is_last = is_last_chunk && number == chunk.parts.len();
+                // Long lines have seams, which `replace` knows how to deal with. Only the last piece of all may end no line.
+                let is_simple =
+                    is_after_end && block.lines.saturating_add(is_last.into()) >= block.parts.len();
+                let mut own = Vec::new();
+                while let Some((bytes, new)) = edits.next_if(|edit| edit.0.start < end || is_last) {
+                    if is_simple && (bytes.end < end || is_last) {
+                        own.push((bytes.clone(), *new));
+                        gone = gone.saturating_add(bytes.len());
+                        come = come.saturating_add(new.len());
+                    } else {
+                        let now = |byte: usize| byte.saturating_sub(gone).saturating_add(come);
+                        later.push((now(bytes.start)..now(bytes.end), *new));
+                    }
+                }
+                if own.is_empty() {
+                    blocks.push(block.clone());
+                } else {
+                    blocks.extend(grouped(changed(&block.parts, start, &own)));
+                }
+                is_after_end = block.ends_a_line();
+                start = end;
+            }
+            chunks.extend(grouped(blocks));
+        }
+        self.all = Run::new(chunks);
+        for (bytes, new) in later.into_iter().rev() {
+            self.replace(bytes, new);
+        }
     }
 
     /// Puts pieces in the place of those from one to another, both of which go.
@@ -495,6 +574,48 @@ fn pieces(text: &str, ends: bool) -> Vec<Piece> {
     pieces
 }
 
+/// The pieces of a block, the first of which starts at a byte, with other texts in the place of some of its bytes. Each piece ends a line, or is the last of all.
+fn changed(old: &[Piece], start: usize, edits: &[(Range<usize>, &str)]) -> Vec<Piece> {
+    let mut all = Vec::with_capacity(old.len());
+    let mut edits = edits.iter().peekable();
+    let mut old = old.iter().peekable();
+    let mut start = start;
+    while let Some(first) = old.next() {
+        let mut piece = first;
+        let mut end = start.saturating_add(piece.bytes());
+        let is_here =
+            |edit: &&(Range<usize>, &str), end: usize, is_last: bool| edit.0.start < end || is_last;
+        let is_last = old.peek().is_none();
+        if edits.peek().is_none_or(|edit| !is_here(edit, end, is_last)) {
+            all.push(piece.clone());
+            start = end;
+            continue;
+        }
+        let (mut text, mut from) = (String::with_capacity(piece.bytes()), 0_usize);
+        loop {
+            let is_last = old.peek().is_none();
+            let Some((bytes, new)) = edits.next_if(|edit| is_here(edit, end, is_last)) else {
+                break;
+            };
+            let to = bytes.start.saturating_sub(start);
+            text.push_str(piece.text.get(from..to).unwrap_or_default());
+            text.push_str(new);
+            // To the piece that it ends in, which is another if the end of a line goes.
+            while bytes.end >= end
+                && let Some(next) = old.next()
+            {
+                (start, piece) = (end, next);
+                end = start.saturating_add(piece.bytes());
+            }
+            from = bytes.end.saturating_sub(start);
+        }
+        text.push_str(piece.text.get(from..).unwrap_or_default());
+        all.extend(pieces(&text, piece.ends));
+        start = end;
+    }
+    all
+}
+
 /// Puts parts together, no more than there may be.
 fn grouped<T: Counted>(parts: Vec<T>) -> Vec<Run<T>> {
     if parts.len() <= MOST {
@@ -618,6 +739,37 @@ pub(super) mod tests {
     }
 
     proptest! {
+        /// Many places at once, as one after the other.
+        #[test]
+        fn all_at_once_is_as_good_as_one_by_one(
+            words in prop::collection::vec("[a-c \u{e9}]{0,9}|\n", 1..9),
+            times in 1..4000_usize,
+            places in prop::collection::vec((any::<prop::sample::Index>(), 0..300_usize), 0..60),
+            new in prop::collection::vec("([ab\u{e9}\u{301}]|\n){0,4}", 60),
+            long in any::<bool>(),
+        ) {
+            let start = [words.concat().as_str(), if long { "" } else { "\n" }].concat().repeat(times);
+            let mut model = start.clone();
+            let mut text = Text::new(&start);
+            let mut places: Vec<_> = places.iter().map(|(at, length)| {
+                let from = start.floor_char_boundary(at.index(start.len().saturating_add(1)));
+                from..start.floor_char_boundary(from.saturating_add(*length).min(start.len()))
+            }).collect();
+            places.sort_by_key(|bytes| (bytes.start, bytes.end));
+            let mut last = 0;
+            places.retain(|bytes| {
+                let is_free = bytes.start >= last;
+                last = if is_free { bytes.end } else { last };
+                is_free
+            });
+            let edits: Vec<_> = places.into_iter().zip(new.iter().map(String::as_str)).collect();
+            for (bytes, new) in edits.iter().rev() {
+                model.replace_range(bytes.clone(), new);
+            }
+            text.replace_all(&edits);
+            check(&text, &model);
+        }
+
         /// In lines of many pieces and blocks, and between others.
         #[test]
         fn a_column_is_what_one_would_count(

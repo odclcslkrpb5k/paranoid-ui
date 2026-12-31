@@ -1,6 +1,6 @@
 //! How high the pieces of a text are in one view of it: as they were laid out, or as is guessed until then.
 
-use std::sync::Arc;
+use std::collections::HashMap;
 
 use super::text::{At, Block, Chunk, Piece, Text};
 
@@ -71,6 +71,16 @@ pub(super) struct Heights {
     guess: Guess,
     chunks: Vec<Taller>,
     all: i64,
+    /// Room for something that is no part of the text, before what, and how high.
+    gap: Option<(Before, i64)>,
+}
+
+/// What something is before that is between two lines.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Before {
+    Piece(At),
+    /// After the last.
+    End,
 }
 
 /// How many of two lists are the same at the start, and of what is left at the end.
@@ -91,7 +101,8 @@ impl Heights {
         let chunk = |chunk: &Chunk| {
             Taller::new(chunk.parts().iter().map(|block| Tall::guessed(block, guess)).collect())
         };
-        let mut new = Self { guess, chunks: text.chunks().iter().map(chunk).collect(), all: 0 };
+        let chunks = text.chunks().iter().map(chunk).collect();
+        let mut new = Self { guess, chunks, all: 0, gap: None };
         new.count();
         new
     }
@@ -100,8 +111,28 @@ impl Heights {
         self.all = total(self.chunks.iter().map(|chunk| chunk.height));
     }
 
-    pub(super) const fn all(&self) -> i64 {
-        self.all
+    pub(super) fn all(&self) -> i64 {
+        self.all.saturating_add(self.gap.map_or(0, |(_, height)| height))
+    }
+
+    pub(super) const fn set_gap(&mut self, gap: Option<(Before, i64)>) {
+        self.gap = gap;
+    }
+
+    /// How far down the gap is.
+    pub(super) fn gap_top(&self, text: &Text) -> i64 {
+        match self.gap {
+            Some((Before::Piece(at), _)) => self.own_top(text, at),
+            Some((Before::End, _)) | None => self.all,
+        }
+    }
+
+    /// How much of a gap is right before a piece.
+    pub(super) fn gap_before(&self, at: At) -> i64 {
+        match self.gap {
+            Some((Before::Piece(before), height)) if before == at => height,
+            Some(_) | None => 0,
+        }
     }
 
     fn block(&self, at: At) -> Option<&Tall> {
@@ -125,6 +156,15 @@ impl Heights {
 
     /// How far down the top of a piece is.
     pub(super) fn top(&self, text: &Text, at: At) -> i64 {
+        let gap = match self.gap {
+            Some((Before::Piece(before), height)) if before <= at => height,
+            Some(_) | None => 0,
+        };
+        self.own_top(text, at).saturating_add(gap)
+    }
+
+    /// The same without the gap.
+    fn own_top(&self, text: &Text, at: At) -> i64 {
         let chunks = self.chunks.iter().take(at.chunk).map(|chunk| chunk.height);
         let own = self.chunks.get(at.chunk).into_iter();
         let blocks = own.flat_map(|chunk| chunk.blocks.iter().take(at.block)).map(|b| b.height);
@@ -132,8 +172,22 @@ impl Heights {
         total(chunks.chain(blocks).chain(pieces))
     }
 
-    /// The piece that is so far down, or the last.
+    /// The piece that is so far down, or the last. In a gap it is the one after it.
     pub(super) fn find_down(&self, text: &Text, y: i64) -> At {
+        match self.gap {
+            Some((Before::Piece(at), height)) => {
+                let top = self.own_top(text, at);
+                if y < top {
+                    self.own_down(text, y)
+                } else {
+                    self.own_down(text, y.saturating_sub(height).max(top))
+                }
+            }
+            Some((Before::End, _)) | None => self.own_down(text, y),
+        }
+    }
+
+    fn own_down(&self, text: &Text, y: i64) -> At {
         fn down(heights: impl ExactSizeIterator<Item = i64>, top: &mut i64, y: i64) -> usize {
             let last = heights.len().saturating_sub(1);
             for (number, height) in heights.enumerate().take(last) {
@@ -173,8 +227,7 @@ impl Heights {
         }
     }
 
-    /// Goes over to another text that was made from the one they are of. What is in both keeps its height, but for pieces between the
-    /// first change and the last.
+    /// Goes over to another text that was made from the one they are of. What is in both keeps its height.
     pub(super) fn follow(&mut self, old: &Text, new: &Text) {
         let same = shared(old.chunks(), new.chunks(), Chunk::is);
         let old_chunks = between(old.chunks(), same);
@@ -204,42 +257,34 @@ impl Heights {
         self.count();
     }
 
-    /// Blocks that are not in both, piece by piece.
+    /// Blocks between the first that is another and the last. Those that are in both keep their heights, and so do the pieces of the others that are.
     fn between_blocks(&self, (old, tall): (&[&Block], &[Tall]), new: &[&Block]) -> Vec<Tall> {
-        let known = old.iter().zip(tall).flat_map(|(block, tall)| {
-            let height = |(number, piece)| (piece, tall.piece(number, piece, self.guess));
-            block.parts().iter().enumerate().map(height)
-        });
-        let known: Vec<(&Piece, i32)> = known.collect();
-        let was_seen = tall.iter().any(|tall| tall.pieces.is_some());
-        let pieces: Vec<&Piece> = new.iter().flat_map(|block| block.parts()).collect();
-        let is_same = |old: &(&Piece, i32), new: &&Piece| Arc::ptr_eq(&old.0.text, &new.text);
-        let (start, end) = shared(&known, &pieces, is_same);
-        let last = pieces.len().saturating_sub(end);
-        let mut number = 0_usize;
-        let block = |block: &&Block| {
-            let from = number;
-            number = number.saturating_add(block.parts().len());
-            if !was_seen || from >= start && number <= last {
+        let mut blocks: HashMap<_, _> =
+            old.iter().map(|block| block.key()).zip(old.iter().zip(tall)).collect();
+        let same: Vec<Option<&Tall>> =
+            new.iter().map(|block| Some(blocks.remove(&block.key())?.1)).collect();
+        let mut pieces = HashMap::new();
+        for (block, tall) in blocks.into_values() {
+            let heights = tall.pieces.iter().flat_map(|pieces| pieces.iter());
+            pieces.extend(block.parts().iter().map(Piece::key).zip(heights));
+        }
+        let of = |(block, same): (&&Block, Option<&Tall>)| {
+            if let Some(same) = same {
+                return same.clone();
+            }
+            let parts = block.parts();
+            if pieces.is_empty() || !parts.iter().any(|piece| pieces.contains_key(&piece.key())) {
                 return Tall::guessed(block, self.guess);
             }
-            let height = |(number, piece): (usize, &Piece)| {
-                // From the end of both, what is the same there is at the same place.
-                let from_end = pieces.len().saturating_sub(number);
-                let old = if number < start {
-                    known.get(number)
-                } else if number >= last {
-                    known.get(known.len().saturating_sub(from_end))
-                } else {
-                    None
-                };
-                old.map_or_else(|| self.guess.height(piece), |(_, height)| *height)
+            let height = |piece: &Piece| {
+                let known = pieces.get(&piece.key());
+                known.map_or_else(|| self.guess.height(piece), |height| **height)
             };
-            let heights: Box<[i32]> = (from..).zip(block.parts()).map(height).collect();
+            let heights: Box<[i32]> = parts.iter().map(height).collect();
             let height = total(heights.iter().copied().map(i64::from));
             Tall { height, pieces: Some(heights) }
         };
-        new.iter().map(block).collect()
+        new.iter().zip(same).map(of).collect()
     }
 }
 
@@ -262,6 +307,29 @@ mod tests {
         }
         assert_eq!(heights.all(), top);
         all
+    }
+
+    #[test]
+    fn a_gap_moves_what_is_after_it() {
+        let text = Text::new(&"one line\n".repeat(300));
+        let mut heights = Heights::new(&text, GUESS);
+        let line = i64::from(heights.height(&text, At::default()));
+        let (all, at) = (heights.all(), |line: usize| text.find(text.line_start(line)).at);
+        heights.set_gap(Some((Before::Piece(at(200)), 55)));
+        assert_eq!((heights.all(), heights.gap_top(&text)), (all + 55, 200 * line));
+        assert_eq!(heights.top(&text, at(199)), 199 * line);
+        assert_eq!(heights.top(&text, at(200)), 200 * line + 55);
+        assert_eq!((heights.gap_before(at(200)), heights.gap_before(at(199))), (55, 0));
+        // In the gap it is the piece after it.
+        let top = 200 * line;
+        for (y, number) in
+            [(-1, 199), (0, 200), (54, 200), (55, 200), (54 + line, 200), (55 + line, 201)]
+        {
+            assert_eq!(heights.find_down(&text, top + y), at(number), "{y}");
+        }
+        heights.set_gap(Some((Before::End, 55)));
+        assert_eq!((heights.gap_top(&text), heights.top(&text, at(299))), (all, 299 * line));
+        assert_eq!(heights.find_down(&text, all + 9), text.find(usize::MAX).at);
     }
 
     proptest! {

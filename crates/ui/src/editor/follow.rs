@@ -48,22 +48,88 @@ pub(super) struct Shift {
 }
 
 impl Shift {
-    /// The bytes that were replaced, and how many there are now.
-    pub(super) fn place(&self) -> (Range<usize>, usize) {
-        (self.bytes.clone(), self.length)
+    pub(super) fn add_to(&self, moves: &mut Moves) {
+        moves.add(self.bytes.clone(), self.length);
+    }
+}
+
+/// One of several changes that were made at once, with how many bytes went and came before it.
+#[derive(Clone, Debug)]
+struct Move {
+    bytes: Range<usize>,
+    length: usize,
+    gone: usize,
+    come: usize,
+}
+
+/// Changes, for asking where many places are after them. Those that were made at once, from the last place to the first, are gone through at once.
+#[derive(Clone, Debug, Default)]
+pub(super) struct Moves {
+    done: Vec<Vec<Move>>,
+    /// From the last place to the first.
+    now: Vec<Move>,
+}
+
+impl Moves {
+    pub(super) fn add(&mut self, bytes: Range<usize>, length: usize) {
+        if self.now.last().is_some_and(|last| bytes.end > last.bytes.start) {
+            self.close();
+        }
+        self.now.push(Move { bytes, length, gone: 0, come: 0 });
     }
 
-    /// Where a place of the text before is in the text after.
-    pub(super) fn moves(&self, byte: usize) -> usize {
-        if byte <= self.bytes.start {
-            byte
-        } else if byte >= self.bytes.end {
-            byte.saturating_sub(self.bytes.len()).saturating_add(self.length)
-        } else {
-            // It was in what is another now: as far from the start of that, or at its end.
-            let own = byte.saturating_sub(self.bytes.start).min(self.length);
-            self.bytes.start.saturating_add(own)
+    fn close(&mut self) {
+        let mut all = std::mem::take(&mut self.now);
+        all.reverse();
+        let (mut gone, mut come) = (0_usize, 0_usize);
+        for one in &mut all {
+            (one.gone, one.come) = (gone, come);
+            gone = gone.saturating_add(one.bytes.len());
+            come = come.saturating_add(one.length);
         }
+        self.done.push(all);
+    }
+
+    /// All of them.
+    pub(super) fn ready(mut self) -> Self {
+        if !self.now.is_empty() {
+            self.close();
+        }
+        self
+    }
+
+    /// The only one there is.
+    pub(super) fn single(&self) -> Option<&Range<usize>> {
+        let ([all], []) = (self.done.as_slice(), self.now.as_slice()) else {
+            return None;
+        };
+        if let [one] = all.as_slice() { Some(&one.bytes) } else { None }
+    }
+
+    pub(super) const fn is_empty(&self) -> bool {
+        self.done.is_empty()
+    }
+
+    /// Where a place is after them. One in what is another now is as far from the start of that, or at its end. What came right there is after it, or
+    /// before it if `is_pushed`.
+    pub(super) fn of(&self, byte: usize, is_pushed: bool) -> usize {
+        self.done.iter().fold(byte, |byte, all| {
+            let is_before = |one: &Move| {
+                one.bytes.start < byte
+                    || is_pushed && one.bytes.start == byte && one.bytes.is_empty()
+            };
+            let after = all.partition_point(is_before);
+            let Some(last) = after.checked_sub(1).and_then(|last| all.get(last)) else {
+                return byte;
+            };
+            let end = if byte >= last.bytes.end {
+                byte.saturating_sub(last.bytes.len()).saturating_add(last.length)
+            } else {
+                let own = byte.saturating_sub(last.bytes.start).min(last.length);
+                last.bytes.start.saturating_add(own)
+            };
+            end.saturating_sub(last.gone).saturating_add(last.come)
+        })
     }
 }
 

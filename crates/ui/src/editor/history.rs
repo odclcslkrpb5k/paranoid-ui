@@ -37,15 +37,18 @@ impl Swap {
     }
 }
 
+/// What several carets have selected: from where, and to where each is. The last is the one that was made last.
+pub(super) type Places = Vec<(usize, usize)>;
+
 /// What is taken back at once.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct Step {
     /// In the order of the text, none of them over another.
     pub(super) swaps: Vec<Swap>,
-    /// What was selected before: from where, and to where the caret was. Nothing if nobody did it with a caret.
-    pub(super) before: Option<(usize, usize)>,
+    /// What was selected before. Nothing if nobody did it with a caret.
+    pub(super) before: Option<Places>,
     /// The same afterwards, if the caret does not go to the end of its first place.
-    pub(super) after: Option<(usize, usize)>,
+    pub(super) after: Option<Places>,
     /// How lines ended before it, and after, if that is another.
     pub(super) ends: Option<(LineEnds, LineEnds)>,
     /// What the application calls it.
@@ -55,13 +58,17 @@ pub(super) struct Step {
 impl Step {
     fn bytes(&self) -> usize {
         let bytes = |swap: &Swap| swap.removed.len().saturating_add(swap.inserted.len());
-        self.swaps.iter().map(bytes).fold(0, usize::saturating_add)
+        let places = self.before.iter().chain(&self.after).map(Vec::len);
+        // Of many the places themselves are most of it.
+        let places = places.fold(self.swaps.len(), usize::saturating_add).saturating_sub(3);
+        let places = places.saturating_mul(size_of::<Swap>());
+        self.swaps.iter().map(bytes).fold(places, usize::saturating_add)
     }
 
-    /// What it does, one after the other: from the last place to the first, so that none moves those that are still to come.
-    pub(super) fn forward(&self) -> impl Iterator<Item = (Range<usize>, &str)> {
+    /// What it does, in the order of the text, with the places as they are before it.
+    pub(super) fn forward(&self) -> Vec<(Range<usize>, &str)> {
         let one = |swap: &Swap| swap.at..swap.at.saturating_add(swap.removed.len());
-        self.swaps.iter().rev().map(move |swap| (one(swap), swap.inserted.as_str()))
+        self.swaps.iter().map(|swap| (one(swap), swap.inserted.as_str())).collect()
     }
 
     /// The same for taking it back.
@@ -74,9 +81,7 @@ impl Step {
             inserted = inserted.saturating_add(new.len());
             (start..start.saturating_add(new.len()), old.as_str())
         };
-        let mut all: Vec<_> = self.swaps.iter().map(one).collect();
-        all.reverse();
-        all
+        self.swaps.iter().map(one).collect()
     }
 
     /// The end of what the first of its places has now, for the caret.
@@ -84,34 +89,45 @@ impl Step {
         self.swaps.first().map_or(0, Swap::end)
     }
 
-    /// Makes another part of this one, if it goes on where this stopped and begins no new word.
+    /// Makes another part of this one, if it goes on where this stopped and begins no new word: at each of its places.
     fn takes(&mut self, next: &Self, kind: Kind) -> bool {
-        let ([own], [next]) = (self.swaps.as_mut_slice(), next.swaps.as_slice()) else {
+        if self.swaps.len() != next.swaps.len() || kind == Kind::Other {
             return false;
-        };
-        match kind {
-            Kind::Typed if next.removed.is_empty() && own.end() == next.at => {
-                let was_space = own.inserted.ends_with(char::is_whitespace);
-                let is_space = next.inserted.starts_with(char::is_whitespace);
-                let is_new = was_space && !is_space || next.inserted.contains('\n');
-                if !is_new {
-                    own.inserted.push_str(&next.inserted);
-                }
-                !is_new
-            }
-            Kind::Erased if next.inserted.is_empty() && own.inserted.is_empty() => {
-                if next.at.saturating_add(next.removed.len()) == own.at {
-                    own.removed.insert_str(0, &next.removed);
-                    own.at = next.at;
-                } else if next.at == own.at {
-                    own.removed.push_str(&next.removed);
-                } else {
-                    return false;
-                }
-                true
-            }
-            Kind::Typed | Kind::Erased | Kind::Other => false,
         }
+        let (mut gone, mut come) = (0_usize, 0_usize);
+        let mut goes_on = |(own, next): (&Swap, &Swap)| {
+            let start = own.at.saturating_sub(gone).saturating_add(come);
+            gone = gone.saturating_add(own.removed.len());
+            come = come.saturating_add(own.inserted.len());
+            if kind == Kind::Erased {
+                let is_right_before = next.at.saturating_add(next.removed.len()) == start;
+                let is_erased = next.inserted.is_empty() && own.inserted.is_empty();
+                return is_erased && (is_right_before || next.at == start);
+            }
+            let was_space = own.inserted.ends_with(char::is_whitespace);
+            let is_space = next.inserted.starts_with(char::is_whitespace);
+            let is_new = was_space && !is_space || next.inserted.contains('\n');
+            let is_after = start.saturating_add(own.inserted.len()) == next.at;
+            next.removed.is_empty() && is_after && !is_new
+        };
+        if self.swaps.is_empty() || !self.swaps.iter().zip(&next.swaps).all(&mut goes_on) {
+            return false;
+        }
+        let (mut gone, mut come) = (0_usize, 0_usize);
+        for (own, next) in self.swaps.iter_mut().zip(&next.swaps) {
+            let start = own.at.saturating_sub(gone).saturating_add(come);
+            gone = gone.saturating_add(own.removed.len());
+            come = come.saturating_add(own.inserted.len());
+            own.inserted.push_str(&next.inserted);
+            if next.at < start {
+                own.removed.insert_str(0, &next.removed);
+                own.at = own.at.saturating_sub(next.removed.len());
+            } else {
+                own.removed.push_str(&next.removed);
+            }
+        }
+        self.after.clone_from(&next.after);
+        true
     }
 }
 
@@ -160,16 +176,18 @@ impl History {
         let from = self.now;
         let to = self.next();
         self.now = to;
-        self.bytes = self.bytes.saturating_add(step.bytes());
         let is_open = self.open == Some(kind);
         self.open = Some(kind).filter(|&kind| kind != Kind::Other);
-        if is_open
-            && let Some(last) = self.done.back_mut()
-            && last.step.takes(&step, kind)
-        {
-            last.to = to;
-            return;
+        if is_open && let Some(last) = self.done.back_mut() {
+            let before = last.step.bytes();
+            if last.step.takes(&step, kind) {
+                let now = last.step.bytes();
+                self.bytes = self.bytes.saturating_sub(before).saturating_add(now);
+                last.to = to;
+                return;
+            }
         }
+        self.bytes = self.bytes.saturating_add(step.bytes());
         self.done.push_back(Done { step, from, to });
         while self.bytes > MOST_BYTES
             && self.done.len() > 1
@@ -240,7 +258,7 @@ mod tests {
 
     fn step(at: usize, removed: &str, inserted: &str) -> Step {
         let swap = Swap { at, removed: removed.into(), inserted: inserted.into() };
-        Step { swaps: vec![swap], before: Some((at, at)), ..Step::default() }
+        Step { swaps: vec![swap], before: Some(vec![(at, at)]), ..Step::default() }
     }
 
     fn new(step: &Step) -> String {
@@ -277,7 +295,10 @@ mod tests {
         for (at, c) in [(2, "c"), (1, "b"), (1, "d"), (1, "e")] {
             history.add(step(at, c, ""), Kind::Erased);
         }
-        assert_eq!(history.undo(), Some(Step { before: Some((2, 2)), ..step(1, "bcde", "") }));
+        assert_eq!(
+            history.undo(),
+            Some(Step { before: Some(vec![(2, 2)]), ..step(1, "bcde", "") })
+        );
         assert!(!history.can_undo());
     }
 

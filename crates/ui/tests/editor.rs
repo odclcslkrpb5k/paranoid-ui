@@ -7,8 +7,8 @@ use paranoid_ui::theme::CLASSIC;
 use paranoid_ui::{
     Canvas, ClipboardAsk, Color, Column, Composed, Edit, Editor, EditorText, Edits, Event, Family,
     Find, FindBar, Finding, FontFiles, Fonts, Got, Id, Indent, Key, LineEnds, LineMark, LinePart,
-    LinePoint, Mark, Modifiers, MouseButton, Point, Rect, Response, Selection, Size, TextSize, Ui,
-    View as _, Written,
+    LinePoint, Mark, Modifiers, MouseButton, Point, Rect, Response, Selected, Selection, Size,
+    TextBlock, TextSize, Ui, View as _, Written,
 };
 use proptest::prelude::*;
 use unicode_segmentation::UnicodeSegmentation;
@@ -33,6 +33,7 @@ enum Message {
     Find(Finding),
     Sight,
     Beside(usize),
+    InBlock(usize),
 }
 use Message::{Changed, Moved, Sight};
 
@@ -892,6 +893,7 @@ enum Act {
     /// How large, whether broken, whether with numbers.
     Look(u16, bool, bool),
     Marks(Vec<(prop::sample::Index, usize, bool)>),
+    Block(prop::sample::Index, usize),
     /// In another window.
     Beside(String, prop::sample::Index),
     /// By another program: two places, with a text in each.
@@ -932,6 +934,7 @@ fn act() -> impl Strategy<Value = Act> {
         3 => Just(Act::Paint),
         1 => (8..30_u16, any::<bool>(), any::<bool>()).prop_map(|(size, wraps, has)| Act::Look(size, wraps, has)),
         1 => prop::collection::vec((any::<prop::sample::Index>(), 0..4_usize, any::<bool>()), 0..6).prop_map(Act::Marks),
+        1 => (any::<prop::sample::Index>(), 0..6_usize).prop_map(|(at, lines)| Act::Block(at, lines)),
         2 => ("([a-c \u{301}]|\n){0,5}", any::<prop::sample::Index>())
             .prop_map(|(text, at)| Act::Beside(text, at)),
         1 => (
@@ -1010,6 +1013,12 @@ proptest! {
                     });
                     let marks = marks.collect();
                     desk.change(|editor| editor.set_marks(&copy, marks));
+                }
+                Act::Block(at, lines) => {
+                    let copy = desk.view().shared().copy();
+                    let line = at.index(copy.lines().saturating_add(1));
+                    let block = TextBlock::new(line, "was here\n".repeat(lines)).button("Back");
+                    desk.change(|editor| editor.set_block(&copy, (lines > 0).then_some(block)));
                 }
                 Act::Beside(text, at) => {
                     let at = at.index(other.view().len().saturating_add(1));
@@ -1427,4 +1436,477 @@ fn a_tab_is_as_wide_as_it_is_said_to_be() {
     let mut desk = Desk::with("\tx");
     desk.change(|editor| editor.set_tab_width(4));
     assert!(desk.page() == page("\tx", 4), "changed while it is shown");
+}
+
+/// Several carets in a plain string, as it should be. The last is the one that was made last.
+#[derive(Clone, Debug, PartialEq)]
+struct Model {
+    text: String,
+    carets: Vec<(usize, usize)>,
+}
+
+#[expect(
+    clippy::arithmetic_side_effects,
+    clippy::indexing_slicing,
+    clippy::string_slice,
+    reason = "a model of a small text of ASCII"
+)]
+impl Model {
+    fn unite(&mut self) {
+        let mut all: Vec<((usize, usize), bool)> =
+            self.carets.iter().rev().enumerate().map(|(n, &caret)| (caret, n == 0)).collect();
+        let bytes = |(a, b): (usize, usize)| (a.min(b), a.max(b));
+        loop {
+            all.sort_by_key(|(caret, _)| bytes(*caret));
+            let over = all.windows(2).position(|two| {
+                let (one, two) = (bytes(two[0].0), bytes(two[1].0));
+                two.0 < one.1 || two.0 == one.1 && (one.0 == one.1 || two.0 == two.1)
+            });
+            let Some(at) = over else { break };
+            let (one, two) = (all[at], all.remove(at + 1));
+            let goes_back = |(anchor, caret): (usize, usize)| caret < anchor;
+            let is_back = match (one.1, two.1) {
+                (true, _) => goes_back(one.0),
+                (_, true) => goes_back(two.0),
+                _ => goes_back(one.0) && goes_back(two.0),
+            };
+            let (start, end) = (bytes(one.0).0, bytes(one.0).1.max(bytes(two.0).1));
+            all[at] = (if is_back { (end, start) } else { (start, end) }, one.1 || two.1);
+        }
+        all.sort_by_key(|(_, is_own)| *is_own);
+        self.carets = all.into_iter().map(|(caret, _)| caret).collect();
+    }
+
+    /// Puts texts in the place of what this says for each caret, in the order of the text.
+    fn change(&mut self, what: impl Fn(&str, (usize, usize), usize) -> (usize, usize, String)) {
+        let mut order: Vec<usize> = (0..self.carets.len()).collect();
+        order.sort_by_key(|&n| self.carets[n].0.min(self.carets[n].1));
+        let mut done: Vec<(usize, usize, String, Vec<usize>)> = Vec::new();
+        for (number, n) in order.into_iter().enumerate() {
+            let (start, end, new) = what(&self.text, self.carets[n], number);
+            match done.last_mut() {
+                Some(last) if start < last.1 => {
+                    last.1 = last.1.max(end);
+                    last.2.push_str(&new);
+                    last.3.push(n);
+                }
+                _ => done.push((start, end, new, vec![n])),
+            }
+        }
+        let (mut text, mut from) = (String::new(), 0);
+        for (start, end, new, who) in done {
+            text.push_str(&self.text[from..start]);
+            text.push_str(&new);
+            for n in who {
+                self.carets[n] = (text.len(), text.len());
+            }
+            from = end;
+        }
+        text.push_str(&self.text[from..]);
+        self.text = text;
+        self.unite();
+    }
+}
+
+#[derive(Clone, Debug)]
+enum Many {
+    Select(Vec<(prop::sample::Index, prop::sample::Index)>),
+    Type(String),
+    Key(Key, bool),
+    Paste(String),
+    Undo,
+    Redo,
+}
+
+fn many() -> impl Strategy<Value = Many> {
+    let key =
+        prop::sample::select(vec![Key::Left, Key::Right, Key::Backspace, Key::Delete, Key::Enter]);
+    let index = || any::<prop::sample::Index>();
+    prop_oneof![
+        3 => prop::collection::vec((index(), index()), 1..7).prop_map(Many::Select),
+        3 => "[a-c ]{1,4}".prop_map(Many::Type),
+        6 => (key, any::<bool>()).prop_map(|(key, held)| Many::Key(key, held)),
+        2 => "[xy]{1,2}(\n[xy]{1,2}){0,4}\n?".prop_map(Many::Paste),
+        3 => Just(Many::Undo),
+        1 => Just(Many::Redo),
+    ]
+}
+
+proptest! {
+    /// Many carets do what one would do at each place, worked out on the text before the key. One step takes back what was done, with the carets.
+    #[test]
+    fn many_carets_are_one_at_each_place(
+        start in "([a-c ]|\n){0,60}",
+        acts in prop::collection::vec(many(), 1..25),
+    ) {
+        let mut desk = Desk::new(Editor::new().with_text(&start).without_wrapping().many_carets());
+        let mut model = Model { text: start, carets: vec![(0, 0)] };
+        let (mut done, mut undone): (Vec<Model>, Vec<Model>) = (Vec::new(), Vec::new());
+        for act in acts {
+            let range = |(a, b): (usize, usize)| (a.min(b), a.max(b));
+            match act {
+                Many::Select(all) => {
+                    let place = |at: prop::sample::Index| at.index(model.text.len().saturating_add(1));
+                    model.carets = all.into_iter().map(|(a, b)| (place(a), place(b))).collect();
+                    let all: Vec<_> = model.carets.iter().map(|&(anchor, caret)| Selected { anchor, caret }).collect();
+                    desk.change(|editor| editor.select_many(&all));
+                    model.unite();
+                }
+                Many::Type(text) => {
+                    desk.type_text(&text);
+                    for letter in text.chars() {
+                        done.push(model.clone());
+                        model.change(|_, caret, _| (range(caret).0, range(caret).1, letter.into()));
+                    }
+                }
+                Many::Key(Key::Enter, _) => {
+                    desk.key(Key::Enter);
+                    done.push(model.clone());
+                    model.change(|_, caret, _| (range(caret).0, range(caret).1, "\n".into()));
+                }
+                Many::Key(key @ (Key::Backspace | Key::Delete), _) => {
+                    desk.key(key);
+                    done.push(model.clone());
+                    model.change(|text, caret, _| {
+                        let (start, end) = range(caret);
+                        let is_back = key == Key::Backspace;
+                        if start < end {
+                            (start, end, String::new())
+                        } else if is_back {
+                            (start.saturating_sub(1), end, String::new())
+                        } else {
+                            (start, end.saturating_add(1).min(text.len()), String::new())
+                        }
+                    });
+                }
+                Many::Key(key, held) => {
+                    desk.held(key, if held { SHIFT } else { PLAIN });
+                    let length = model.text.len();
+                    for caret in &mut model.carets {
+                        let (start, end) = range(*caret);
+                        let to = match (key == Key::Right, start < end && !held) {
+                            (true, true) => end,
+                            (false, true) => start,
+                            (true, false) => caret.1.saturating_add(1).min(length),
+                            (false, false) => caret.1.saturating_sub(1),
+                        };
+                        *caret = (if held { caret.0 } else { to }, to);
+                    }
+                    model.unite();
+                }
+                Many::Paste(text) => {
+                    desk.paste(&text);
+                    done.push(model.clone());
+                    let lines: Vec<&str> = text.lines().collect();
+                    let is_each = lines.len() == model.carets.len() && lines.len() > 1;
+                    model.change(|_, caret, number| {
+                        let new = if is_each { lines[number] } else { &text };
+                        (range(caret).0, range(caret).1, new.to_owned())
+                    });
+                }
+                Many::Undo => {
+                    desk.held(Key::Char('z'), CTRL);
+                    let text = desk.text();
+                    if text != model.text {
+                        // To one of the texts that there were, with the carets that it had.
+                        undone.push(model.clone());
+                        model = loop {
+                            let Some(was) = done.pop() else { panic!("never was: {text:?}") };
+                            if was.text == text { break was }
+                        };
+                    } else if !desk.view().can_undo() {
+                        done.clear();
+                    }
+                    model.carets = desk.view().selections().iter().map(|one| (one.anchor, one.caret)).collect();
+                    let own = desk.view().selection();
+                    model.carets.sort_by_key(|&caret| range(caret) == (own.start, own.end));
+                }
+                Many::Redo => {
+                    desk.held(Key::Char('z'), BOTH);
+                    let text = desk.text();
+                    if text != model.text {
+                        prop_assert_eq!(&undone.pop().unwrap().text, &text);
+                        done.push(model.clone());
+                    }
+                    model.text = text;
+                    model.carets = desk.view().selections().iter().map(|one| (one.anchor, one.caret)).collect();
+                    let own = desk.view().selection();
+                    model.carets.sort_by_key(|&caret| range(caret) == (own.start, own.end));
+                }
+            }
+            prop_assert_eq!(&desk.text(), &model.text);
+            let mut all = model.carets.clone();
+            all.sort_by_key(|&caret| range(caret));
+            let own: Vec<_> = desk.view().selections().iter().map(|one| (one.anchor, one.caret)).collect();
+            prop_assert_eq!(own, all);
+            let last = range(model.carets[model.carets.len().saturating_sub(1)]);
+            prop_assert_eq!(desk.view().selection(), last.0..last.1);
+            let parts = desk.paint();
+            prop_assert!(parts == desk.picture(), "a part of a picture is not that of the whole");
+            desk.paint();
+        }
+    }
+}
+
+/// The text with a bar at each caret, and what is selected in brackets.
+fn marked_all(desk: &Desk) -> String {
+    let mut text = desk.text();
+    for one in desk.view().selections().into_iter().rev() {
+        let bytes = one.bytes();
+        if bytes.is_empty() {
+            text.insert(bytes.start, '|');
+        } else {
+            text.insert(bytes.end, ']');
+            text.insert(bytes.start, '[');
+        }
+    }
+    text
+}
+
+fn many_of(text: &str) -> Desk {
+    Desk::new(Editor::new().with_text(text).without_wrapping().many_carets())
+}
+
+fn drag(desk: &mut Desk, button: MouseButton, held: Modifiers, from: Point, to: Point) {
+    desk.event(Event::Pressed(from, button, held, 0));
+    desk.event(Event::PointerMoved(to));
+    desk.event(Event::Released(to, button));
+}
+
+#[test]
+fn the_mouse_makes_carets_and_columns() {
+    let text = "abcdef\nab\nabcdef\nabcdef";
+    let mut desk = many_of(text);
+    // In a font of one width all letters are as wide.
+    let (a, d) = (desk.at(0, 0), desk.at(2, 22));
+    desk.press(a, PLAIN, 0);
+    desk.press(d, CTRL, 5000);
+    let two = desk.view().selections();
+    assert_eq!(two.len(), 2);
+    desk.type_text("x");
+    assert_eq!(desk.text().matches('x').count(), 2);
+    desk.held(Key::Char('z'), CTRL);
+    assert_eq!((desk.text().as_str(), desk.view().selections()), (text, two));
+    // A press without Ctrl, or Escape, leaves one. Without a second one Escape is the window's.
+    assert_eq!(desk.key(Key::Escape), [Moved]);
+    assert_eq!(desk.view().selections().len(), 1);
+    assert_eq!(desk.key(Key::Escape), [Message::Key(Key::Escape)]);
+    desk.press(a, CTRL, 10_000);
+    desk.press(a, PLAIN, 15_000);
+    assert_eq!(marked_all(&desk), "|abcdef\nab\nabcdef\nabcdef");
+    // With Ctrl held a drag selects one more.
+    let (from, to) = (desk.at(2, 0), desk.at(2, 500));
+    drag(&mut desk, MouseButton::Left, CTRL, from, to);
+    assert_eq!(marked_all(&desk), "|abcdef\nab\n[abcdef]\nabcdef");
+    // A column. The line that does not go so far is left out, unless none does.
+    let (from, to) = (desk.at(0, 22), desk.at(3, 500));
+    for (button, held) in [(MouseButton::Middle, PLAIN), (MouseButton::Right, SHIFT)] {
+        desk.press(a, PLAIN, 20_000);
+        drag(&mut desk, button, held, from, to);
+        assert_eq!(marked_all(&desk), "abc[def]\nab\nabc[def]\nabc[def]");
+        assert!(desk.clipboard(Selection::Clipboard).1.is_empty(), "the middle one pastes nothing");
+    }
+    let to = desk.at(3, 22);
+    drag(&mut desk, MouseButton::Middle, PLAIN, from, to);
+    assert_eq!(marked_all(&desk), "abc|def\nab|\nabc|def\nabc|def");
+    // From below and from the right it is the same, with the last caret above.
+    drag(&mut desk, MouseButton::Middle, PLAIN, to, a);
+    assert_eq!(marked_all(&desk), "[abc]def\n[ab]\n[abc]def\n[abc]def");
+    assert_eq!(desk.view().selection(), 0..3);
+    // Let go where it was, the middle one pastes there.
+    desk.clipboard(Selection::Primary);
+    desk.event(Event::Pressed(a, MouseButton::Middle, PLAIN, 0));
+    assert!(desk.clipboard(Selection::Primary).1.is_empty(), "not before it is let go");
+    desk.event(Event::Released(a, MouseButton::Middle));
+    assert_eq!(desk.clipboard(Selection::Primary).1.len(), 1);
+    assert_eq!(desk.view().selections().len(), 1);
+    // An editor that has not been told so has one caret.
+    let mut desk = Desk::with(text);
+    desk.press(a, PLAIN, 0);
+    desk.press(d, CTRL, 5000);
+    desk.held(Key::Down, Modifiers { alt: true, ..SHIFT });
+    assert_eq!(desk.view().selections().len(), 1);
+}
+
+#[test]
+fn carets_go_above_and_below_and_up_and_down_with_a_column_each() {
+    let mut desk = many_of("abcd\na\nabcd\nabcd");
+    let alt = Modifiers { alt: true, ..SHIFT };
+    desk.change(|editor| editor.select(3..3));
+    desk.held(Key::Down, alt);
+    desk.held(Key::Down, alt);
+    assert_eq!(marked_all(&desk), "abc|d\na|\nabc|d\nabcd", "the third is below the first");
+    assert_eq!(desk.view().selection(), 10..10, "the last one made");
+    desk.type_text("x");
+    assert_eq!(desk.text(), "abcxd\nax\nabcxd\nabcd");
+    let two = [Selected { anchor: 4, caret: 4 }, Selected { anchor: 10, caret: 10 }];
+    desk.change(|editor| editor.select_many(&two));
+    desk.key(Key::Down);
+    desk.key(Key::Down);
+    assert_eq!(
+        marked_all(&desk),
+        "abcxd\nax\nabcx|d\nabcd|",
+        "over the short line to its own column"
+    );
+}
+
+#[test]
+fn each_caret_copies_and_pastes_its_own() {
+    let mut desk = many_of("one two\nthree\nfour");
+    let select = |desk: &mut Desk, all: &[(usize, usize)]| {
+        let all: Vec<_> = all.iter().map(|&(anchor, caret)| Selected { anchor, caret }).collect();
+        desk.change(|editor| editor.select_many(&all));
+    };
+    // One that has nothing selected copies its line.
+    select(&mut desk, &[(0, 3), (9, 9)]);
+    desk.held(Key::Char('c'), CTRL);
+    let (copied, _) = desk.clipboard(Selection::Clipboard);
+    assert_eq!(copied, ["one\nthree"]);
+    select(&mut desk, &[(7, 7), (18, 18)]);
+    desk.paste(&copied[0]);
+    assert_eq!(desk.text(), "one twoone\nthree\nfourthree");
+    // A text that is no line for each goes to each.
+    desk.paste("a\nb\nc");
+    assert_eq!(desk.text(), "one twoonea\nb\nc\nthree\nfourthreea\nb\nc");
+    // Cut, a line goes with its end.
+    desk.change(|editor| editor.set_text("one\ntwo\nthree"));
+    select(&mut desk, &[(1, 1), (9, 9)]);
+    desk.held(Key::Char('x'), CTRL);
+    assert_eq!(marked_all(&desk), "|two|");
+    // What several have selected goes to the middle button as lines.
+    desk.change(|editor| editor.set_text("ab ab"));
+    select(&mut desk, &[(1, 1), (4, 4)]);
+    desk.clipboard(Selection::Primary);
+    desk.held(Key::Right, SHIFT);
+    assert_eq!(desk.clipboard(Selection::Primary).0, ["b\nb"]);
+}
+
+#[test]
+fn tab_and_an_input_method_type_at_each_caret() {
+    let editor = Editor::new().with_text("a\nabc\nd").indents_with(spaces(4)).many_carets();
+    let mut desk = Desk::new(editor);
+    let at = |place: usize| Selected { anchor: place, caret: place };
+    // Two on one line: the second goes to the stop from where the first has moved it.
+    desk.change(|editor| editor.select_many(&[at(1), at(3), at(4)]));
+    desk.key(Key::Tab);
+    assert_eq!(marked_all(&desk), "a   |\na   |b   |c\nd");
+    desk.held(Key::Char('z'), CTRL);
+    // As soon as one goes over several lines, all lines go in, each once.
+    desk.change(|editor| editor.select_many(&[Selected { anchor: 0, caret: 3 }, at(4), at(7)]));
+    desk.key(Key::Tab);
+    assert_eq!(marked_all(&desk), "[    a\n    a]b|c\n    d|");
+    desk.held(Key::Tab, SHIFT);
+    assert_eq!(marked_all(&desk), "[a\na]b|c\nd|");
+    // What is being written is seen at the last one, and is typed at each.
+    desk.change(|editor| editor.select_many(&[at(1), at(7)]));
+    desk.ui.write(Written::Composing(Composed::new("\u{4e2d}", 3, 0..3, false)));
+    assert_eq!(desk.text(), "a\nabc\nd");
+    desk.ui.write(Written::Text("\u{4e2d}".into()));
+    assert_eq!(desk.text(), "a\u{4e2d}\nabc\nd\u{4e2d}");
+    // Too much for one is too much for all.
+    let mut desk = Desk::new(Editor::new().with_text("ab").max_bytes(3).many_carets());
+    desk.change(|editor| editor.select_many(&[at(0), at(2)]));
+    desk.type_text("x");
+    assert_eq!(desk.text(), "ab");
+}
+
+#[test]
+fn carets_go_to_another_window_with_the_text() {
+    let mut old = many_of("one\ntwo");
+    let at = |place: usize| Selected { anchor: place, caret: place };
+    old.change(|editor| editor.select_many(&[at(1), at(5)]));
+    let (text, place) = (old.view().shared().clone(), old.view().place());
+    let mut new = Desk::new(Editor::showing(&text).many_carets().at(place));
+    // The other window types before it goes.
+    old.type_text("x");
+    new.ui.layout(SCREEN);
+    assert_eq!(marked_all(&new), "o|xne\nt|xwo", "what comes at a place of another is after it");
+}
+
+#[test]
+fn a_block_stands_between_two_lines_and_is_no_part_of_the_text() {
+    let make = |text: &str| {
+        Desk::new(Editor::new().with_text(text).line_numbers().with_block(Message::InBlock))
+    };
+    let mut desk = make("one\ntwo\nthree\nfour");
+    let line = desk.line();
+    let first = desk.page();
+    let length = desk.view().scroll().length;
+    let copy = desk.view().shared().copy();
+    let block = TextBlock::new(2, "it was\nother").button("Back").button("Copy");
+    desk.change(|editor| editor.set_block(&copy, Some(block)));
+    let height = i32::try_from(desk.view().scroll().length - length).unwrap();
+    assert!(height > 3 * line && height < 5 * line, "{height}");
+    assert_eq!((desk.text(), desk.view().lines()), (copy.to_string(), 4));
+    // The caret goes past it, and the lines below it are where they are seen.
+    desk.change(|editor| editor.select(5..5));
+    desk.key(Key::Down);
+    assert_eq!(desk.marked(), "one\ntwo\nt|hree\nfour");
+    let gutter = 3 * 7 + 8;
+    desk.press(Point::new(1 + gutter + 5, 1 + 4 + 2 * line + height + line / 2), PLAIN, 0);
+    assert_eq!(desk.marked(), "one\ntwo\n|three\nfour");
+    // Its buttons: only if the pointer is still there when it is let go.
+    let top = 1 + 4 + 2 * line - i32::try_from(desk.view().scroll().position).unwrap();
+    let (button, text) = (Point::new(gutter + 15, top + 12), |x, n| {
+        Point::new(gutter + x, top + height - 8 - line * n + line / 2)
+    });
+    desk.ui.take_messages().clear();
+    desk.event(Event::Pressed(button, MouseButton::Left, PLAIN, 5000));
+    assert_eq!(desk.event(Event::Released(button, MouseButton::Left)), [Message::InBlock(0)]);
+    desk.event(Event::Pressed(button, MouseButton::Left, PLAIN, 10_000));
+    desk.event(Event::PointerMoved(text(5, 1)));
+    assert_eq!(desk.event(Event::Released(text(5, 1), MouseButton::Left)), []);
+    // Its text is selected and copied, and the caret stays where it was.
+    desk.press(Point::new(10, text(0, 1).y), PLAIN, 15_000);
+    drag(&mut desk, MouseButton::Left, PLAIN, text(2, 2), text(150, 1));
+    desk.held(Key::Char('c'), CTRL);
+    assert_eq!(desk.clipboard(Selection::Clipboard).0, ["it was\nother"]);
+    assert_eq!(desk.marked(), "one\ntwo\n|three\nfour");
+    let parts = desk.paint();
+    assert!(parts == desk.picture(), "what is selected in it");
+    desk.press(Point::new(gutter + 15, 10), PLAIN, 20_000);
+    let parts = desk.paint();
+    assert!(parts == desk.picture(), "what was selected in it is no more");
+    // It goes with its line, and with the text that it was made for.
+    desk.change(|editor| editor.select(0..0));
+    desk.type_text("new\n");
+    assert_eq!(desk.view().block().map(|(_, line)| line), Some(3));
+    let late = TextBlock::new(4, "after all");
+    desk.change(|editor| editor.set_block(&copy, Some(late)));
+    assert_eq!(desk.view().block().map(|(_, line)| line), Some(5));
+    // Gone, all is as it was.
+    desk.held(Key::Char('z'), CTRL);
+    desk.held(Key::Char('z'), CTRL);
+    desk.change(|editor| editor.set_block(&copy, None));
+    desk.change(|editor| editor.select(0..0));
+    assert_eq!((desk.view().block(), desk.view().scroll().length), (None, length));
+    assert!(desk.page() == first, "gone");
+    // One that is out of sight is brought there.
+    let mut desk = make(&numbered(100, "\n"));
+    let copy = desk.view().shared().copy();
+    desk.change(|editor| editor.set_block(&copy, Some(TextBlock::new(50, "x\ny"))));
+    let (from, to) = desk.view().in_sight();
+    assert!(from.line < 50 && to.line >= 49, "{from:?} to {to:?}");
+    let place = desk.view().scroll().position;
+    desk.change(|editor| editor.set_block(&copy, Some(TextBlock::new(50, "x\nz"))));
+    assert_eq!(desk.view().scroll().position, place, "it is there already");
+}
+
+/// It would take 200 MB each before it was found to be too much.
+#[test]
+fn what_is_too_much_for_many_is_not_put_together() {
+    let long = "x".repeat(100_000);
+    let mut desk = Desk::new(Editor::new().with_text(&long).max_bytes(150_000).many_carets());
+    let all: Vec<_> = (0..2000).map(|at| Selected { anchor: at, caret: at }).collect();
+    desk.change(|editor| editor.select_many(&all));
+    desk.held(Key::Char('c'), CTRL);
+    assert_eq!((desk.clipboard(Selection::Clipboard).0, desk.ui.take_bell()), (vec![], true));
+    desk.paste(&long);
+    assert_eq!((desk.text() == long, desk.ui.take_bell()), (true, true));
+    assert_eq!(desk.view().selections().len(), 2000);
+    // All of the text can be copied, however much there may be.
+    desk.change(|editor| editor.select_many(&all[..1]));
+    desk.held(Key::Char('a'), CTRL);
+    desk.held(Key::Char('c'), CTRL);
+    assert_eq!(desk.clipboard(Selection::Clipboard).0, [long]);
 }

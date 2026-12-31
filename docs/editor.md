@@ -42,7 +42,7 @@ let editor = Editor::showing(&text);
 ```
 
 - **Several editors may show one text,** in one window or in several. What is typed in one is seen in the others at the next frame, without a word from the application. Each has its own
-  caret, selection and place, which stay where they are in the text. The history is the text's.
+  carets, selections and place, which stay where they are in the text. The history is the text's.
 - **To move a tab to another window,** make an editor of the same text there, `Editor::showing(&text).at(old.place())`, and remove the old one when it is there. Nothing is read or
   copied.
 - **`copy()`** is the text as it is now, for a thread: to be saved, searched or compared. It takes no time, whatever the length, and stays as it is while the user goes on typing. It
@@ -53,6 +53,38 @@ let editor = Editor::showing(&text);
 - **`edits_since(number)`** has the changes since then, for any number of followers.
 
 A clone of an `EditorText` is the same text, and it stays on the thread of the windows.
+
+## Several carets
+
+`many_carets()` lets the user make them. Each types, deletes, moves and selects for itself.
+
+| | |
+|---|---|
+| Ctrl and a click, or a drag | another caret, another selection |
+| the middle button dragged, or the right one with Shift | a column |
+| Alt, Shift and Up or Down | another above each, or below |
+| Escape | the last one made |
+
+- **`selections()`** has all of them in the order of the text, and `select_many(&all)` sets them: for "the next that is the same", or a caret for each line. The last of those given is the one that is brought in
+  sight, and that `selection` and an input method go by. `on_move` tells when they are others.
+- **What each does is worked out on the text before the key,** and all of it is one step to undo, with one entry for each place in `edits_since`. Undo goes by words as with one, and brings the carets back.
+- **What lies over each other becomes one.** Two selections that only touch stay two. The last made says which way it goes; without it, back only if all of them do.
+- **Copying from several and pasting into as many** gives each its own, and so does a text of as many lines from another program. Otherwise each gets all. One that has nothing selected copies its line.
+- **A column** leaves out lines that do not go so far, unless none does.
+- **Tab** goes to the next stop at each, or puts all lines in as soon as one selection goes over several.
+- **Too much for one is too much for all:** then nothing is typed.
+- **At most `MOST_CARETS`,** 10,000. Of more, the last are kept: ask before, if that matters.
+- **What the middle button pastes** comes when it is let go, as it may become a drag.
+
+In 11 MB of code, without a display, 1000x800 (2026-12-31, a shared cloud machine), with layout and paint:
+
+| Carets | A letter | Undo | Right | Down |
+| --- | --- | --- | --- | --- |
+| 1 | 0.04 ms | 0.05 ms | 0.02 ms | 0.02 ms |
+| 100 | 1.7 ms | 1.7 ms | 1.0 ms | 1.3 ms |
+| 10,000 | 21 ms | 20 ms | 5 ms | 82 ms |
+
+Up and Down have to lay out the line that each caret goes to.
 
 ## Marks beside the lines
 
@@ -69,6 +101,20 @@ ui.update_view(editor, |editor| editor.set_marks(&copy, marks))?;
   1000x800, without a display, a shared cloud machine).
 - **A press on one** sends the message with its number in the list. What it does is the application's: `select`, or `scroll_to_line`.
 - **At the right** a mark is as far down as its lines are by their number. In a text where some parts have far longer lines than others that is not quite where the scrollbar's shuttle is.
+
+## A block between two lines
+
+For what was there before, say, with buttons to put it back. It is no part of the text: the caret goes past it, nothing finds what it says, and no edit has it.
+
+```rust,ignore
+let block = TextBlock::new(line, old_lines).mark(bytes, Mark::Behind(color)).button("Put back").button("Close");
+ui.update_view(editor, |editor| editor.set_block(&copy, Some(block)))?;   // `None` takes it away.
+```
+
+- **It goes with its line,** and may come late from a thread, as the marks do: `copy` is the text that it was made for.
+- **Its text** can be selected with the mouse and copied with Ctrl+C. The caret stays where it is.
+- **`with_block(message)`** has the number of the button that was pressed. The buttons are for the mouse: give them to keys or a menu as well.
+- **It is brought in sight,** as much of it as has room. There is one at a time, laid out as a whole: for some hundred lines, not for a file.
 
 ## What it does by itself
 

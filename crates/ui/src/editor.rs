@@ -1,6 +1,8 @@
 //! An editor for text of many lines.
 
 mod beside;
+mod block;
+mod carets;
 mod compose;
 mod find;
 mod find_bar;
@@ -21,13 +23,18 @@ use paranoid_ui_base::{Point, Pointer, Rect, Size};
 use paranoid_ui_text::{Family, Layout, Mark, RichText, TextFace, TextSize};
 
 pub use self::beside::LineMark;
+use self::block::Placed;
+pub use self::block::TextBlock;
+use self::carets::{Caret, Column};
+pub use self::carets::{MOST_CARETS, Selected};
 use self::compose::{Within, with_composed};
 pub use self::find::Find;
 pub use self::find_bar::{FindBar, Finding};
+use self::follow::Moves;
 pub use self::follow::{Edit, Edits, LinePoint};
 use self::heights::{Guess, Heights};
-use self::history::Kind;
 pub use self::history::Version;
+use self::history::{Kind, Swap};
 pub use self::indent::Indent;
 pub use self::shared::{EditorText, LineEnds, NotInOrder, TextCopy};
 use self::text::{Found, Text};
@@ -82,12 +89,13 @@ impl Place {
 
 /// Where an editor is in its text: what is selected and what is in sight. For another editor of the same text that goes on in its place, in
 /// another window, say: `Editor::at`.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct EditorPlace {
     /// Of the text with this number.
     number: u64,
     anchor: usize,
     caret: Place,
+    others: Vec<Caret>,
     top: LinePoint,
     aside: i64,
     widest: i32,
@@ -138,6 +146,11 @@ pub struct Editor<M> {
     anchor: usize,
     /// How far to the right Up and Down go, once they were used.
     goal: Option<i32>,
+    /// The other carets, if there are several. This one was made last.
+    others: Vec<Caret>,
+    /// Whether the user may make several, and a column that is being selected.
+    has_many: bool,
+    column: Option<Column>,
     /// What the left button selects by while it is down, and the first of it.
     drag: Option<(By, Range<usize>)>,
     /// What an input method is making, at the caret.
@@ -178,6 +191,11 @@ pub struct Editor<M> {
     /// What is beside its lines, and what a press on one says. Without that there is no room for them.
     line_marks: Vec<LineMark>,
     on_mark: Option<Box<dyn Fn(usize) -> M>>,
+    /// What is shown between two lines, and what its buttons say.
+    block: Option<Placed>,
+    on_block: Option<Box<dyn Fn(usize) -> M>>,
+    /// The next answer is to draw all.
+    is_drawn_whole: bool,
     /// The number of the text that `take_edits` told of last.
     told: Option<u64>,
     /// The place that is to be at the top, once the heights there are known.
@@ -224,6 +242,9 @@ impl<M> Editor<M> {
             caret: Place::default(),
             anchor: 0,
             goal: None,
+            others: Vec::new(),
+            has_many: false,
+            column: None,
             drag: None,
             composed: None,
             position: 0,
@@ -253,6 +274,9 @@ impl<M> Editor<M> {
             size: None,
             line_marks: Vec::new(),
             on_mark: None,
+            block: None,
+            on_block: None,
+            is_drawn_whole: false,
             told: None,
             goes_to: None,
             seen: None,
@@ -266,10 +290,12 @@ impl<M> Editor<M> {
     #[must_use]
     pub fn at(mut self, place: EditorPlace) -> Self {
         (self.known, self.anchor, self.caret) = (place.number, place.anchor, place.caret);
+        self.others = place.others;
         // Ours is the text of that number, unless it was changed since.
         self.follow();
         self.anchor = self.text.stop_at(self.anchor);
         self.caret.byte = self.text.stop_at(self.caret.byte);
+        self.follow_moves(&Moves::default());
         (self.goes_to, self.aside) = (Some(place.top), place.aside);
         self.told_widest = place.widest;
         self
@@ -280,7 +306,8 @@ impl<M> Editor<M> {
     pub fn place(&self) -> EditorPlace {
         let (top, _) = self.in_sight();
         let (anchor, caret, aside) = (self.anchor, self.caret, self.scroll_across().position);
-        EditorPlace { number: self.known, anchor, caret, top, aside, widest: self.widest }
+        let (number, others, widest) = (self.known, self.others.clone(), self.widest);
+        EditorPlace { number, anchor, caret, others, top, aside, widest }
     }
 
     /// The text at the start. If others show it as well, they have it too.
@@ -476,7 +503,9 @@ impl<M> Editor<M> {
         (self.position, self.aside, self.widest) = (0, 0, 0);
         self.made_for = None;
         self.line_marks.clear();
-        self.drag = None;
+        self.block = None;
+        self.others.clear();
+        (self.drag, self.column) = (None, None);
         self.text = self.shared.text();
         self.heights = Heights::new(&self.text, NO_GUESS);
         self.is_stale = true;
@@ -484,48 +513,43 @@ impl<M> Editor<M> {
 
     /// Goes over to the text as it is now. What is selected stays where it is in the text.
     fn follow(&mut self) {
-        let mut places = (self.anchor, self.caret.byte);
         let known = std::mem::replace(&mut self.known, self.shared.number());
         if known == self.known {
             return;
         }
-        let mut moves = Vec::new();
-        let is_known = self.shared.shifts_since(known, |shift| {
-            places = (shift.moves(places.0), shift.moves(places.1));
-            if !self.line_marks.is_empty() {
-                moves.push(shift.place());
-            }
-        });
-        if !is_known {
+        let mut moves = Moves::default();
+        if !self.shared.shifts_since(known, |shift| shift.add_to(&mut moves)) {
             return self.begin();
         }
+        let moves = moves.ready();
         let old = std::mem::replace(&mut self.text, self.shared.text());
         self.heights.follow(&old, &self.text);
         beside::follow(&mut self.line_marks, &old, &self.text, &moves);
-        // Even one that stays may be within a character now: an accent came after it.
-        self.anchor = self.text.stop_at(places.0);
-        let caret = self.text.stop_at(places.1);
-        if caret != self.caret.byte {
-            self.caret = Place::at(caret);
-        }
+        self.follow_block(&moves);
+        self.follow_moves(&moves);
         self.is_stale = true;
     }
 
     /// The same if somebody else has changed it: what is in sight stays there as well, and a drag that began in the old text is over.
     fn follow_others(&mut self) {
-        let known = self.known;
-        if known == self.shared.number() {
-            return;
+        if self.known != self.shared.number() {
+            self.follow_in_place();
+            (self.drag, self.column) = (None, None);
         }
+    }
+
+    /// Goes over to the text as it is now, with what is in sight where it is.
+    fn follow_in_place(&mut self) {
+        let known = self.known;
         let y = self.scroll_down().position.saturating_sub(GAP.into());
         let first = self.text.get(self.heights.find_down(&self.text, y));
-        let (mut top, own) =
-            (first.start, y.saturating_sub(self.heights.top(&self.text, first.at)));
-        let is_known = self.shared.shifts_since(known, |shift| top = shift.moves(top));
+        let (top, own) = (first.start, y.saturating_sub(self.heights.top(&self.text, first.at)));
+        let mut moves = Moves::default();
+        let is_known = self.shared.shifts_since(known, |shift| shift.add_to(&mut moves));
         self.follow();
-        self.drag = None;
         // At the very top it stays at the top, whatever is new there.
         if is_known && self.position > 0 && self.goes_to.is_none() {
+            let top = moves.ready().of(top, false);
             let top = self.heights.top(&self.text, self.text.find(top).at);
             self.position = top.saturating_add(own).saturating_add(GAP.into());
         }
@@ -590,6 +614,7 @@ impl<M> Editor<M> {
     /// Selects these bytes, or puts the caret there if there are none, and brings the end in sight.
     pub fn select(&mut self, bytes: Range<usize>) -> Response<M> {
         self.follow_others();
+        self.others.clear();
         self.anchor = self.text.stop_at(bytes.start);
         self.caret = Place::at(self.text.stop_at(bytes.end.max(bytes.start)));
         self.moved_from_outside()
@@ -599,6 +624,7 @@ impl<M> Editor<M> {
     /// with `\n` or `\r\n`. For what another program wrote there is `EditorText::change`, which moves nothing.
     pub fn replace(&mut self, bytes: Range<usize>, new: &str) -> Response<M> {
         self.follow_others();
+        self.others.clear();
         let start = self.text.stop_at(bytes.start);
         let end = self.text.stop_at(bytes.end.max(bytes.start));
         // In a text whose lines all end so, each end has its `\r` when the text is read.
@@ -636,22 +662,31 @@ impl<M> Editor<M> {
     /// Every change goes through here. The caret goes after what is new.
     fn change(&mut self, bytes: Range<usize>, new: &str, kind: Kind) {
         let end = bytes.start.saturating_add(new.len());
-        self.shared.swap(bytes, new, kind, (self.anchor, self.caret.byte));
+        let swap =
+            Swap { at: bytes.start, removed: self.text.part(bytes), inserted: new.to_owned() };
+        self.shared.swap(vec![swap], kind, self.places(), None);
         self.follow();
         self.put_caret(end);
     }
 
     /// Puts the caret at a byte, or after the character that this is in: an accent that was typed joins the letter before it.
     fn put_caret(&mut self, byte: usize) {
-        let stop = self.text.stop_at(byte);
-        let stop = if stop < byte { self.text.step(stop, true) } else { stop };
+        let stop = self.stop_after(byte);
         (self.caret, self.anchor) = (Place::at(stop), stop);
     }
 
-    /// Selects from one byte to another, or as near as there are places between two characters: an accent may have come to another letter.
-    fn select_as(&mut self, (anchor, caret): (usize, usize)) {
-        self.anchor = self.text.stop_at(anchor);
-        self.caret = Place::at(self.text.stop_at(caret));
+    fn stop_after(&self, byte: usize) -> usize {
+        let stop = self.text.stop_at(byte);
+        if stop < byte { self.text.step(stop, true) } else { stop }
+    }
+
+    /// After a change of its own at so many places. With several, what is in sight stays there: most of them are elsewhere.
+    fn follow_own(&mut self, places: usize) {
+        if places > 1 {
+            self.follow_in_place();
+        } else {
+            self.follow();
+        }
     }
 
     /// False if there is nothing to undo.
@@ -661,9 +696,10 @@ impl<M> Editor<M> {
         };
         // What nobody did with a caret moves none, and nothing that is in sight.
         match step.before {
-            Some((anchor, caret)) => {
-                self.follow();
-                (self.anchor, self.caret) = (anchor, Place::at(caret));
+            Some(before) => {
+                self.others.clear();
+                self.follow_own(before.len());
+                self.set_places(&before);
             }
             None => self.follow_others(),
         }
@@ -675,10 +711,11 @@ impl<M> Editor<M> {
             return false;
         };
         if step.before.is_some() {
-            self.follow();
-            self.put_caret(step.end());
-            if let Some(after) = step.after {
-                self.select_as(after);
+            self.others.clear();
+            self.follow_own(step.swaps.len());
+            match &step.after {
+                Some(after) => self.set_places(after),
+                None => self.put_caret(step.end()),
             }
         } else {
             self.follow_others();
@@ -826,7 +863,9 @@ impl<M> Editor<M> {
 
     /// Lays out what is in sight, and brings the caret there first if that is wanted.
     fn settle(&mut self, reveal: bool, cx: &Context<'_>, measure: &mut Measure<'_>) {
+        let made_for = self.made_for;
         self.check_room(cx, measure);
+        self.lay_out_block(self.made_for != made_for, cx, measure);
         (self.is_stale, self.is_to_reveal) = (false, false);
         let (mut position, mut length) = (self.position, 0);
         for _ in 0..TRIES {
@@ -877,9 +916,13 @@ impl<M> Editor<M> {
             }
             top = top.saturating_add(shown.layout.size().h().into());
             self.shown.push(shown);
-            let Some(next) = text.next(&found).filter(|_| top < bottom) else {
+            let Some(next) = text.next(&found) else {
                 break;
             };
+            top = top.saturating_add(self.heights.gap_before(next.at));
+            if top >= bottom {
+                break;
+            }
             if found.ends {
                 (number, line_start) = (number.saturating_add(1), next.start);
             }
@@ -998,6 +1041,8 @@ impl<M: 'static> View<M> for Editor<M> {
         self.catch_up(cx, text);
         let before = self.sight();
         let response = self.take(cx, event, text);
+        let is_whole = std::mem::take(&mut self.is_drawn_whole);
+        let response = if is_whole { response.redraw() } else { response };
         self.tell_sight(before, response)
     }
 
@@ -1041,23 +1086,31 @@ impl<M: 'static> View<M> for Editor<M> {
         if self.is_on_mark(at) {
             return Pointer::Link;
         }
-        if self.is_beside(at) { Pointer::Arrow } else { Pointer::Text }
+        if self.is_beside(at) {
+            return Pointer::Arrow;
+        }
+        self.pointer_on_block(at).unwrap_or(Pointer::Text)
     }
 
     fn paint(&self, cx: &Context<'_>, painter: &mut Painter<'_>) {
-        let selection = self.selection();
+        let selections = self.all_selections();
         // While something is looked for, what is selected is what was found last, wherever the keyboard is.
         let is_lit = cx.focused || self.find.is_some();
         let behind = if is_lit { cx.theme.selected } else { cx.theme.selected_inactive };
         self.paint_numbers(cx, painter);
         self.paint_marks(cx, painter);
         let beside = Rect::new(self.gutter, 0, self.across(), self.room.h());
-        painter.clipped(beside, |painter| self.paint_text(cx, painter, &selection, behind));
-        if cx.focused
-            && selection.is_empty()
-            && let Some(caret) = self.caret_rect(self.caret)
-        {
-            painter.clipped(beside, |painter| painter.fill(caret, cx.theme.text_on_view));
+        painter.clipped(beside, |painter| self.paint_text(cx, painter, &selections, behind));
+        painter.clipped(beside, |painter| self.paint_block(cx, painter));
+        if cx.focused {
+            let own = (self.caret, self.anchor);
+            let all = self.others.iter().map(|caret| (caret.place, caret.anchor)).chain([own]);
+            let carets = all.filter(|(place, anchor)| place.byte == *anchor);
+            painter.clipped(beside, |painter| {
+                for caret in carets.filter_map(|(place, _)| self.caret_rect(place)) {
+                    painter.fill(caret, cx.theme.text_on_view);
+                }
+            });
         }
     }
 }
@@ -1094,7 +1147,7 @@ impl<M> Editor<M> {
         &self,
         cx: &Context<'_>,
         painter: &mut Painter<'_>,
-        selection: &Range<usize>,
+        selections: &[Range<usize>],
         behind: paranoid_ui_base::Color,
     ) {
         for shown in &self.shown {
@@ -1115,10 +1168,16 @@ impl<M> Editor<M> {
             }
             let length = shown.layout.text().len();
             let own = |byte: usize| shown.own(byte).min(length);
-            let bytes = own(selection.start)..own(selection.end);
-            let mut rects = shown.layout.rects(&bytes);
             let end = shown.end();
-            if shown.ends && selection.contains(&end) {
+            let first = selections.partition_point(|bytes| bytes.end <= shown.start);
+            let here = selections.iter().skip(first).take_while(|bytes| bytes.start <= end);
+            let mut rects = Vec::new();
+            let mut has_end = false;
+            for selection in here {
+                rects.extend(shown.layout.rects(&(own(selection.start)..own(selection.end))));
+                has_end |= selection.contains(&end);
+            }
+            if shown.ends && has_end {
                 // The end of a line is something, too.
                 let last = shown.layout.caret(length, true);
                 rects.push(Rect::new(last.x(), last.y(), self.line / 3, last.h()));

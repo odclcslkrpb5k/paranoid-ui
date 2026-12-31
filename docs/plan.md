@@ -165,7 +165,10 @@ In this order (owner, 2026-12-27; Chase put next on 2026-12-28). What a project 
    Done (2026-12-30): [drag.md](drag.md), [windows.md](windows.md), [document.md](document.md).
 8. ~~Marks beside the lines and the scrollbar.~~ 16. ~~Line and column of any byte.~~ 17. ~~Text size, wrapping and numbers changed while it is shown.~~ 18. ~~To be told when a window gets the keyboard.~~
    Done (2026-12-30). Later: 9, a block between two lines; 11 and 12, many carets; 15, to be tried, a first picture before the window is shown.
-19. ~~What Tab does in an editor for code.~~ Done (2026-12-31). Its owner goes on with the list (2026-12-31): 11 and 12, then 9, then the trial of 15.
+19. ~~What Tab does in an editor for code.~~ 11. and 12. ~~Several carets.~~ 9. ~~A block between two lines.~~ Done (2026-12-31), by its owner's word to go on with the list. 15. ~~A first picture before the window is shown.~~ Tried (2026-12-31), and not built in.
+   From the start of `tabs` to its first pixels on Xvfb with xfwm4, 14 to 18 runs each, in turns, medians on a quiet machine: as it is 12 to 15 ms, and 36.5 with xfwm4's compositor. With the picture as the window's background, and the
+   window asked for only then: 19 ms, and 36.4 to 51. The window manager then waits for the picture, which is drawn beside its work today. Asked for at once, with the picture handed over as the background while the
+   window manager is at it: 13 ms, and 36.5. A millisecond at best, within what the runs differ. On a desktop whose window manager takes 50 ms, as Foresheet measured on the owner's, it may be otherwise: that was not tried.
 
 **Quoin's tabs go to another process** (its user, 2026-12-31), or out into a new window: `TabBar::on_pull` and `on_drop`, `Ui::accept_drops_anywhere`. Done: [drag.md](drag.md).
 

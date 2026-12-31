@@ -1,9 +1,11 @@
 //! What Tab does in an editor for code: to the next stop, and whole lines in and out.
 
 use std::num::NonZeroU8;
+use std::ops::Range;
 
 use super::Editor;
-use super::history::{Kind, Swap};
+use super::follow::Moves;
+use super::history::{Kind, Places, Swap};
 use crate::view::{Context, Measure, Response};
 
 /// So many bytes before the caret are looked at for its column, which in a longer line is counted from there. A place that is a tab too far then is no harm.
@@ -17,9 +19,9 @@ pub enum Indent {
     Spaces(NonZeroU8),
 }
 
-/// How many letters a text goes to the right from a column, with tabs that go to the next stop.
-fn column(text: &str, stop: usize) -> usize {
-    text.chars().fold(0_usize, |column, letter| {
+/// The column after a text that begins at one, with tabs that go to the next stop.
+fn column_from(start: usize, text: &str, stop: usize) -> usize {
+    text.chars().fold(start, |column, letter| {
         column.saturating_add(if letter == '\t' { to_stop(column, stop) } else { 1 })
     })
 }
@@ -67,38 +69,42 @@ impl<M: 'static> Editor<M> {
         if self.is_read_only {
             return Response::unused();
         }
-        let selection = self.selection();
-        let (first, last) = (self.text.line(selection.start), self.text.line(selection.end));
-        if !is_out && first == last {
-            let new = match indent {
-                Indent::Tab => "\t".to_owned(),
-                Indent::Spaces(_) => {
-                    let line = self.text.line_start(first);
-                    let from = line.max(selection.start.saturating_sub(LOOKED_AT));
-                    let before = self.text.part(from..selection.start);
-                    let column = column(&before, self.tab_width.max(1).into());
-                    " ".repeat(to_stop(column, self.step(indent)))
-                }
-            };
+        let all = self.all_selections();
+        let line = |byte: usize| self.text.line(byte);
+        let is_within = |bytes: &Range<usize>| line(bytes.start) == line(bytes.end);
+        if !is_out && all.iter().all(is_within) {
+            // Two on one line: the first moves the second, which goes to the stop from there.
+            let mut last = (usize::MAX, 0_usize, 0_usize);
+            let new = |editor: &mut Self, _| editor.to_next_stop(indent, &mut last);
+            if self.is_many() {
+                return self.type_each(cx, new, Kind::Typed, text);
+            }
+            let new = { new }(self, 0);
             return self.typed(cx, &new, Kind::Typed, text);
         }
-        // A line at whose start the selection ends is not selected.
-        let is_before = last > first && self.text.line_start(last) == selection.end;
-        let lines = first..=last.saturating_sub(is_before.into());
         let unit = match indent {
             Indent::Tab => "\t".to_owned(),
             Indent::Spaces(spaces) => " ".repeat(spaces.get().into()),
         };
         let mut swaps = Vec::new();
-        for line in lines {
-            let found = self.text.find(self.text.line_start(line));
-            let (at, out) = (found.start, one_step(found.text, self.step(indent)));
-            let removed = found.text.get(..out).unwrap_or_default();
-            if is_out && !removed.is_empty() {
-                swaps.push(Swap { at, removed: removed.to_owned(), inserted: String::new() });
-            } else if !is_out && !found.text.is_empty() {
-                swaps.push(Swap { at, removed: String::new(), inserted: unit.clone() });
+        // Each line once, whoever is on it.
+        let mut next = 0;
+        for bytes in all {
+            let (first, last) = (self.text.line(bytes.start), self.text.line(bytes.end));
+            // A line at whose start the selection ends is not selected.
+            let is_before = last > first && self.text.line_start(last) == bytes.end;
+            let last = last.saturating_sub(is_before.into());
+            for line in first.max(next)..=last {
+                let found = self.text.find(self.text.line_start(line));
+                let (at, out) = (found.start, one_step(found.text, self.step(indent)));
+                let removed = found.text.get(..out).unwrap_or_default();
+                if is_out && !removed.is_empty() {
+                    swaps.push(Swap { at, removed: removed.to_owned(), inserted: String::new() });
+                } else if !is_out && !found.text.is_empty() {
+                    swaps.push(Swap { at, removed: String::new(), inserted: unit.clone() });
+                }
             }
+            next = next.max(last.saturating_add(1));
         }
         if swaps.is_empty() {
             return Response::none();
@@ -110,6 +116,25 @@ impl<M: 'static> Editor<M> {
         let before = self.before();
         self.change_places(swaps);
         self.changed(cx, &before, text)
+    }
+
+    /// What Tab types at the caret. `last` is the line of the one before it in the text, how far that has moved what is after it, and where it ended.
+    fn to_next_stop(&self, indent: Indent, last: &mut (usize, usize, usize)) -> String {
+        if indent == Indent::Tab {
+            return "\t".to_owned();
+        }
+        let selection = self.selection();
+        let number = self.text.line(selection.start);
+        let stop = self.tab_width.max(1).into();
+        let line = self.text.line_start(number);
+        let is_same = last.0 == number && last.2 >= line;
+        let from = if is_same { last.2 } else { line };
+        let from = from.max(selection.start.saturating_sub(LOOKED_AT));
+        let own = self.text.part(from..selection.start);
+        let column = column_from(if is_same { last.1 } else { 0 }, &own, stop);
+        let new = to_stop(column, self.step(indent));
+        *last = (number, column.saturating_add(new), selection.end);
+        " ".repeat(new)
     }
 
     /// Backspace among the spaces that a line begins with: where it goes to, if that is a stop.
@@ -131,18 +156,19 @@ impl<M: 'static> Editor<M> {
 impl<M> Editor<M> {
     /// Changes several places as one step. What is selected stays so: what is new at its start is in it.
     fn change_places(&mut self, swaps: Vec<Swap>) {
-        let before = (self.anchor, self.caret.byte);
-        let goes = |byte: usize| {
-            let own = swaps.iter().take_while(|swap| swap.at < byte);
-            own.fold(byte, |to, swap| {
-                let gone = swap.removed.len().min(byte.saturating_sub(swap.at));
-                to.saturating_sub(gone).saturating_add(swap.inserted.len())
-            })
-        };
-        let after = (goes(before.0), goes(before.1));
-        self.shared.swap_places(swaps, before, after);
-        self.follow();
-        self.select_as(after);
+        let mut moves = Moves::default();
+        for swap in swaps.iter().rev() {
+            let end = swap.at.saturating_add(swap.removed.len());
+            moves.add(swap.at..end, swap.inserted.len());
+        }
+        let moves = moves.ready();
+        let before = self.places();
+        let after =
+            before.iter().map(|&(anchor, caret)| (moves.of(anchor, false), moves.of(caret, false)));
+        let after: Places = after.collect();
+        self.shared.swap(swaps, Kind::Other, before, Some(after.clone()));
+        self.follow_in_place();
+        self.set_places(&after);
     }
 }
 
@@ -153,7 +179,10 @@ mod tests {
     #[test]
     fn a_step_is_as_wide_as_it_looks() {
         assert_eq!([0, 1, 3, 4].map(|column| to_stop(column, 4)), [4, 3, 1, 4]);
-        assert_eq!(["", "ab", "\t", "a\tb", "abcd\t"].map(|text| column(text, 4)), [0, 2, 4, 5, 8]);
+        assert_eq!(
+            ["", "ab", "\t", "a\tb", "abcd\t"].map(|text| column_from(0, text, 4)),
+            [0, 2, 4, 5, 8]
+        );
         let steps = ["", "a", "  a", "    a", "      ", "\t\ta", "  \ta", " a\t"];
         assert_eq!(steps.map(|line| one_step(line, 4)), [0, 0, 2, 4, 4, 1, 3, 1]);
     }

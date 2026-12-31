@@ -5,6 +5,7 @@ use std::ops::Range;
 
 use paranoid_ui_base::{Button, Color, Point, Rect};
 
+use super::follow::Moves;
 use super::shared::TextCopy;
 use super::text::Text;
 use super::{Editor, Shown};
@@ -30,16 +31,13 @@ pub struct LineMark {
     pub is_hollow: bool,
 }
 
-/// Some bytes that were replaced, and how many there are now.
-pub(super) type Moved = (Range<usize>, usize);
-
 /// Where the marks of a text are in what became of it.
-pub(super) fn follow(marks: &mut [LineMark], old: &Text, new: &Text, moves: &[Moved]) {
+pub(super) fn follow(marks: &mut [LineMark], old: &Text, new: &Text, moves: &Moves) {
     // Of one change the lines are known, and what is before and after them is not looked at closely: a letter typed costs nothing then.
-    let (first, last) = match moves {
-        [] => return,
-        [(bytes, _)] => (old.line(bytes.start), old.line(bytes.end)),
-        _ => (0, usize::MAX),
+    let (first, last) = match moves.single() {
+        _ if moves.is_empty() => return,
+        Some(bytes) => (old.line(bytes.start), old.line(bytes.end)),
+        None => (0, usize::MAX),
     };
     for LineMark { lines, .. } in marks {
         if lines.end <= first {
@@ -55,20 +53,12 @@ pub(super) fn follow(marks: &mut [LineMark], old: &Text, new: &Text, moves: &[Mo
 }
 
 /// The same for one, by its bytes.
-fn follow_closely(lines: &Range<usize>, old: &Text, new: &Text, moves: &[Moved]) -> Range<usize> {
+fn follow_closely(lines: &Range<usize>, old: &Text, new: &Text, moves: &Moves) -> Range<usize> {
     let go = |line: usize, is_start: bool| {
         if line >= old.lines() {
             return new.lines();
         }
-        let byte = moves.iter().fold(old.line_start(line), |byte, (bytes, length)| {
-            if byte < bytes.start || (byte == bytes.start && !(is_start && bytes.is_empty())) {
-                byte
-            } else if byte >= bytes.end {
-                byte.saturating_sub(bytes.len()).saturating_add(*length)
-            } else {
-                bytes.start.saturating_add(byte.saturating_sub(bytes.start).min(*length))
-            }
-        });
+        let byte = moves.of(old.line_start(line), is_start);
         let line = new.line(byte);
         // What ends within a line now has some of it.
         if is_start || new.line_start(line) == byte { line } else { line.saturating_add(1) }
@@ -102,15 +92,15 @@ impl<M> Editor<M> {
             self.follow_others();
             Response::none().layout()
         };
-        let mut moves = Vec::new();
-        if !self.shared.shifts_since(of.number(), |shift| moves.push(shift.place())) {
+        let mut moves = Moves::default();
+        if !self.shared.shifts_since(of.number(), |shift| shift.add_to(&mut moves)) {
             return response;
         }
         for LineMark { lines, .. } in &mut marks {
             let end = lines.end.min(of.lines());
             *lines = lines.start.min(end)..end;
         }
-        follow(&mut marks, of.text(), &self.text, &moves);
+        follow(&mut marks, of.text(), &self.text, &moves.ready());
         if marks == self.line_marks {
             return response;
         }
@@ -283,13 +273,19 @@ mod tests {
         LineMark { lines, color: Color::rgb(1, 2, 3), is_hollow: false }
     }
 
+    fn moves(bytes: Range<usize>, new: &str) -> Moves {
+        let mut moves = Moves::default();
+        moves.add(bytes, new.len());
+        moves.ready()
+    }
+
     /// Where the lines of a text are after some bytes of it were replaced.
     fn after(text: &str, bytes: Range<usize>, new: &str, lines: Range<usize>) -> Range<usize> {
         let old = Text::new(text);
         let mut now = old.clone();
         now.replace(bytes.clone(), new);
         let mut marks = [mark(lines)];
-        follow(&mut marks, &old, &now, &[(bytes, new.len())]);
+        follow(&mut marks, &old, &now, &moves(bytes, new));
         marks[0].lines.clone()
     }
 
@@ -327,7 +323,7 @@ mod tests {
             lines.sort_unstable();
             let (bytes, lines) = (bytes[0]..bytes[1], lines[0]..lines[1]);
             now.replace(bytes.clone(), &new);
-            let moves = [(bytes, new.len())];
+            let moves = moves(bytes, &new);
             let mut marks = [mark(lines.clone())];
             follow(&mut marks, &old, &now, &moves);
             prop_assert_eq!(&marks[0].lines, &follow_closely(&lines, &old, &now, &moves));

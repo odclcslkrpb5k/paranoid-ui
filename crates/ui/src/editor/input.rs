@@ -5,14 +5,15 @@ use std::time::Duration;
 
 use paranoid_ui_base::{Button, Key, Modifiers, Offer, Point, Rect, Want};
 
+use super::carets::Caret;
 use super::history::Kind;
 use super::{By, Editor, Place, place_in};
 use crate::menu::is_menu_key;
 use crate::view::{Context, Editing, Measure, Response, Scroll, View as _, ViewEvent};
 
 /// The timer that scrolls while the pointer is held outside the view, and how often.
-const ALONG: u32 = 0;
-const ALONG_EVERY: Duration = Duration::from_millis(30);
+pub(super) const ALONG: u32 = 0;
+pub(super) const ALONG_EVERY: Duration = Duration::from_millis(30);
 
 /// 120ths of a wheel's step in the height of a line: three lines a step, as in GTK.
 const WHEEL: i64 = 40;
@@ -28,6 +29,8 @@ pub(super) struct Before {
     /// Where the caret is seen, and the piece that it is in.
     place: Option<(Rect, Rect)>,
     is_long: (bool, bool),
+    /// Of several, of which one more or less is something else in many places.
+    others: Vec<Caret>,
 }
 
 /// Whether there is more than has room, and so a scrollbar.
@@ -53,6 +56,12 @@ impl<M: 'static> Editor<M> {
         {
             return response;
         }
+        if let Some(response) = self.block_event(event) {
+            return response;
+        }
+        if let Some(response) = self.many_event(cx, event, text) {
+            return response;
+        }
         match event {
             ViewEvent::Key(key, held) => self.key(cx, key, held, text),
             ViewEvent::Pressed { at, button: Button::Left, held, count } => {
@@ -71,6 +80,7 @@ impl<M: 'static> Editor<M> {
                 None => Response::none(),
             },
             ViewEvent::Released { button: Button::Left, .. } if self.drag.take().is_some() => {
+                self.unite();
                 self.offer_selected(Response::none().stop_timer(ALONG))
             }
             ViewEvent::Cancelled => {
@@ -130,6 +140,7 @@ impl<M: 'static> Editor<M> {
             lines: self.text.lines(),
             place: self.caret_rect(self.caret).zip(Some(self.piece_rect(self.caret.byte))),
             is_long: (is_long(self.scroll()), is_long(self.scroll_aside())),
+            others: self.others.clone(),
         }
     }
 
@@ -154,7 +165,11 @@ impl<M: 'static> Editor<M> {
         let places = before.place.zip(now.place);
         response = match places {
             Some((from, to))
-                if is_still && before.selection.is_empty() && now.selection.is_empty() =>
+                if is_still
+                    && before.others.is_empty()
+                    && now.others.is_empty()
+                    && before.selection.is_empty()
+                    && now.selection.is_empty() =>
             {
                 // A letter typed, or the caret moved: the pieces that it is in, and was in.
                 let is_same = now.size.0 == before.size.0;
@@ -163,7 +178,9 @@ impl<M: 'static> Editor<M> {
             }
             _ => response.redraw(),
         };
-        let is_moved = now.caret.byte != before.caret.byte || now.selection != before.selection;
+        let is_moved = now.caret.byte != before.caret.byte
+            || now.selection != before.selection
+            || now.others != before.others;
         match &self.on_move {
             Some(message) if is_moved || now.size.0 != before.size.0 => response.message(message()),
             _ => response,
@@ -193,8 +210,8 @@ impl<M: 'static> Editor<M> {
         first.and(self.moved(cx, before, text))
     }
 
-    fn offer_selected(&self, response: Response<M>) -> Response<M> {
-        let text = self.selected_text();
+    pub(super) fn offer_selected(&self, response: Response<M>) -> Response<M> {
+        let text = if self.is_many() { self.all_selected() } else { self.selected_text() };
         if text.is_empty() { response } else { response.offer_selected_text(text) }
     }
 }
@@ -212,6 +229,12 @@ impl<M: 'static> Editor<M> {
         let before = self.before();
         self.goal = None;
         self.shared.close_step();
+        if self.has_many && held.ctrl && !held.shift && count < 2 {
+            self.keep_own();
+        } else if !(self.has_many && held.ctrl) {
+            // Shift goes on with the last made, and leaves the others.
+            self.leave_one();
+        }
         let place = self.place_at(at);
         let by = match count {
             0 | 1 => By::Letters,
@@ -250,15 +273,7 @@ impl<M: 'static> Editor<M> {
             return Response::none();
         };
         let before = self.before();
-        let is_outside = at.y < 0 || at.y >= self.room.h();
-        if is_outside {
-            // Further, the further out it is.
-            let out = if at.y < 0 { at.y } else { at.y.saturating_sub(self.room.h()) };
-            let by = i64::from(out).clamp(-200, 200).saturating_add(out.signum().into());
-            let by = by.checked_div(4).unwrap_or(0).saturating_add(out.signum().into());
-            self.position = self.scroll().clamp(self.scroll().position.saturating_add(by));
-            self.settle(false, cx, text);
-        }
+        let along = self.scroll_along(cx, at, text);
         let place = self.place_at(at);
         let own = self.around(place.byte, by);
         if by == By::Letters {
@@ -268,8 +283,7 @@ impl<M: 'static> Editor<M> {
         } else {
             (self.anchor, self.caret) = (first.start, Place::at(own.end.max(first.end)));
         }
-        let response = self.moved(cx, &before, text);
-        if is_outside { response.timer(ALONG, ALONG_EVERY) } else { response.stop_timer(ALONG) }
+        self.moved(cx, &before, text).and(along)
     }
 
     /// The menu. A press beside what is selected puts the caret there first.
@@ -307,19 +321,21 @@ impl<M: 'static> Editor<M> {
             let caret = self.caret_rect(self.caret).unwrap_or_default();
             return Response::none().edit_menu(caret, self.editing());
         }
+        let is_beyond = self.has_many && held.alt && held.shift && !held.ctrl && !held.logo;
+        if is_beyond && matches!(key, Key::Up | Key::Down) {
+            return self.add_beyond(if key == Key::Up { -1 } else { 1 }, cx, text);
+        }
         if held.alt || held.logo {
             return Response::unused();
         }
         let before = self.before();
-        if let Some(place) = self.goes_to(key, held, cx, text) {
+        if key == Key::Escape && self.leave_one() {
+            return self.moved(cx, &before, text);
+        }
+        let keeps_goal = matches!(key, Key::Up | Key::Down | Key::PageUp | Key::PageDown);
+        let to = |editor: &mut Self| editor.goes_to(key, held, cx, text);
+        if self.move_each(to, held.shift, keeps_goal) {
             self.shared.close_step();
-            if !matches!(key, Key::Up | Key::Down | Key::PageUp | Key::PageDown) {
-                self.goal = None;
-            }
-            self.caret = place;
-            if !held.shift {
-                self.anchor = place.byte;
-            }
             let response = self.moved(cx, &before, text);
             return if held.shift { self.offer_selected(response) } else { response };
         }
@@ -329,15 +345,25 @@ impl<M: 'static> Editor<M> {
         if let Key::Char(c) = key {
             self.typed(cx, c.encode_utf8(&mut [0; 4]), Kind::Typed, text)
         } else if key == Key::Enter {
-            let indent = if self.keeps_indent { self.indent() } else { String::new() };
-            self.typed(cx, &["\n", &indent].concat(), Kind::Typed, text)
+            let new = |editor: &mut Self, _| {
+                let indent = if editor.keeps_indent { editor.indent() } else { String::new() };
+                ["\n", &indent].concat()
+            };
+            if self.is_many() {
+                return self.type_each(cx, new, Kind::Typed, text);
+            }
+            let new = new(self, 0);
+            self.typed(cx, &new, Kind::Typed, text)
         } else if let Some(indent) = self.indent.filter(|_| key == Key::Tab && self.takes_tab) {
             self.tab(held.shift, indent, cx, text)
         } else if key == Key::Tab && self.takes_tab && !held.shift {
             self.typed(cx, "\t", Kind::Typed, text)
         } else if matches!(key, Key::Backspace | Key::Delete) {
-            let stop = self.stop_before().filter(|_| key == Key::Backspace);
-            let to = stop.unwrap_or_else(|| self.text.step(self.caret.byte, key == Key::Delete));
+            let to = |editor: &Self| {
+                let stop = editor.stop_before().filter(|_| key == Key::Backspace);
+                let letter = || editor.text.step(editor.caret.byte, key == Key::Delete);
+                stop.unwrap_or_else(letter)
+            };
             self.erase(cx, to, text)
         } else {
             Response::unused()
@@ -364,6 +390,7 @@ impl<M: 'static> Editor<M> {
         let letter = if let Key::Char(letter) = key { letter.to_ascii_lowercase() } else { ' ' };
         match letter {
             'a' if !held.shift => {
+                self.leave_one();
                 (self.anchor, self.caret) = (0, Place::at(self.text.len()));
                 self.shared.close_step();
                 self.goal = None;
@@ -376,13 +403,21 @@ impl<M: 'static> Editor<M> {
                     .fold(response, |response, message| response.message(message()));
                 self.offer_selected(response)
             }
+            'c' if !held.shift && self.block_text().is_some() => {
+                let text = self.block_text().unwrap_or_default().to_owned();
+                Response::none().copy(Offer::new().text(text))
+            }
             'c' | 'x' if !held.shift => {
-                let selected = self.selected_text();
+                let Some(selected) = self.copied() else {
+                    return Response::none().bell();
+                };
                 if selected.is_empty() {
                     return Response::none();
                 }
                 let copied = Response::none().copy(Offer::new().text(selected));
-                if letter == 'x' && can_change {
+                if letter == 'x' && can_change && self.is_many() {
+                    copied.and(self.cut_each(cx, text))
+                } else if letter == 'x' && can_change {
                     copied.and(self.typed(cx, "", Kind::Other, text))
                 } else {
                     copied
@@ -404,20 +439,40 @@ impl<M: 'static> Editor<M> {
                 }
             }
             _ if can_change && (key == Key::Backspace || key == Key::Delete) => {
-                let to = self.text.word_step(self.caret.byte, key == Key::Delete);
+                let to =
+                    |editor: &Self| editor.text.word_step(editor.caret.byte, key == Key::Delete);
                 self.erase(cx, to, text)
             }
             _ => Response::unused(),
         }
     }
 
-    /// Deletes what is selected, or from the caret to a byte.
-    fn erase(&mut self, cx: &Context<'_>, to: usize, text: &mut Measure<'_>) -> Response<M> {
+    /// Deletes what is selected, or from the caret to a byte: at each caret.
+    fn erase(
+        &mut self,
+        cx: &Context<'_>,
+        to: impl Fn(&Self) -> usize,
+        text: &mut Measure<'_>,
+    ) -> Response<M> {
         if self.is_read_only {
             return Response::unused();
         }
         let before = self.before();
         let selection = self.selection();
+        if self.is_many() {
+            let is_selected = self.selections().iter().any(|one| !one.bytes().is_empty());
+            let kind = if is_selected { Kind::Other } else { Kind::Erased };
+            let what = |editor: &mut Self, _| {
+                let (to, at, selection) = (to(editor), editor.caret.byte, editor.selection());
+                let bytes = if selection.is_empty() { to.min(at)..to.max(at) } else { selection };
+                (bytes, String::new())
+            };
+            return match self.change_each(what, kind) {
+                Some(true) => self.changed(cx, &before, text),
+                Some(false) | None => Response::none(),
+            };
+        }
+        let to = to(self);
         let (bytes, kind) = if selection.is_empty() {
             (to.min(self.caret.byte)..to.max(self.caret.byte), Kind::Erased)
         } else {
@@ -441,6 +496,9 @@ impl<M: 'static> Editor<M> {
         if self.is_read_only {
             return Response::unused();
         }
+        if self.is_many() {
+            return self.type_each(cx, |_, _| new.to_owned(), kind, text);
+        }
         let before = self.before();
         let selection = self.selection();
         let rest = self.text.len().saturating_sub(selection.len());
@@ -462,6 +520,9 @@ impl<M: 'static> Editor<M> {
         new: &str,
         text: &mut Measure<'_>,
     ) -> Response<M> {
+        if self.is_many() {
+            return self.paste_each(cx, new, text);
+        }
         self.typed(cx, &without_unseen(new), Kind::Other, text)
     }
 }
@@ -533,9 +594,17 @@ impl<M: 'static> Editor<M> {
         self.beside(is_right, cx, text)
     }
 
+    /// Whether the piece of a line that a byte is in goes from left to right, letter by letter, so that nobody has to look at how it is laid out.
+    fn is_plain(&self, byte: usize) -> bool {
+        self.composed.is_none() && self.text.find(byte).text.is_ascii()
+    }
+
     /// Whether the line that the caret is on goes from right to left.
     fn is_backward(&mut self, cx: &Context<'_>, text: &mut Measure<'_>) -> bool {
         let at = self.caret;
+        if self.is_plain(at.byte) {
+            return false;
+        }
         let shown = self.lay_out(self.text.find(at.byte).start, cx, text);
         let line = shown.layout.line_of(at.byte.saturating_sub(shown.start), at.is_end);
         shown.layout.is_backward(line)
@@ -544,6 +613,9 @@ impl<M: 'static> Editor<M> {
     /// One step to the right or the left, as it is seen.
     fn beside(&mut self, is_right: bool, cx: &Context<'_>, text: &mut Measure<'_>) -> Place {
         let at = self.caret;
+        if !at.is_end && self.is_plain(at.byte) {
+            return Place::at(self.text.step(at.byte, is_right));
+        }
         let shown = self.lay_out(self.text.find(at.byte).start, cx, text);
         let own = at.byte.saturating_sub(shown.start);
         if let Some(to) = shown.layout.beside(own, at.is_end, is_right) {
@@ -558,7 +630,12 @@ impl<M: 'static> Editor<M> {
     }
 
     /// So many lines further down, or up, as near as can be to where the caret was across.
-    fn up_or_down(&mut self, by: i32, cx: &Context<'_>, text: &mut Measure<'_>) -> Place {
+    pub(super) fn up_or_down(
+        &mut self,
+        by: i32,
+        cx: &Context<'_>,
+        text: &mut Measure<'_>,
+    ) -> Place {
         let at = self.caret;
         let mut shown = self.lay_out(self.text.find(at.byte).start, cx, text);
         let own = at.byte.saturating_sub(shown.start);

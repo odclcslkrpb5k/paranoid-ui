@@ -7,7 +7,7 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use super::follow::{Edit, Edits, Log, Shift};
-use super::history::{History, Kind, Step, Swap, Version};
+use super::history::{History, Kind, Places, Step, Swap, Version};
 use super::text::Text;
 
 /// How the lines of a text end.
@@ -177,7 +177,7 @@ struct Inner {
 }
 
 /// More places than this are changed as one, with all that is between them: whoever follows a text is not told of each.
-const MOST_PLACES: usize = 10_000;
+pub(super) const MOST_PLACES: usize = 10_000;
 
 impl Inner {
     /// The same as one change, from the first place to the last.
@@ -193,9 +193,13 @@ impl Inner {
         Swap { at, removed, inserted }
     }
 
-    fn put_in(&mut self, bytes: Range<usize>, new: &str) {
-        self.text.replace(bytes.clone(), new);
-        self.log.add(bytes, new);
+    /// Puts texts in the place of others, all at once.
+    fn put_in(&mut self, edits: &[(Range<usize>, &str)]) {
+        self.text.replace_all(edits);
+        // From the last to the first, so that none moves those that are still to come.
+        for (bytes, new) in edits.iter().rev() {
+            self.log.add(bytes.clone(), new);
+        }
     }
 
     /// Lines end otherwise now. That is a change even if it is all there is, and whoever follows the text has to hear of it.
@@ -207,9 +211,7 @@ impl Inner {
     }
 
     fn add(&mut self, step: Step, kind: Kind) {
-        for (bytes, new) in step.forward() {
-            self.put_in(bytes, new);
-        }
+        self.put_in(&step.forward());
         if let Some((_, after)) = step.ends {
             self.end_lines(after, &step);
         }
@@ -441,25 +443,11 @@ impl EditorText {
         }
     }
 
-    /// One change by an editor, with what was selected in it.
-    pub(super) fn swap(&self, bytes: Range<usize>, new: &str, kind: Kind, before: (usize, usize)) {
-        let mut inner = self.get_mut();
-        let removed = inner.text.part(bytes.clone());
-        let swap = Swap { at: bytes.start, removed, inserted: new.to_owned() };
-        inner.add(Step { swaps: vec![swap], before: Some(before), ..Step::default() }, kind);
-    }
-
-    /// Several changes by an editor as one step, in the order of the text, with what is selected before and after.
-    pub(super) fn swap_places(
-        &self,
-        swaps: Vec<Swap>,
-        before: (usize, usize),
-        after: (usize, usize),
-    ) {
+    /// Changes by an editor as one step, in the order of the text, with what is selected before them, and after if that is not the end of the first.
+    pub(super) fn swap(&self, swaps: Vec<Swap>, kind: Kind, before: Places, after: Option<Places>) {
         let mut inner = self.get_mut();
         let swaps = if swaps.len() > MOST_PLACES { vec![inner.in_one(&swaps)] } else { swaps };
-        let step = Step { swaps, before: Some(before), after: Some(after), ..Step::default() };
-        inner.add(step, Kind::Other);
+        inner.add(Step { swaps, before: Some(before), after, ..Step::default() }, kind);
     }
 
     /// What is done next is a step of its own.
@@ -471,9 +459,7 @@ impl EditorText {
     pub(super) fn turn_back(&self) -> Option<Step> {
         let mut inner = self.get_mut();
         let step = inner.history.undo()?;
-        for (bytes, old) in step.backward() {
-            inner.put_in(bytes, old);
-        }
+        inner.put_in(&step.backward());
         if let Some((before, _)) = step.ends {
             inner.end_lines(before, &step);
         }
@@ -485,9 +471,7 @@ impl EditorText {
     pub(super) fn turn_forward(&self) -> Option<Step> {
         let mut inner = self.get_mut();
         let step = inner.history.redo()?;
-        for (bytes, new) in step.forward() {
-            inner.put_in(bytes, new);
-        }
+        inner.put_in(&step.forward());
         if let Some((_, after)) = step.ends {
             inner.end_lines(after, &step);
         }
@@ -500,6 +484,7 @@ impl EditorText {
 mod tests {
     use proptest::prelude::*;
 
+    use super::super::follow::Moves;
     use super::super::text::tests::check;
     use super::*;
 
@@ -568,9 +553,9 @@ mod tests {
         let last = text.edits_since(later);
         assert_eq!((last.edits.map(|edits| edits.len()), last.to), (Some(1), text.number()));
         // Where they were is known all the same.
-        let mut place = 5;
-        assert!(text.shifts_since(start, |shift| place = shift.moves(place)));
-        assert_eq!(place, 5 + 1 + (1 << 20) + 1);
+        let mut moves = Moves::default();
+        assert!(text.shifts_since(start, |shift| shift.add_to(&mut moves)));
+        assert_eq!(moves.ready().of(5, false), 5 + 1 + (1 << 20) + 1);
         text.set("new");
         assert_eq!(text.edits_since(after).edits, None);
         assert!(!text.shifts_since(after, |_| {}));

@@ -65,6 +65,10 @@ The finding of installed formes (2026-12-29) brought 76: starting a program, rea
 
 Subtitles that are pictures (the same day) brought 169: the threads that the outline of text has as well, and rows of a picture that are looked through and put together. All sizes are bounded first. No new kind.
 
+Several carets and a block between two lines (2026-12-31) brought 179: `unicode-segmentation` where a layout looks for a word and a place, the standard library's sorting and its hash maps, and room for texts in memory. That review
+found one that mattered, though it is no panic but the end of the program: a long text pasted at thousands of carets, or one long line copied for each of them, was put together before it was found to be too much. Now it
+stops as soon as it is over what the editor takes, which a test does.
+
 What Tab does in code (2026-12-31) brought 22: room for a text in memory, spaces of which there are 255 at most, and the text's `RefCell`, which is borrowed in a call that calls nothing of the application's. No new kind.
 
 Tabs that go to another process (2026-12-31) brought 55, most of them old ones in functions with other names now. A tab is moved in its list from the index that was just found there. No new kind.
