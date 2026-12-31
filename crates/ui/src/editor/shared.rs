@@ -40,7 +40,7 @@ impl LineEnds {
         }
     }
 
-    const fn sign(self) -> &'static str {
+    pub(super) const fn sign(self) -> &'static str {
         match self {
             Self::Unix => "\n",
             Self::Dos => "\r\n",

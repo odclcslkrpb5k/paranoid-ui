@@ -15,9 +15,15 @@ use std::fmt;
 use std::io::{self, Read as _};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, TryLockError};
+use std::time::SystemTime;
+
+use encoding::Encoded;
+use place::Stamp;
 
 pub use encoding::{Encoding, Unencodable};
-pub use recovery::{Found, Kept, Left, Recovery, RecoveryNews, recovery_folder};
+pub use recovery::{
+    Changes, Found, Kept, KeptText, Left, Recovery, RecoveryNews, WithChanges, recovery_folder,
+};
 pub use save::{InPlace, Over, SaveError, Saved};
 pub use version::FileVersion;
 pub use watch::{News, Watch};
@@ -103,6 +109,8 @@ enum Look {
 #[derive(Clone, Copy, Debug)]
 struct Known {
     seen: Seen,
+    /// Of the file when that was seen, if any change since would show in it.
+    stamp: Option<Stamp>,
     /// The encoding that the user chose, and the one of the last save.
     chosen: Option<Encoding>,
     saved: Option<Encoding>,
@@ -123,7 +131,7 @@ impl Document {
     #[must_use]
     pub fn at(path: impl Into<PathBuf>, most: usize) -> Self {
         let path = path.into().into();
-        let known = Known { seen: Seen::Nothing, chosen: None, saved: None };
+        let known = Known { seen: Seen::Nothing, stamp: None, chosen: None, saved: None };
         Self { path, most, known: Arc::new(Mutex::new(known)) }
     }
 
@@ -143,8 +151,9 @@ impl Document {
     /// Why there is no text.
     pub fn read(&self, encoding: Option<Encoding>) -> Result<FileText, ReadError> {
         let mut known = self.known();
-        let text = read(&self.path, self.most, encoding)?;
-        *known = Known { seen: Seen::Is(text.version), chosen: encoding, saved: None };
+        let Read { text, stamp } = read(&self.path, self.most, encoding);
+        let text = text?;
+        *known = Known { seen: Seen::Is(text.version), stamp, chosen: encoding, saved: None };
         Ok(text)
     }
 
@@ -157,14 +166,26 @@ impl Document {
     /// Writes the text, if the file is still what `over` says. It is then all there or not at all, even if
     /// the machine stops, but for the cases that `InPlace` names.
     ///
+    /// The text can be a `str` or a `String`, or anything else that writes itself with `{}`, such as an editor's `TextCopy`: it is written
+    /// as it comes, and never put together. It has to write the same each time, as it is asked twice.
+    ///
     /// # Errors
     /// Why it is not saved. The file is as it was, but for `SaveError::Damaged`.
-    pub fn save(&self, text: &str, encoding: Encoding, over: Over) -> Result<Saved, SaveError> {
-        let bytes = encoding.encode(text)?;
+    pub fn save(
+        &self,
+        text: &(impl fmt::Display + ?Sized),
+        encoding: Encoding,
+        over: Over,
+    ) -> Result<Saved, SaveError> {
+        // Read once more than it must be, so that a character that cannot be saved is found before anything is touched.
+        let text = Encoded { text: &text, encoding };
+        let length = text.length()?;
         let mut known = self.known();
-        let saved = save::save(&self.path, &bytes, over)?;
+        let saved = save::save(&self.path, text, length, over)?;
         *known = Known {
             seen: Seen::Is(saved.version),
+            // Somebody may write in the same tick of the clock.
+            stamp: None,
             chosen: known.chosen.filter(|chosen| *chosen == encoding),
             saved: Some(encoding),
         };
@@ -181,7 +202,7 @@ impl Document {
     }
 
     /// Whether another program has changed the file since this one read or wrote it, or was last told.
-    /// For when a window gets the focus: a watch hears nothing of what another computer does.
+    /// For when a window gets the focus: a watch hears nothing of what another computer does. A file that the system says is the same is not read.
     ///
     /// A text that does not say its encoding is read in the one that the user chose, or that it was saved in.
     #[must_use]
@@ -204,27 +225,62 @@ impl Document {
     }
 
     fn look_with(&self, known: &mut Known, is_doubtful: impl Fn(&News) -> bool) -> Look {
-        let read = read(&self.path, self.most, None);
-        let said = match &read {
+        if self.is_same(known) {
+            return Look::Same;
+        }
+        known.stamp = None;
+        let mut read = read(&self.path, self.most, None);
+        let said = match &read.text {
             Ok(text) if text.is_guess => known.chosen.or(known.saved),
             // Only the user can know that it is one all the same.
             Err(ReadError::NotText) => known.chosen,
             Ok(_) | Err(_) => None,
         };
-        let read = if said.is_some() { self::read(&self.path, self.most, said) } else { read };
+        if said.is_some() {
+            // Not both at once, for they may be long.
+            read.text = Err(ReadError::NotText);
+            read = self::read(&self.path, self.most, said);
+        }
+        let Read { text: read, stamp } = read;
         let (now, news) = match read {
             Ok(text) => (Seen::Is(text.version), News::Changed(text)),
             Err(ReadError::Missing) => (Seen::Nothing, News::Gone),
             Err(why) => (Seen::Unreadable, News::Unreadable(why)),
         };
+        if known.seen != now && is_doubtful(&news) {
+            return Look::Doubtful;
+        }
+        known.stamp = stamp;
         if known.seen == now {
             return Look::Same;
         }
-        if is_doubtful(&news) {
-            return Look::Doubtful;
-        }
         known.seen = now;
         Look::News(news)
+    }
+
+    /// Whether the file is what it was, without holding what is in it. Then it notes the stamp, to know that by it the next time.
+    fn is_same(&self, known: &mut Known) -> bool {
+        let began = SystemTime::now();
+        let Ok(state) = self.path.metadata() else { return false };
+        let stamp = Stamp::of(&state);
+        if known.stamp == Some(stamp) {
+            return true;
+        }
+        let Seen::Is(version) = known.seen else { return false };
+        // What is longer or shorter is another text.
+        if !state.is_file() || state.len() != version.length {
+            return false;
+        }
+        let there = place::open(&self.path).and_then(|file| {
+            let there = FileVersion::read(&file, version.length.saturating_add(1))?;
+            Ok((there, Stamp::of(&file.metadata()?)))
+        });
+        // Not if somebody wrote to it meanwhile.
+        if !there.is_ok_and(|there| there == (version, stamp)) {
+            return false;
+        }
+        known.stamp = Some(stamp).filter(|stamp| stamp.is_sure(version.length, began));
+        true
     }
 
     fn known(&self) -> MutexGuard<'_, Known> {
@@ -232,32 +288,81 @@ impl Document {
     }
 }
 
-fn read(path: &Path, most: usize, encoding: Option<Encoding>) -> Result<FileText, ReadError> {
-    let bytes = bytes(path, most)?;
+/// What came of reading a file, and its stamp, if that is of use.
+#[derive(Debug)]
+struct Read {
+    text: Result<FileText, ReadError>,
+    stamp: Option<Stamp>,
+}
+
+fn read(path: &Path, most: usize, encoding: Option<Encoding>) -> Read {
+    let (bytes, stamp) = match bytes(path, most) {
+        Ok(read) => read,
+        Err(why) => return Read { text: Err(why), stamp: None },
+    };
     let version = FileVersion::of(&bytes);
-    let (text, encoding, is_guess) = encoding::decode(bytes, encoding).ok_or(ReadError::NotText)?;
-    Ok(FileText { text, encoding, is_guess, version })
+    let text = encoding::decode(bytes, encoding)
+        .map(|(text, encoding, is_guess)| FileText { text, encoding, is_guess, version })
+        .ok_or(ReadError::NotText);
+    Read { text, stamp }
 }
 
 /// What is in a file, of one moment if whoever writes to it lets it be.
-fn bytes(path: &Path, most: usize) -> Result<Vec<u8>, ReadError> {
+fn bytes(path: &Path, most: usize) -> Result<(Vec<u8>, Option<Stamp>), ReadError> {
     let mut all = Vec::new();
+    let limit = u64::try_from(most).unwrap_or(u64::MAX);
     for _ in 0..TRIES {
+        let began = SystemTime::now();
         let file = place::open(path)?;
         let before = file.metadata()?;
         if !before.is_file() {
             return Err(ReadError::NotAFile);
         }
-        // One more than allowed, to know of it. A file of the system's may be longer than it says.
-        let limit = u64::try_from(most).unwrap_or(u64::MAX).saturating_add(1);
+        if before.len() > limit {
+            return Err(ReadError::TooLong { most });
+        }
         all.clear();
-        (&file).take(limit).read_to_end(&mut all)?;
+        // At once and no more than that: a vector that grows takes twice as much for a while.
+        let room = usize::try_from(before.len()).unwrap_or(most).saturating_add(1);
+        all.try_reserve_exact(room).map_err(io::Error::from)?;
+        // One more than allowed, to know of it. A file of the system's may be longer than it says.
+        (&file).take(limit.saturating_add(1)).read_to_end(&mut all)?;
         if all.len() > most {
             return Err(ReadError::TooLong { most });
         }
         if place::is_same(&before, &file.metadata()?) {
-            break;
+            let stamp = Stamp::of(&before);
+            let length = u64::try_from(all.len()).unwrap_or(u64::MAX);
+            let is_sure = stamp.is_sure(length, began);
+            return Ok((all, is_sure.then_some(stamp)));
         }
     }
-    Ok(all)
+    Ok((all, None))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_file_that_the_system_says_is_the_same_is_not_read() {
+        let path = std::env::temp_dir().join(format!("paranoid-look-{}", std::process::id()));
+        std::fs::write(&path, "one").unwrap();
+        let (document, _) = Document::open(&path, 100).unwrap();
+        assert!(document.known().stamp.is_none(), "it was written just now");
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        assert!(document.look().is_none());
+        let stamp = document.known().stamp;
+        assert_eq!(stamp, Some(Stamp::of(&path.metadata().unwrap())));
+        // It would see that there is something else, if it read it.
+        document.known().seen = Seen::Is(FileVersion::of(b"two"));
+        assert!(document.look().is_none());
+        // Once more in its place, and as long: then it is read.
+        std::fs::write(&path, "two").unwrap();
+        assert!(document.look().is_none());
+        assert!(document.known().stamp.is_none());
+        std::fs::write(&path, "six").unwrap();
+        assert!(matches!(document.look(), Some(News::Changed(text)) if text.text == "six"));
+        std::fs::remove_file(&path).unwrap();
+    }
 }

@@ -7,12 +7,12 @@ use std::sync::Arc;
 use std::thread;
 
 use paranoid_ui::{
-    App, Dialog, Editor, Family, Id, Key, Label, Options, Program, Proxy, Size, UiError, Version,
-    Window, WindowId, run,
+    App, Dialog, Editor, Family, Id, Key, Label, Options, Program, Proxy, Size, TextCopy, UiError,
+    Version, Window, WindowId, run,
 };
 use paranoid_ui_document::{
     Document, Encoding, FileText, Found, Kept, Left, News, Over, ReadError, Recovery, RecoveryNews,
-    SaveError, Saved, Watch, recovery_folder,
+    SaveError, Saved, Watch, WithChanges, recovery_folder,
 };
 
 /// The most bytes of a file: what the editor takes.
@@ -90,7 +90,7 @@ impl Notes {
             let message = if needs_copy && matches!(document.in_place(), Ok(Some(_))) {
                 Message::CopyFirst
             } else {
-                let saved = document.save(&copy.to_string(), encoding, over);
+                let saved = document.save(&copy, encoding, over);
                 Message::Saved(copy.version(), Arc::new(saved))
             };
             drop(proxy.send(message));
@@ -191,8 +191,8 @@ impl Notes {
             let copy = editor.shared().copy();
             let (path, encoding) = (self.document.path().to_owned(), self.encoding);
             let over = if let Over::Version(version) = self.over { Some(version) } else { None };
-            // Put together on the recovery's thread.
-            let make = move || Kept { path: Some(path), encoding, over, text: copy.to_string() };
+            let text = WithChanges { text: copy, since: TextCopy::changes_since };
+            let make = move || Kept { path: Some(path), encoding, over, text };
             return Ok(Some(recovery.keep(make)));
         }
         Ok(None)

@@ -71,6 +71,9 @@ stops as soon as it is over what the editor takes, which a test does.
 
 What Tab does in code (2026-12-31) brought 22: room for a text in memory, spaces of which there are 255 at most, and the text's `RefCell`, which is borrowed in a call that calls nothing of the application's. No new kind.
 
+Saving in pieces and recovery of changes (2026-12-31) brought 25 and took as many: the standard library's reading, copying and buffered writing of files, which check numbers of bytes that the system gave, and the system's clock. The lines before a
+recovered text are cut off after a line end that was just found there. No new kind. What a file of changes says is counted with checks, and is refused if it is not of the text.
+
 Tabs that go to another process (2026-12-31) brought 55, most of them old ones in functions with other names now. A tab is moved in its list from the index that was just found there. No new kind.
 
 Marks beside an editor's lines (2026-12-30) brought 44: the counting of characters by `unicode-segmentation`, which goes over the same text at each step of the caret, a count of marks in memory, and room for a message in a

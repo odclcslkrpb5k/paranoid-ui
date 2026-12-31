@@ -248,7 +248,7 @@ plant_line_has_dark_corners() { sed -i 's/\*dark = (\*dark).max(coverage(reach +
 plant_password_window_has_a_line_out() { sed -i 's/if spot.is_some()$/if spot.is_none()/' crates/ui/src/input_method/typing.rs; }
 plant_labels_lie_over_each_other() { sed -i 's/if is_whole \&\& has_room {/if is_whole || has_room {/' crates/ui/src/labels.rs; }
 plant_letters_stay_behind() { sed -i 's/Some(drawn) => Some(Drawn { place: letters.place, ..drawn }),/Some(drawn) => Some(drawn),/' crates/x11/src/film.rs; }
-plant_saves_over_what_others_wrote() { sed -i 's/if FileVersion::of(&read) != known {/if FileVersion::of(\&read).length != known.length {/' crates/document/src/save.rs; }
+plant_saves_over_what_others_wrote() { sed -i 's/if there != known {/if there.length != known.length {/' crates/document/src/save.rs; }
 plant_saves_over_a_save_of_the_moment() { sed -i 's/^    if is_known {/    if !is_known {/' crates/document/src/save.rs; }
 plant_saved_file_loses_permissions() { sed -i 's/of.permissions().mode() & RWX/of.permissions().mode() \& RWX \& 0o600/' crates/document/src/save.rs; }
 plant_second_name_keeps_the_old_text() { sed -i 's/let why = if old.state.nlink() > 1 {/let why = if old.state.nlink() > 9 {/' crates/document/src/save.rs; }
@@ -256,8 +256,8 @@ plant_own_save_is_told_as_news() { sed -i 's/seen: Seen::Is(saved.version),/seen
 plant_replaced_file_is_not_heard() { sed -i 's/| WatchFlags::MOVED_TO$/| WatchFlags::MOVED_FROM/' crates/document/src/watch.rs; }
 plant_left_text_is_offered_twice() { sed -i 's/FlockOperation::NonBlockingLockExclusive/FlockOperation::NonBlockingLockShared/' crates/document/src/recovery.rs; }
 plant_copies_are_for_all_to_see() { sed -i 's/recursive(true).mode(0o700)/recursive(true).mode(0o755)/' crates/document/src/recovery.rs; }
-plant_saved_text_leaves_a_copy() { sed -i 's/if let Err(why) = slot.clear() {/if let Err(why) = slot.remove_name("") {/' crates/document/src/recovery.rs; }
-plant_other_end_of_utf16() { sed -i 's/units(MARK_BE, u16::to_be_bytes)/units(MARK_BE, u16::to_le_bytes)/' crates/document/src/encoding.rs; }
+plant_saved_text_leaves_a_copy() { sed -i 's|        self.remove_name(&self.text_name())?;|        self.remove_name(\&self.new_name())?;|' crates/document/src/recovery.rs; }
+plant_other_end_of_utf16() { sed -i 's/copied().flat_map(u16::to_be_bytes)/copied().flat_map(u16::to_ne_bytes)/' crates/document/src/encoding.rs; }
 plant_line_ends_come_twice() { sed -i 's/Self::Dos => new.replace("\\r\\n", "\\n").into(),/Self::Dos => new.replace("\\r\\n", "\\r").into(),/' crates/ui/src/editor/shared.rs; }
 plant_stray_line_end_is_seen() { sed -i 's/^const UNSEEN: &str = "\\u{1}";/const UNSEEN: \&str = "\\u{c}";/' crates/ui/src/editor.rs; }
 plant_emptied_file_is_told_at_once() { sed -i 's/News::Changed(text) => text.text.is_empty(),/News::Changed(text) => text.is_guess,/' crates/document/src/watch.rs; }
@@ -357,6 +357,14 @@ plant_block_stays_out_of_sight() { sed -i 's/            self.position = self.po
 plant_long_line_is_copied_for_each() { sed -i 's/(length <= self.max.max(self.text.len())).then(|| self.text.part(bytes))/(length > 0).then(|| self.text.part(bytes))/' crates/ui/src/editor/carets.rs; }
 plant_line_taken_out_is_drawn_at_the_caret() { sed -i 's/        self.changed(cx, \&before, text).redraw()$/        self.changed(cx, \&before, text)/' crates/ui/src/editor/indent.rs; }
 plant_redo_draws_the_caret_only() { sed -i '/if self.turn_forward() {/{n;s/.redraw()$//}' crates/ui/src/editor/input.rs; }
+plant_half_a_text_stays_behind_the_old() { sed -i 's/    file.set_len(end)?;/    file.set_len(end.max(file.metadata()?.len()))?;/' crates/document/src/save.rs; }
+plant_writes_into_what_others_wrote() { sed -i 's/Ok(known.is_none() || place::is_same/Ok(known.is_none() || length > 0 || place::is_same/' crates/document/src/save.rs; }
+plant_stamp_of_the_same_tick_is_believed() { sed -i 's/age.is_some_and(|age| age > tick)/age.is_some_and(|age| age > tick.min(TICK))/' crates/document/src/place.rs; }
+plant_look_believes_any_stamp() { sed -i 's/filter(|stamp| stamp.is_sure(version.length, began))/filter(|stamp| version.length > 0 || stamp.is_sure(0, began))/' crates/document/src/lib.rs; }
+plant_torn_changes_are_believed() { sed -i 's/let is_whole = version(id, number, body).hash == /let is_whole = version(id, number, body).hash >= /' crates/document/src/recovery/changes.rs; }
+plant_saved_text_leaves_its_changes() { sed -i 's/        self.remove_name(&self.changes_name())$/        self.remove_name(\&self.new_name())/' crates/document/src/recovery.rs; }
+plant_changes_outgrow_the_text() { sed -i 's/(count <= MOST_CHANGES \&\& end <= self.whole)/(count <= MOST_CHANGES \&\& end >= self.end)/' crates/document/src/recovery/disk.rs; }
+plant_changes_count_a_line_end_as_one() { sed -i 's|chunks.narrow(end)|chunks.narrow(1)|' crates/ui/src/editor/since.rs; }
 plant_popup_keys_go_astray() { sed -i 's/let is_held = self.grab(id, Shared { mouse: true, keys: false })?;/let is_held = self.grab(id, Shared { mouse: true, keys: true })?;/' "$window"; }
 plant_window_stays_too_small() { sed -i 's/fixed.unwrap_or_else(|| now.max(min))/fixed.unwrap_or_else(|| now.max(now))/' "$window"; }
 plant_number_past_its_range() { sed -i 's/number.value = to.clamp(number.least, number.most);/number.value = to.clamp(number.least, number.most.max(9999));/' crates/ui/src/number.rs; }

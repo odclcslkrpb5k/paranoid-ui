@@ -12,6 +12,7 @@ mod history;
 mod indent;
 mod input;
 mod shared;
+mod since;
 mod text;
 
 use std::collections::BTreeMap;

@@ -170,6 +170,9 @@ In this order (owner, 2026-12-27; Chase put next on 2026-12-28). What a project 
    window asked for only then: 19 ms, and 36.4 to 51. The window manager then waits for the picture, which is drawn beside its work today. Asked for at once, with the picture handed over as the background while the
    window manager is at it: 13 ms, and 36.5. A millisecond at best, within what the runs differ. On a desktop whose window manager takes 50 ms, as Foresheet measured on the owner's, it may be otherwise: that was not tried.
 
+21. ~~All that is found, as ranges.~~ Done (2026-12-31). 22. ~~Saving in pieces.~~ 24. ~~A watch that does not read what is the same.~~ 23. ~~Recovery that writes changes only.~~ Done (2026-12-31): [document.md](document.md).
+   Later: 13, new colours for some lines only, and what is left of 14, loading and finding on a thread.
+
 **Quoin's tabs go to another process** (its user, 2026-12-31), or out into a new window: `TabBar::on_pull` and `on_drop`, `Ui::accept_drops_anywhere`. Done: [drag.md](drag.md).
 
 **Nothing new after that until the projects use what there is** (owner, 2026-12-29). What they report or miss is done at once.

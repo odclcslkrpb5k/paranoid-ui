@@ -47,6 +47,7 @@ let editor = Editor::showing(&text);
   copied.
 - **`copy()`** is the text as it is now, for a thread: to be saved, searched or compared. It takes no time, whatever the length, and stays as it is while the user goes on typing. It
   has its `version()`, for `saved`, and its `number()`, for `edits_since`.
+- **`changes_since(&earlier)`** says what to do to an earlier copy to have this one, in bytes of a file. It costs what was changed, and nothing for the rest. For the recovery file: [document.md](document.md).
 - **`change(edits, ends, mark)`** is for what another program wrote: any number of places as one step to undo, and how the lines end now. Carets, selections and what is in sight stay at
   their text. `turn_into(text, mark)` does it for a whole new text, with one place from the first difference to the last. The text is then the other one, byte for byte.
 - **`undone()`** has the mark of the step that was taken back last, so that a program can say: this takes back what another program wrote.

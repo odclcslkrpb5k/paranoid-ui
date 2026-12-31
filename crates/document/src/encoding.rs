@@ -1,6 +1,9 @@
 //! Bytes to text and back. What is read and written unchanged is the same to the byte.
 
-use std::fmt;
+use std::fmt::{self, Write as _};
+use std::io;
+
+use crate::version::ROOM;
 
 /// How a file has its text. The names with a mark start with a byte order mark, which is not in the text.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -70,22 +73,129 @@ impl Encoding {
         }
     }
 
-    pub(crate) fn encode(self, text: &str) -> Result<Vec<u8>, Unencodable> {
-        let units = |mark: [u8; 2], bytes: fn(u16) -> [u8; 2]| {
-            mark.into_iter().chain(text.encode_utf16().flat_map(bytes)).collect()
-        };
-        Ok(match self {
-            Self::Utf8 => text.as_bytes().to_vec(),
-            Self::Utf8Marked => [&MARK_8, text.as_bytes()].concat(),
-            Self::Utf16Le => units(MARK_LE, u16::to_le_bytes),
-            Self::Utf16Be => units(MARK_BE, u16::to_be_bytes),
-            Self::Windows1252 => text
-                .char_indices()
-                .map(|(at, character)| {
-                    to_1252(character).ok_or(Unencodable { character, at, encoding: self })
-                })
-                .collect::<Result<_, _>>()?,
-        })
+    /// The bytes that a file of it starts with.
+    const fn mark(self) -> &'static [u8] {
+        match self {
+            Self::Utf8 | Self::Windows1252 => &[],
+            Self::Utf8Marked => &MARK_8,
+            Self::Utf16Le => &MARK_LE,
+            Self::Utf16Be => &MARK_BE,
+        }
+    }
+}
+
+/// Why a text did not get to where it was to go.
+#[derive(Debug)]
+pub(crate) enum Stopped {
+    Lacks(Unencodable),
+    Io(io::Error),
+}
+
+/// A text, and how a file is to have it. The text is never put together, nor held a second time: it may be most of what the memory has.
+#[derive(Clone, Copy)]
+pub(crate) struct Encoded<'a> {
+    pub(crate) text: &'a dyn fmt::Display,
+    pub(crate) encoding: Encoding,
+}
+
+impl Encoded<'_> {
+    /// Gives its bytes to `take`, a few at a time.
+    pub(crate) fn each(self, take: &mut dyn FnMut(&[u8]) -> io::Result<()>) -> Result<(), Stopped> {
+        take(self.encoding.mark()).map_err(Stopped::Io)?;
+        let mut pieces =
+            Pieces { encoding: self.encoding, take, at: 0, some: Vec::new(), stopped: None };
+        let written = write!(pieces, "{}", self.text);
+        pieces.hand_over();
+        match (pieces.stopped, written) {
+            (Some(why), _) => Err(why),
+            (None, Err(fmt::Error)) => {
+                Err(Stopped::Io(io::Error::other("the text could not be read to its end")))
+            }
+            (None, Ok(())) => Ok(()),
+        }
+    }
+
+    /// How many bytes it takes in a file.
+    pub(crate) fn length(self) -> Result<u64, Stopped> {
+        let mut length = 0_u64;
+        self.each(&mut |bytes| {
+            length = length.saturating_add(u64::try_from(bytes.len()).unwrap_or(u64::MAX));
+            Ok(())
+        })?;
+        Ok(length)
+    }
+}
+
+/// Takes a text piece by piece, and gives on what a file is to have.
+struct Pieces<'a> {
+    encoding: Encoding,
+    take: &'a mut dyn FnMut(&[u8]) -> io::Result<()>,
+    /// The byte of the text that comes next.
+    at: usize,
+    /// What was made and is not given on yet.
+    some: Vec<u8>,
+    stopped: Option<Stopped>,
+}
+
+impl Pieces<'_> {
+    fn give(&mut self, bytes: &[u8]) {
+        if self.stopped.is_none()
+            && let Err(why) = (self.take)(bytes)
+        {
+            self.stopped = Some(Stopped::Io(why));
+        }
+    }
+
+    fn hand_over(&mut self) {
+        let mut some = std::mem::take(&mut self.some);
+        self.give(&some);
+        some.clear();
+        self.some = some;
+    }
+
+    fn add(&mut self, character: char) {
+        let mut units = [0; 2];
+        match self.encoding {
+            Encoding::Utf8 | Encoding::Utf8Marked => {
+                self.some.extend(character.encode_utf8(&mut [0; 4]).bytes());
+            }
+            Encoding::Utf16Le => {
+                let units = character.encode_utf16(&mut units);
+                self.some.extend(units.iter().copied().flat_map(u16::to_le_bytes));
+            }
+            Encoding::Utf16Be => {
+                let units = character.encode_utf16(&mut units);
+                self.some.extend(units.iter().copied().flat_map(u16::to_be_bytes));
+            }
+            Encoding::Windows1252 => {
+                if let Some(byte) = to_1252(character) {
+                    self.some.push(byte);
+                } else {
+                    let (at, encoding) = (self.at, self.encoding);
+                    self.stopped = Some(Stopped::Lacks(Unencodable { character, at, encoding }));
+                }
+            }
+        }
+        self.at = self.at.saturating_add(character.len_utf8());
+    }
+}
+
+impl fmt::Write for Pieces<'_> {
+    fn write_str(&mut self, piece: &str) -> fmt::Result {
+        if matches!(self.encoding, Encoding::Utf8 | Encoding::Utf8Marked) {
+            self.give(piece.as_bytes());
+        } else {
+            for character in piece.chars() {
+                self.add(character);
+                if self.some.len() >= ROOM {
+                    self.hand_over();
+                }
+                if self.stopped.is_some() {
+                    break;
+                }
+            }
+        }
+        if self.stopped.is_some() { Err(fmt::Error) } else { Ok(()) }
     }
 }
 

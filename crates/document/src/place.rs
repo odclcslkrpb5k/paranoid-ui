@@ -7,12 +7,16 @@ use std::os::fd::{AsRawFd as _, OwnedFd};
 use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, SystemTime};
 
 use rustix::fs::{AtFlags, CWD, Mode, OFlags};
 use rustix::io::Errno;
 
 /// How many names are tried for a new file beside another.
 const NAMES: usize = 1000;
+/// More than a tick of the clock that files are stamped by, and of one that knows only whole seconds.
+const TICK: Duration = Duration::from_millis(100);
+const COARSE_TICK: Duration = Duration::from_secs(3);
 /// Where the system has the files that this program has open.
 const OPEN_FILES: &str = "/proc/self/fd";
 
@@ -51,6 +55,42 @@ pub(crate) fn is_same(one: &Metadata, other: &Metadata) -> bool {
     of(one) == of(other)
 }
 
+/// What the system says of a file without reading it. While that is the same, so is what is in the file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Stamp {
+    file: (u64, u64),
+    size: u64,
+    written: (i64, i64),
+    /// Set by the system at every change, and by nobody else.
+    changed: (i64, i64),
+}
+
+impl Stamp {
+    pub(crate) fn of(state: &Metadata) -> Self {
+        Self {
+            file: (state.dev(), state.ino()),
+            size: state.size(),
+            written: (state.mtime(), state.mtime_nsec()),
+            changed: (state.ctime(), state.ctime_nsec()),
+        }
+    }
+
+    /// Whether a file with this stamp, of which so many bytes were read from `began` on, will have another as soon as somebody writes to it. Not if it was changed just before: the
+    /// system's clock for files has ticks, and what is written in the same tick looks the same.
+    pub(crate) fn is_sure(&self, read: u64, began: SystemTime) -> bool {
+        let (seconds, rest) = self.changed;
+        let since_1970 = u64::try_from(seconds).ok().zip(u32::try_from(rest).ok());
+        let changed = since_1970.and_then(|(seconds, rest)| {
+            SystemTime::UNIX_EPOCH.checked_add(Duration::new(seconds, rest))
+        });
+        // Some file systems know only whole seconds, or every other one.
+        let tick = if rest == 0 { COARSE_TICK } else { TICK };
+        let age = changed.and_then(|changed| began.duration_since(changed).ok());
+        // The system's own files say nothing of their length, nor of when they change.
+        age.is_some_and(|age| age > tick) && read == self.size
+    }
+}
+
 /// What is under a name, itself if it is a link, or nothing.
 pub(crate) fn state(folder: &OwnedFd, name: &OsStr) -> Option<Metadata> {
     let flags = OFlags::PATH | OFlags::NOFOLLOW | OFlags::CLOEXEC;
@@ -70,7 +110,7 @@ pub(crate) struct Temp<'a> {
 
 impl<'a> Temp<'a> {
     pub(crate) fn new(folder: &'a OwnedFd, mode: u32) -> Result<Self, Errno> {
-        let flags = OFlags::WRONLY | OFlags::TMPFILE | OFlags::CLOEXEC;
+        let flags = OFlags::RDWR | OFlags::TMPFILE | OFlags::CLOEXEC;
         // Without that folder it could not get a name later.
         if Path::new(OPEN_FILES).exists()
             && let Ok(file) = rustix::fs::openat(folder, ".", flags, Mode::from_raw_mode(mode))
@@ -78,7 +118,7 @@ impl<'a> Temp<'a> {
             return Ok(Self { folder, file: File::from(file), name: None });
         }
         let flags =
-            OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+            OFlags::RDWR | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC;
         let open =
             |name: &OsStr| rustix::fs::openat(folder, name, flags, Mode::from_raw_mode(mode));
         let (file, name) = free_name(open)?;
@@ -125,6 +165,29 @@ impl Drop for Temp<'_> {
     fn drop(&mut self) {
         if let Some(name) = &self.name {
             let _best_effort = rustix::fs::unlinkat(self.folder, name, AtFlags::empty());
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_stamp_is_believed_only_once_the_tick_is_over() {
+        let path = std::env::temp_dir().join(format!("paranoid-stamp-{}", std::process::id()));
+        std::fs::write(&path, "four").unwrap();
+        let mut stamp = Stamp::of(&path.metadata().unwrap());
+        std::fs::remove_file(&path).unwrap();
+        for (rest, tick) in [(5, TICK), (0, COARSE_TICK)] {
+            stamp.changed = (1_000_000, rest);
+            let of = Duration::new(1_000_000, u32::try_from(rest).unwrap());
+            let after = |more: Duration| SystemTime::UNIX_EPOCH + of + more;
+            assert!(stamp.is_sure(4, after(tick * 2)));
+            assert!(!stamp.is_sure(4, after(tick)));
+            // One of the system's own, and a clock that was set back.
+            assert!(!stamp.is_sure(3, after(tick * 2)));
+            assert!(!stamp.is_sure(4, SystemTime::UNIX_EPOCH));
         }
     }
 }

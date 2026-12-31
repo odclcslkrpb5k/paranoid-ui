@@ -3,7 +3,7 @@
 use std::ffi::{CString, OsStr};
 use std::fmt;
 use std::fs::{File, Metadata, Permissions};
-use std::io::{self, ErrorKind, Read as _, Seek as _, Write as _};
+use std::io::{self, BufWriter, Read as _, Seek as _, Write as _};
 use std::os::fd::OwnedFd;
 use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
 use std::path::Path;
@@ -11,9 +11,9 @@ use std::path::Path;
 use rustix::fs::{FallocateFlags, Mode, OFlags, RenameFlags, XattrFlags};
 use rustix::io::Errno;
 
-use crate::encoding::Unencodable;
+use crate::encoding::{Encoded, Encoding, Stopped, Unencodable};
 use crate::place::{self, Temp};
-use crate::version::FileVersion;
+use crate::version::{FileVersion, ROOM};
 
 /// Who may read, write and run it; the bits that make a program run as somebody else do not stay when
 /// its contents change.
@@ -109,6 +109,15 @@ impl From<Unencodable> for SaveError {
     }
 }
 
+impl From<Stopped> for SaveError {
+    fn from(why: Stopped) -> Self {
+        match why {
+            Stopped::Lacks(what) => Self::Unencodable(what),
+            Stopped::Io(why) => Self::Io(why),
+        }
+    }
+}
+
 impl From<io::Error> for SaveError {
     fn from(why: io::Error) -> Self {
         Self::Io(why)
@@ -121,7 +130,13 @@ impl From<Errno> for SaveError {
     }
 }
 
-pub(crate) fn save(path: &Path, bytes: &[u8], over: Over) -> Result<Saved, SaveError> {
+/// `length` is what the text takes in the file, known before anything is touched.
+pub(crate) fn save(
+    path: &Path,
+    text: Encoded<'_>,
+    length: u64,
+    over: Over,
+) -> Result<Saved, SaveError> {
     let (folder, name) = place::target(path)?;
     let folder = place::folder(&folder)?;
     let flags =
@@ -135,21 +150,32 @@ pub(crate) fn save(path: &Path, bytes: &[u8], over: Over) -> Result<Saved, SaveE
         Err(Errno::LOOP | Errno::ISDIR | Errno::NXIO) => return Err(SaveError::NotAFile),
         Err(why) => return Err(why.into()),
     };
-    let in_place = match (old, over) {
+    let (version, in_place) = match (old, over) {
         (Some(_), Over::Nothing) => return Err(SaveError::Exists),
         (None, Over::Version(_)) => return Err(SaveError::Gone),
-        (None, Over::Nothing | Over::Whatever) => {
-            make(&folder, &name, bytes)?;
-            None
-        }
+        (None, Over::Nothing | Over::Whatever) => (make(&folder, &name, text)?, None),
         (Some(old), Over::Version(version)) => {
-            replace(&Old::new(&folder, &name, old)?, bytes, Some(version))?
+            replace(&Old::new(&folder, &name, old)?, text, length, Some(version))?
         }
-        (Some(old), Over::Whatever) => replace(&Old::new(&folder, &name, old)?, bytes, None)?,
+        (Some(old), Over::Whatever) => {
+            replace(&Old::new(&folder, &name, old)?, text, length, None)?
+        }
     };
     // The new name, too. Not every file system can, and the text is there.
     let _best_effort = rustix::fs::fsync(&folder);
-    Ok(Saved { version: FileVersion::of(bytes), in_place })
+    Ok(Saved { version, in_place })
+}
+
+/// Writes a text from where the file is now, and says what that was.
+fn write(file: &File, text: Encoded<'_>) -> Result<FileVersion, Stopped> {
+    let mut version = FileVersion::EMPTY;
+    let mut to = BufWriter::with_capacity(ROOM, file);
+    text.each(&mut |bytes| {
+        version.add(bytes);
+        to.write_all(bytes)
+    })?;
+    to.flush().map_err(Stopped::Io)?;
+    Ok(version)
 }
 
 /// Why a save could not put a new file in the place of the old one, if so.
@@ -166,7 +192,7 @@ pub(crate) fn in_place(path: &Path) -> io::Result<Option<InPlace>> {
         return Ok(Some(InPlace::OtherNames));
     }
     // An empty one, which goes again without having had a name.
-    match beside(&old, b"") {
+    match beside(&old, Encoded { text: &"", encoding: Encoding::Utf8 }) {
         Ok(new) => Ok(new.err()),
         Err(SaveError::Io(why)) => Err(why),
         Err(why) => Err(io::Error::other(why)),
@@ -174,13 +200,13 @@ pub(crate) fn in_place(path: &Path) -> io::Result<Option<InPlace>> {
 }
 
 /// A file where there is none, and never over one that came meanwhile.
-fn make(folder: &OwnedFd, name: &OsStr, bytes: &[u8]) -> Result<(), SaveError> {
+fn make(folder: &OwnedFd, name: &OsStr, text: Encoded<'_>) -> Result<FileVersion, SaveError> {
     // The system takes away what this user lets nobody have.
     let mut new = Temp::new(folder, 0o666)?;
-    new.file.write_all(bytes)?;
+    let version = write(&new.file, text)?;
     new.file.sync_all()?;
     match new.link(name) {
-        Ok(()) => return Ok(()),
+        Ok(()) => return Ok(version),
         Err(Errno::EXIST) => return Err(SaveError::Exists),
         Err(_) => {}
     }
@@ -189,7 +215,7 @@ fn make(folder: &OwnedFd, name: &OsStr, bytes: &[u8]) -> Result<(), SaveError> {
     match rustix::fs::renameat_with(folder, &own, folder, name, RenameFlags::NOREPLACE) {
         Ok(()) => {
             new.name = None;
-            Ok(())
+            Ok(version)
         }
         Err(Errno::EXIST) => Err(SaveError::Exists),
         Err(why) => Err(why.into()),
@@ -215,37 +241,39 @@ impl<'a> Old<'a> {
 
 fn replace(
     old: &Old<'_>,
-    bytes: &[u8],
+    text: Encoded<'_>,
+    length: u64,
     known: Option<FileVersion>,
-) -> Result<Option<InPlace>, SaveError> {
+) -> Result<(FileVersion, Option<InPlace>), SaveError> {
     if !old.state.is_file() {
         return Err(SaveError::NotAFile);
     }
-    let mut before = None;
     if let Some(known) = known {
-        // Its length first, so that nothing longer is read than was before.
-        let mut read = Vec::new();
-        (&old.file).take(known.length.saturating_add(1)).read_to_end(&mut read)?;
-        if FileVersion::of(&read) != known {
+        // One more than there was, so that nothing longer is read.
+        let there = FileVersion::read(&old.file, known.length.saturating_add(1))?;
+        if there != known {
             return Err(SaveError::Changed);
         }
-        before = Some(read);
     }
     let why = if old.state.nlink() > 1 {
         InPlace::OtherNames
     } else {
-        match beside(old, bytes)? {
-            Ok(new) => return swap(old, new, known.is_some()).map(|()| None),
+        match beside(old, text)? {
+            Ok((new, version)) => {
+                return swap(old, new, known.is_some()).map(|()| (version, None));
+            }
             Err(why) => why,
         }
     };
-    write_into(old, bytes, before.as_deref())?;
-    Ok(Some(why))
+    Ok((write_into(old, text, length, known)?, Some(why)))
 }
 
 /// Makes the new file, like the old one in all but the text; or says why that cannot be.
-fn beside<'a>(old: &Old<'a>, bytes: &[u8]) -> Result<Result<Temp<'a>, InPlace>, SaveError> {
-    let mut new = match Temp::new(old.folder, 0o600) {
+fn beside<'a>(
+    old: &Old<'a>,
+    text: Encoded<'_>,
+) -> Result<Result<(Temp<'a>, FileVersion), InPlace>, SaveError> {
+    let new = match Temp::new(old.folder, 0o600) {
         Ok(new) => new,
         Err(Errno::ACCESS | Errno::PERM | Errno::ROFS) => return Ok(Err(InPlace::Folder)),
         Err(why) => return Err(why.into()),
@@ -256,12 +284,12 @@ fn beside<'a>(old: &Old<'a>, bytes: &[u8]) -> Result<Result<Temp<'a>, InPlace>, 
     {
         return Ok(Err(InPlace::Owner));
     }
-    new.file.write_all(bytes)?;
+    let version = write(&new.file, text)?;
     if copy_attributes(&old.file, &new.file, of.permissions().mode() & RWX).is_err() {
         return Ok(Err(InPlace::Attributes));
     }
     new.file.sync_all()?;
-    Ok(Ok(new))
+    Ok(Ok((new, version)))
 }
 
 /// The attributes' names; none where the file system has no attributes.
@@ -338,39 +366,169 @@ fn swap(old: &Old<'_>, mut new: Temp<'_>, is_known: bool) -> Result<(), SaveErro
     Ok(())
 }
 
-/// Writes into the file itself. `before` is what to put back if that fails.
-fn write_into(old: &Old<'_>, bytes: &[u8], before: Option<&[u8]>) -> Result<(), SaveError> {
-    let length = |of: &[u8]| {
-        u64::try_from(of.len()).map_err(|_long| io::Error::from(ErrorKind::FileTooLarge))
+/// What was in a file, to put it back.
+enum Before<'a> {
+    File(Temp<'a>),
+    Memory(Vec<u8>),
+}
+
+impl<'a> Before<'a> {
+    /// A file beside it, without a name if that can be. In memory only where nothing may be made in the folder, or there is no room: no other
+    /// place is known to be as safe from others' eyes.
+    fn of(old: &Old<'a>, length: u64) -> io::Result<Self> {
+        if let Ok(new) = Temp::new(old.folder, 0o600)
+            && copy(&old.file, &new.file).is_ok()
+        {
+            return Ok(Self::File(new));
+        }
+        let mut all = Vec::new();
+        let room = usize::try_from(length).unwrap_or(usize::MAX).saturating_add(1);
+        all.try_reserve_exact(room)?;
+        (&old.file).rewind()?;
+        (&old.file).take(length.saturating_add(1)).read_to_end(&mut all)?;
+        Ok(Self::Memory(all))
+    }
+
+    fn put_back(&self, file: &File) -> io::Result<()> {
+        match self {
+            Self::File(before) => copy(&before.file, file)?,
+            Self::Memory(before) => {
+                (&*file).rewind()?;
+                (&*file).write_all(before)?;
+            }
+        }
+        cut(file)
+    }
+}
+
+/// All of one file over the start of the other.
+fn copy(from: &File, to: &File) -> io::Result<()> {
+    let (mut from, mut to) = (from, to);
+    from.rewind()?;
+    to.rewind()?;
+    io::copy(&mut from, &mut to).map(drop)
+}
+
+/// Ends the file where it was written to last, and waits for the disk.
+fn cut(mut file: &File) -> io::Result<()> {
+    let end = file.stream_position()?;
+    file.set_len(end)?;
+    file.sync_all()
+}
+
+/// Writes into the file itself. If that fails, what was `known` to be there is put back.
+fn write_into(
+    old: &Old<'_>,
+    text: Encoded<'_>,
+    length: u64,
+    known: Option<FileVersion>,
+) -> Result<FileVersion, SaveError> {
+    // To read a long file takes a while, and somebody may have written to it.
+    let is_still = |state: &Metadata| -> io::Result<bool> {
+        Ok(known.is_none() || place::is_same(&old.file.metadata()?, state))
     };
-    let all = length(bytes)?;
+    if !is_still(&old.state)? {
+        return Err(SaveError::Changed);
+    }
     // Room for all of it first: a full disk is then noticed before anything is overwritten.
-    if all > 0 {
-        let room = rustix::fs::fallocate(&old.file, FallocateFlags::KEEP_SIZE, 0, all);
+    if length > 0 {
+        let room = rustix::fs::fallocate(&old.file, FallocateFlags::KEEP_SIZE, 0, length);
         // Not every file system can say.
         if let Err(why @ (Errno::NOSPC | Errno::DQUOT | Errno::FBIG)) = room {
             return Err(why.into());
         }
     }
-    let write = |bytes: &[u8]| -> io::Result<()> {
-        let mut file = &old.file;
-        file.rewind()?;
-        file.write_all(bytes)?;
-        file.set_len(length(bytes)?)?;
-        file.sync_all()
+    // That counts as a change, too.
+    let state = old.file.metadata()?;
+    let before = known.map(|known| Before::of(old, known.length)).transpose()?;
+    if !is_still(&state)? {
+        return Err(SaveError::Changed);
+    }
+    let write = || {
+        (&old.file).rewind().map_err(Stopped::Io)?;
+        let version = write(&old.file, text)?;
+        cut(&old.file).map_err(Stopped::Io)?;
+        Ok(version)
     };
-    write(bytes).map_err(|why| {
-        if before.is_some_and(|before| write(before).is_ok()) {
-            SaveError::Io(why)
-        } else {
-            SaveError::Damaged(why)
+    write().map_err(|why: Stopped| {
+        if before.is_some_and(|before| before.put_back(&old.file).is_ok()) {
+            return why.into();
         }
+        SaveError::Damaged(match why {
+            Stopped::Io(why) => why,
+            Stopped::Lacks(what) => io::Error::other(what),
+        })
     })
 }
 
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
+
     use super::*;
+
+    fn plain(text: &dyn fmt::Display) -> Encoded<'_> {
+        Encoded { text, encoding: Encoding::Utf8 }
+    }
+
+    /// A text that breaks off the second time that it is read, when it is written.
+    struct Breaks(Cell<bool>);
+
+    impl fmt::Display for Breaks {
+        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.write_str("half of a text")?;
+            if self.0.replace(true) { Err(fmt::Error) } else { f.write_str(" and the rest") }
+        }
+    }
+
+    #[test]
+    fn a_write_that_fails_half_way_leaves_what_was_there() {
+        let path = std::env::temp_dir().join(format!("paranoid-half-{}", std::process::id()));
+        std::fs::create_dir_all(&path).unwrap();
+        let folder = place::folder(&path).unwrap();
+        let file = path.join("a");
+        for old in ["old", "an old text that is a good deal longer than the new one"] {
+            for names in [1, 2] {
+                std::fs::write(&file, old).unwrap();
+                if names > 1 {
+                    std::fs::hard_link(&file, path.join("b")).unwrap();
+                }
+                let text = Breaks(Cell::new(false));
+                let length = plain(&text).length().unwrap();
+                let over = Over::Version(FileVersion::of(old.as_bytes()));
+                let failed = save(&file, plain(&text), length, over);
+                assert!(matches!(failed, Err(SaveError::Io(_))), "{failed:?}, {names}");
+                assert_eq!(std::fs::read_to_string(&file).unwrap(), old);
+                assert_eq!(std::fs::read_dir(&path).unwrap().count(), names);
+            }
+            // Where no file can be beside it, from memory.
+            let file = File::options().read(true).write(true).open(&file).unwrap();
+            let state = Old::new(&folder, OsStr::new("a"), file).unwrap();
+            let before = Before::Memory(old.into());
+            write(&state.file, plain(&"something else")).unwrap();
+            before.put_back(&state.file).unwrap();
+            assert_eq!(std::fs::read_to_string(path.join("b")).unwrap(), old);
+            std::fs::remove_file(path.join("b")).unwrap();
+        }
+        std::fs::remove_dir_all(&path).unwrap();
+    }
+
+    #[test]
+    fn a_file_written_to_since_it_was_compared_is_not_written_into() {
+        let path = std::env::temp_dir().join(format!("paranoid-since-{}", std::process::id()));
+        std::fs::create_dir_all(&path).unwrap();
+        let folder = place::folder(&path).unwrap();
+        let file = path.join("a");
+        std::fs::write(&file, "old").unwrap();
+        let open = File::options().read(true).write(true).open(&file).unwrap();
+        let old = Old::new(&folder, OsStr::new("a"), open).unwrap();
+        std::fs::write(&file, "theirs").unwrap();
+        let known = Some(FileVersion::of(b"old"));
+        let refused = write_into(&old, plain(&"mine"), 4, known);
+        assert!(matches!(refused, Err(SaveError::Changed)));
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "theirs");
+        std::fs::remove_dir_all(&path).unwrap();
+    }
 
     /// Somebody saves after this program has looked and before its own text is there.
     #[test]
@@ -383,7 +541,7 @@ mod tests {
         for is_new in [true, false] {
             std::fs::write(&file, "old").unwrap();
             let old = Old::new(&folder, name, File::open(&file).unwrap()).unwrap();
-            let new = beside(&old, b"mine").unwrap().unwrap();
+            let (new, _) = beside(&old, plain(&"mine")).unwrap().unwrap();
             if is_new {
                 std::fs::write(path.join("b"), "theirs").unwrap();
                 std::fs::rename(path.join("b"), &file).unwrap();
