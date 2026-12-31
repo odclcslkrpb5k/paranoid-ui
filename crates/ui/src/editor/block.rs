@@ -10,10 +10,7 @@ use super::follow::Moves;
 use super::heights::Before;
 use super::shared::TextCopy;
 use super::{Editor, GAP};
-use crate::view::{Context, Measure, Painter, Response, TextStyle, ViewEvent};
-
-/// Beside the words of a button, and between two.
-const BESIDE: i32 = 8;
+use crate::view::{Context, Measure, Painter, Response, ViewEvent};
 
 /// Some text to show between two lines: `Editor::set_block`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -179,23 +176,25 @@ impl<M> Editor<M> {
             let styled = marks.fold(plain, |text, (bytes, mark)| text.mark(bytes, mark));
             let layout = measure.lay_out(&styled, self.wraps.then_some(room));
             let mut y = inside;
+            // Without a text the buttons are all there is, and no empty line below them.
+            let has_text = !placed.block.text.is_empty() || placed.block.buttons.is_empty();
+            let lines = if has_text { layout.size().h() } else { 0 };
             placed.buttons.clear();
             if !placed.block.buttons.is_empty() {
-                let height = measure.line_height(TextStyle::Regular);
-                let height = height.saturating_add(edge.saturating_add(2).saturating_mul(2));
-                let mut x = inside;
+                let (mut x, mut bottom) = (inside, y);
                 for words in &placed.block.buttons {
-                    let width = measure.width(TextStyle::Regular, words);
-                    let width = width.saturating_add(BESIDE.saturating_mul(2));
-                    placed.buttons.push(Rect::new(x, y, width, height));
-                    x = x.saturating_add(width).saturating_add(GAP);
+                    let size = measure.low_button(words, cx.theme);
+                    let button = Rect::new(x, y, size.w(), size.h());
+                    placed.buttons.push(button);
+                    x = button.right().saturating_add(GAP);
+                    bottom = bottom.max(button.bottom());
                 }
-                y = y.saturating_add(height).saturating_add(GAP);
+                y = bottom.saturating_add(if has_text { GAP } else { 0 });
             }
             // Its letters stand below those of the text.
             placed.text = Point::new(GAP, y);
             self.widest = self.widest.max(layout.size().w());
-            placed.height = y.saturating_add(layout.size().h()).saturating_add(inside);
+            placed.height = y.saturating_add(lines).saturating_add(inside);
             placed.layout = Some(Arc::new(layout));
         }
         let is_new = std::mem::take(&mut placed.is_new);
@@ -256,12 +255,7 @@ impl<M> Editor<M> {
         {
             let button = button.moved(rect.x(), rect.y());
             let is_down = placed.held == Some((number, true));
-            painter.fill(button, theme.face);
-            let edges = if is_down { theme.sunken() } else { theme.raised() };
-            painter.edge(button, edges, theme.bevel);
-            let height = painter.measure().line_height(TextStyle::Regular);
-            let at = Point::new(button.x().saturating_add(BESIDE), button.middle(height));
-            painter.text(at, TextStyle::Regular, words, theme.text);
+            painter.low_button(button, words, is_down, cx.enabled, theme);
         }
         if let Some(layout) = &placed.layout {
             let (x, y) = (rect.x().saturating_sub(self.aside_shift()), rect.y());

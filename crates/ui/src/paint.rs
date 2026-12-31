@@ -317,6 +317,21 @@ fn push(
     }
 }
 
+/// A push button that a view has in it, and that is no widget: it looks as one does.
+pub(crate) fn low_button(
+    canvas: &mut Canvas,
+    fonts: &mut Fonts,
+    theme: &Theme,
+    rect: Rect,
+    text: &str,
+    held: bool,
+    enabled: bool,
+) {
+    let look = Condition { enabled, held, focused: false, outlined: false, is_default: false };
+    let face = Face { text, letter: None, icon: &ButtonIcon::default() };
+    push(canvas, fonts, theme, rect, face, false, look);
+}
+
 /// Fill, bevel and text of what can be pressed: amber while held, slate while on.
 fn colors(theme: &Theme, on: bool, look: Condition) -> (Color, Edges, Color) {
     match (look.held, on, look.enabled) {

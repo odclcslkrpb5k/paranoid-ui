@@ -359,6 +359,8 @@ torn_changes_are_believed|tests|FAIL .*changes_cut_short_anywhere_leave_the_text
 saved_text_leaves_its_changes|tests|FAIL .*of_a_long_text_only_the_changes_are_written
 changes_outgrow_the_text|tests|FAIL .*of_a_long_text_only_the_changes_are_written
 changes_count_a_line_end_as_one|tests|FAIL .*a_letter_in_a_long_text_is_a_letter
+held_button_of_a_block_stays_grey|tests|FAIL .*a_button_of_a_block_looks_as_all_others_do
+block_without_a_text_has_a_line|tests|FAIL .*a_button_of_a_block_looks_as_all_others_do
 popup_keys_go_astray|tests|FAIL .*a_popup_window_is_typed_in
 window_stays_too_small|tests|FAIL .*a_window_grows_when_its_widgets_need
 number_past_its_range|tests|FAIL .*(arrows_and_keys_step_a_number|no_typing_leads_out)

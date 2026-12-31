@@ -365,6 +365,8 @@ plant_torn_changes_are_believed() { sed -i 's/let is_whole = version(id, number,
 plant_saved_text_leaves_its_changes() { sed -i 's/        self.remove_name(&self.changes_name())$/        self.remove_name(\&self.new_name())/' crates/document/src/recovery.rs; }
 plant_changes_outgrow_the_text() { sed -i 's/(count <= MOST_CHANGES \&\& end <= self.whole)/(count <= MOST_CHANGES \&\& end >= self.end)/' crates/document/src/recovery/disk.rs; }
 plant_changes_count_a_line_end_as_one() { sed -i 's|chunks.narrow(end)|chunks.narrow(1)|' crates/ui/src/editor/since.rs; }
+plant_held_button_of_a_block_stays_grey() { sed -i 's/painter.low_button(button, words, is_down, cx.enabled, theme);/painter.low_button(button, words, is_down \&\& number > 9, cx.enabled, theme);/' crates/ui/src/editor/block.rs; }
+plant_block_without_a_text_has_a_line() { sed -i 's/let lines = if has_text { layout.size().h() } else { 0 };/let lines = if has_text || y > 0 { layout.size().h() } else { 0 };/' crates/ui/src/editor/block.rs; }
 plant_popup_keys_go_astray() { sed -i 's/let is_held = self.grab(id, Shared { mouse: true, keys: false })?;/let is_held = self.grab(id, Shared { mouse: true, keys: true })?;/' "$window"; }
 plant_window_stays_too_small() { sed -i 's/fixed.unwrap_or_else(|| now.max(min))/fixed.unwrap_or_else(|| now.max(now))/' "$window"; }
 plant_number_past_its_range() { sed -i 's/number.value = to.clamp(number.least, number.most);/number.value = to.clamp(number.least, number.most.max(9999));/' crates/ui/src/number.rs; }

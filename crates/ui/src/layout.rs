@@ -144,6 +144,11 @@ fn push(text: &str, icon: &ButtonIcon, is_compact: bool, fonts: &mut Fonts, them
     Size::new(least.w(), least.h().max(icon.grow(edge).h()))
 }
 
+/// The size of a compact push button with nothing but a text.
+pub(crate) fn low_button_size(text: &str, fonts: &mut Fonts, theme: &Theme) -> Size {
+    push(text, &ButtonIcon::default(), true, fonts, theme)
+}
+
 /// Between a button's picture and its text, if it has both.
 pub(crate) fn icon_gap(icon: i32, text: i32, theme: &Theme) -> i32 {
     if icon > 0 && text > 0 { theme.spacing.into() } else { 0 }

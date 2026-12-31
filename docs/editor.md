@@ -114,7 +114,7 @@ ui.update_view(editor, |editor| editor.set_block(&copy, Some(block)))?;   // `No
 
 - **It goes with its line,** and may come late from a thread, as the marks do: `copy` is the text that it was made for.
 - **Its text** can be selected with the mouse and copied with Ctrl+C. The caret stays where it is.
-- **`with_block(message)`** has the number of the button that was pressed. The buttons are for the mouse: give them to keys or a menu as well.
+- **`with_block(message)`** has the number of the button that was pressed. They look as a compact `Button` does. Without a text they are all there is. The buttons are for the mouse: give them to keys or a menu as well.
 - **It is brought in sight,** as much of it as has room. There is one at a time, laid out as a whole: for some hundred lines, not for a file.
 
 ## What it does by itself

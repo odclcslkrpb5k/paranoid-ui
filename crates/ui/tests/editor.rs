@@ -5,10 +5,10 @@ use std::rc::Rc;
 
 use paranoid_ui::theme::CLASSIC;
 use paranoid_ui::{
-    Canvas, ClipboardAsk, Color, Column, Composed, Edit, Editor, EditorText, Edits, Event, Family,
-    Find, FindBar, Finding, FontFiles, Fonts, Got, Id, Indent, Key, LineEnds, LineMark, LinePart,
-    LinePoint, Mark, Modifiers, MouseButton, Point, Rect, Response, Selected, Selection, Size,
-    TextBlock, TextSize, Ui, View as _, Written,
+    Button, Canvas, ClipboardAsk, Color, Column, Composed, Edit, Editor, EditorText, Edits, Event,
+    Family, Find, FindBar, Finding, FontFiles, Fonts, Got, Id, Indent, Key, LineEnds, LineMark,
+    LinePart, LinePoint, Mark, Modifiers, MouseButton, Point, Rect, Response, Row, Selected,
+    Selection, Size, TextBlock, TextSize, Ui, View as _, Written,
 };
 use proptest::prelude::*;
 use unicode_segmentation::UnicodeSegmentation;
@@ -1890,6 +1890,57 @@ fn a_block_stands_between_two_lines_and_is_no_part_of_the_text() {
     let place = desk.view().scroll().position;
     desk.change(|editor| editor.set_block(&copy, Some(TextBlock::new(50, "x\nz"))));
     assert_eq!(desk.view().scroll().position, place, "it is there already");
+}
+
+/// Each is looked for in what the editor shows, as a widget of its own is drawn.
+#[test]
+fn a_button_of_a_block_looks_as_all_others_do() {
+    let theirs = |is_held: bool, is_enabled: bool| {
+        let mut ui = Ui::new(Fonts::from_files(FILES, TextSize::pixels(13)).unwrap()).unwrap();
+        let row = ui.add(ui.root(), Row::new()).unwrap();
+        let button = ui.add(row, Button::new("Back", Changed).compact()).unwrap();
+        ui.set_enabled(button, is_enabled).unwrap();
+        ui.layout(SCREEN);
+        let rect = ui.rect(button).unwrap();
+        if is_held {
+            let at = Point::new(rect.center(0), rect.middle(0));
+            ui.event(Event::Pressed(at, MouseButton::Left, PLAIN, 0));
+        }
+        let mut canvas = Canvas::new(SCREEN).unwrap();
+        ui.paint(&mut canvas);
+        (rect, canvas)
+    };
+    let mut desk =
+        Desk::new(Editor::new().with_text("one\ntwo").line_numbers().with_block(Message::InBlock));
+    let line = desk.line();
+    let length = desk.view().scroll().length;
+    let copy = desk.view().shared().copy();
+    // Without a text there is no empty line below the buttons.
+    desk.change(|editor| editor.set_block(&copy, Some(TextBlock::new(1, "").button("Back"))));
+    let (rect, up) = theirs(false, true);
+    let height = i32::try_from(desk.view().scroll().length - length).unwrap();
+    assert!(height > rect.h() && height < rect.h() + line, "{height}");
+    let pixels = |canvas: &Canvas, from: Point| -> Vec<_> {
+        let across = move |y| (0..rect.w()).map(move |x| (from.x + x, from.y + y));
+        (0..rect.h()).flat_map(across).map(|(x, y)| canvas.pixel(x, y)).collect()
+    };
+    let corner = Point::new(rect.x(), rect.y());
+    let up = pixels(&up, corner);
+    desk.paint();
+    let place = (0..SCREEN.h())
+        .flat_map(|y| (0..SCREEN.w()).map(move |x| Point::new(x, y)))
+        .find(|&at| pixels(&desk.canvas, at) == up)
+        .expect("one that is up");
+    let on_it = Point::new(place.x + rect.w() / 2, place.y + rect.h() / 2);
+    desk.event(Event::Pressed(on_it, MouseButton::Left, PLAIN, 5000));
+    desk.paint();
+    let held = pixels(&theirs(true, true).1, corner);
+    assert!(pixels(&desk.canvas, place) == held, "one that is held");
+    desk.event(Event::Released(on_it, MouseButton::Left));
+    desk.ui.set_enabled(desk.editor, false).unwrap();
+    desk.paint();
+    let off = pixels(&theirs(false, false).1, corner);
+    assert!(pixels(&desk.canvas, place) == off, "one that cannot be pressed");
 }
 
 /// It would take 200 MB each before it was found to be too much.

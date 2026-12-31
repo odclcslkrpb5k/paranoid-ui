@@ -15,7 +15,9 @@ use crate::choices::ListAsk;
 use crate::drag::{Drag, Taking, Verdict};
 use crate::fonts::{Fonts, Typefaces};
 use crate::icons::Icon;
+use crate::layout::low_button_size;
 use crate::menu::Menu;
+use crate::paint::low_button;
 use crate::scrollbar::arrow;
 use crate::theme::Theme;
 use crate::writing::{Composed, Written};
@@ -573,6 +575,11 @@ impl<'a> Measure<'a> {
         self.fonts.typesetter.typefaces().clone()
     }
 
+    /// The size of a compact push button that is no widget.
+    pub(crate) fn low_button(&mut self, text: &str, theme: &Theme) -> Size {
+        low_button_size(text, self.fonts, theme)
+    }
+
     /// Changes when any width may have. Widths kept from before are good while it is the same.
     #[must_use]
     pub const fn generation(&self) -> u64 {
@@ -648,6 +655,18 @@ impl Painter<'_> {
         let (x, y) = (f64::from(self.origin.x), f64::from(self.origin.y));
         let places: Vec<_> = places.iter().map(|place| (place.0 + x, place.1 + y)).collect();
         self.canvas.line(&places, width, color);
+    }
+
+    /// A push button that is no widget, drawn as those are. `Measure::low_button` has its size.
+    pub(crate) fn low_button(
+        &mut self,
+        rect: Rect,
+        text: &str,
+        is_held: bool,
+        is_enabled: bool,
+        theme: &Theme,
+    ) {
+        low_button(self.canvas, self.fonts, theme, self.placed(rect), text, is_held, is_enabled);
     }
 
     /// The bevel of a part.
