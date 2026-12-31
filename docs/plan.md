@@ -166,6 +166,8 @@ In this order (owner, 2026-12-27; Chase put next on 2026-12-28). What a project 
 8. ~~Marks beside the lines and the scrollbar.~~ 16. ~~Line and column of any byte.~~ 17. ~~Text size, wrapping and numbers changed while it is shown.~~ 18. ~~To be told when a window gets the keyboard.~~
    Done (2026-12-30). Later: 9, a block between two lines; 11 and 12, many carets; 15, to be tried, a first picture before the window is shown.
 
+**Quoin's tabs go to another process** (its user, 2026-12-31), or out into a new window: `TabBar::on_pull` and `on_drop`, `Ui::accept_drops_anywhere`. Done: [drag.md](drag.md).
+
 **Nothing new after that until the projects use what there is** (owner, 2026-12-29). What they report or miss is done at once.
 
 Not in it, and missing: an accessibility interface, which nobody has asked for and which gets harder to add with each widget. It waits as well.

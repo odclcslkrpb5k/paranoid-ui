@@ -170,11 +170,14 @@ impl Screen {
                 self.reads.insert(self.last_read, (id, number));
                 self.display.read(self.last_read, selection, want)?;
             }
-            Order::Drag(id, number, DragPlan { formats, actions, picture }) => {
+            Order::Drag(id, number, DragPlan { formats, actions, picture, is_fine_anywhere }) => {
                 // A window that is gone drags nothing, which the display then says.
                 let origin = self.shown(id).unwrap_or_default();
                 let size = picture.as_ref().map_or_else(Size::default, Canvas::size);
                 let panel = self.display.drag(number, origin, &formats, &actions, size)?;
+                if is_fine_anywhere {
+                    self.display.drag_is_fine_anywhere()?;
+                }
                 self.dragged = panel.zip(picture).map(|(panel, picture)| (panel, picture, true));
             }
             Order::Give(request, bytes) => self.display.give(request, bytes)?,

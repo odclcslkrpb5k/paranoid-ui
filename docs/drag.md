@@ -104,6 +104,31 @@ let bar = TabBar::new()
 - **Other programs get nothing.** They are offered a format with a random name that only the running program knows, and with nothing in it. So no other program's tab can come in either.
 - A bar with `hides_single` is not there with one tab, and then nothing can be dropped on it.
 
+## Tabs that go to another process
+
+A program of which each window is a process of its own tells the other one what is in a tab. The toolkit need not know:
+
+```rust,ignore
+let ours = || Accept::first_of(&[QUOIN_TAB]).actions(&[Action::Move]);
+let bar = TabBar::new()
+    .on_pull(|tab| Drag::new()                                  // In the place of `on_leave`. The label is the title.
+        .later(QUOIN_TAB, move |wanted| Message::Wanted(tab, wanted))
+        .actions(&[Action::Move])
+        .fine_anywhere()
+        .on_end(move |end| Message::TabEnded(tab, end)))
+    .on_drop(ours(), Message::BetweenTabs);                     // What came, and before which tab.
+ui.accept_drops_anywhere(ours(), Message::InWindow);            // And over all else in the window.
+```
+
+- **`accept_drops_anywhere`** goes before what the widgets take, but only for its own formats: files still go to the view under them. All of the window is outlined.
+- **The window that the tab comes from takes it as well,** without being outlined. Otherwise it would be let go nowhere, and get a window. So put something in the bytes by which the program
+  knows its own tab again. Back in its own bar it is for `ui.move_tab`; elsewhere in the window there is nothing to do.
+- **Offer only a format of your own,** and no text beside it: hardly any other program will ask for it then. X does not say who asks.
+- **At the end:** `Dropped`, and the bytes were asked for after the drop (`Wanted::is_dropped`): the tab can go. `Dropped` and nobody asked, `Nowhere` or `Refused`: a new window. `Lost`:
+  leave it, as a tab twice is better than none. `Cancelled`: nothing.
+- **`fine_anywhere`:** the pointer does not say no over the desktop, as something comes of it there.
+- **What arrives was written by a stranger,** as far as X can tell. Read it strictly.
+
 ## What another program can do to us
 
 Any X program can send any of these messages, and X cannot say who did.

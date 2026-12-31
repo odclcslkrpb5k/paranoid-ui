@@ -1161,6 +1161,10 @@ impl<M: Clone + 'static> Program<M> {
             self.closed.extend(drag.end(end).map(|message| (Some(window), message)));
             // The message counts as sent before this, so the program does not end without it.
             drop(keep);
+            let is_over = !self.drags.values().any(|other| other.window == window);
+            if let Some(ui) = self.window(window).filter(|_| is_over) {
+                ui.has_own_drag = false;
+            }
         }
         self.settle(app, moment)
     }
@@ -1269,6 +1273,7 @@ impl<M: Clone + 'static> Program<M> {
             }
             if let Some(drag) = entry.ui.take_drag() {
                 self.last_drag = self.last_drag.saturating_add(1);
+                entry.ui.has_own_drag = true;
                 let plan = drag.plan(&mut self.fonts.get(), &self.theme);
                 self.orders.push(Order::Drag(entry.id, self.last_drag, plan));
                 let keep = KeepAlive::new(&self.held);

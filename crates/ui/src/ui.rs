@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use paranoid_ui_base::{
-    Button as MouseButton, Canvas, Event, Image, Key, Modifiers, Point, Pointer, Rect, Size,
+    Button as MouseButton, Canvas, Edges, Event, Image, Key, Modifiers, Point, Pointer, Rect, Size,
 };
 
 use crate::choices::OpenList;
@@ -187,6 +187,10 @@ pub struct Ui<M> {
     pub(crate) is_popup: bool,
     /// What may be dropped on which widget.
     pub(crate) rules: BTreeMap<Raw, Rule<M>>,
+    /// What may be dropped anywhere.
+    pub(crate) anywhere: Option<Rule<M>>,
+    /// What is dragged now, or was dropped and is not over, began in this window.
+    pub(crate) has_own_drag: bool,
     /// What a right click on which widget says.
     menus: BTreeMap<Raw, M>,
     /// What is dragged over the window.
@@ -282,6 +286,8 @@ impl<M: Clone + 'static> Ui<M> {
             recording: Recording::default(),
             is_popup: false,
             rules: BTreeMap::new(),
+            anywhere: None,
+            has_own_drag: false,
             menus: BTreeMap::new(),
             guest: None,
             drag: None,
@@ -830,10 +836,16 @@ impl<M: Clone + 'static> Ui<M> {
             arrow: self.held_arrow(),
         };
         let edge = self.is_popup.then(|| (Rect::of(self.size), self.theme.raised()));
+        let drop = self.guest.as_ref().is_some_and(Guest::is_for_window) && !self.has_own_drag;
+        let drop = drop.then(|| Rect::of(self.size));
         let Self { tree, fonts, theme, root, .. } = self;
         canvas.clipped(damage, |canvas| {
             canvas.fill(damage, theme.face);
             paint(tree, &mut fonts.get(), theme, canvas, *root, state, true);
+            if let Some(rect) = drop {
+                let all = Edges { top_left: theme.drop_target, bottom_right: theme.drop_target };
+                canvas.thick_bevel(rect, all, theme.bevel.saturating_mul(2));
+            }
             // No window manager draws one.
             if let Some((rect, edges)) = edge {
                 canvas.thick_bevel(rect, edges, theme.bevel);
@@ -1701,6 +1713,10 @@ impl<M: Clone + 'static> Ui<M> {
     pub(crate) fn touch(&mut self) {
         self.stale = true;
         self.natural = None;
+    }
+
+    pub(crate) const fn redraw_all(&mut self) {
+        self.damage = Rect::of(self.size);
     }
 
     pub(crate) fn redraw(&mut self, raw: Raw) {

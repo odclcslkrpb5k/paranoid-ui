@@ -65,6 +65,8 @@ The finding of installed formes (2026-12-29) brought 76: starting a program, rea
 
 Subtitles that are pictures (the same day) brought 169: the threads that the outline of text has as well, and rows of a picture that are looked through and put together. All sizes are bounded first. No new kind.
 
+Tabs that go to another process (2026-12-31) brought 55, most of them old ones in functions with other names now. A tab is moved in its list from the index that was just found there. No new kind.
+
 Marks beside an editor's lines (2026-12-30) brought 44: the counting of characters by `unicode-segmentation`, which goes over the same text at each step of the caret, a count of marks in memory, and room for a message in a
 queue. No new kind.
 

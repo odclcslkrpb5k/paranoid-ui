@@ -34,7 +34,7 @@ paranoid-ui-text::font 9
 paranoid-ui-text::kerning 5
 paranoid-ui-text::line 12
 paranoid-ui-text::rich 15
-paranoid-ui-x11 48
+paranoid-ui-x11 49
 paranoid-ui-x11::clipboard 8
 paranoid-ui-x11::drag 11
 paranoid-ui-x11::film 12
@@ -65,7 +65,7 @@ paranoid-ui::shuttle 12
 paranoid-ui::split 7
 paranoid-ui::surface 21
 paranoid-ui::table 19
-paranoid-ui::tabs 13
+paranoid-ui::tabs 14
 paranoid-ui::tips 6
 paranoid-ui::tray 6
 paranoid-ui::tree 14

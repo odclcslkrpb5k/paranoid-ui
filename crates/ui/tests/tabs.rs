@@ -4,9 +4,10 @@ use std::time::Duration;
 
 use paranoid_ui::theme::CLASSIC;
 use paranoid_ui::{
-    Action, App, Button, Canvas, Color, Column, Desktop, DragEnd, DragOver, DragPlan, Event,
-    FontFiles, Fonts, Got, Id, Key, Label, Modifiers, Moment, MouseButton, Order, Panel, Point,
-    Program, Progress, Rect, Size, TabBar, TabId, TextSize, Ui, UiError, Window, WindowId,
+    Accept, Action, App, Button, Canvas, Color, Column, Desktop, Drag, DragEnd, DragOver, DragPlan,
+    Event, FontFiles, Fonts, Got, Id, Key, Label, Modifiers, Moment, MouseButton, Order, Panel,
+    Point, Program, Progress, Rect, Size, TabBar, TabId, TextSize, Ui, UiError, Want, Window,
+    WindowId,
 };
 use proptest::prelude::*;
 
@@ -569,4 +570,141 @@ fn a_tab_goes_to_another_window_or_out_of_all_or_nowhere() {
     all.program.drag_ended(&mut all.log, number, DragEnd::Dropped(Action::Copy), None).unwrap();
     assert_eq!(all.told(), [(Some(ids[0]), Told::Moved(one, 2))]);
     assert_eq!(all.order(0), [tabs[0][1], tabs[0][2], one]);
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum Heard {
+    Between(Got, usize),
+    InWindow(Got),
+    OnButton(Got),
+    Ended(TabId, DragEnd),
+    Pressed,
+}
+
+struct Heards(Vec<(Option<WindowId>, Heard)>);
+
+impl App for Heards {
+    type Message = Heard;
+
+    fn update(
+        &mut self,
+        _program: &mut Program<Heard>,
+        from: Option<WindowId>,
+        message: Heard,
+    ) -> Result<(), UiError> {
+        self.0.push((from, message));
+        Ok(())
+    }
+}
+
+const OURS: &str = "application/x-tab-of-a-test";
+const FILES_OF_OTHERS: &str = "text/uri-list";
+
+/// A tab that the application puts into a drag itself, for a window of another process. Here both are of one, which knows nothing of it.
+#[test]
+fn a_tab_as_a_drag_of_the_applications_goes_anywhere_in_a_window() {
+    let size = Size::new(400, 200);
+    let fonts = Fonts::from_files(FILES, TextSize::pixels(13)).unwrap();
+    let mut program = Program::new(fonts, CLASSIC).unwrap();
+    let mut heard = Heards(Vec::new());
+    let mut open = |titles: &[&str]| {
+        let build = |ui: &mut Ui<Heard>| {
+            ui.set_margin(0);
+            let ours = || Accept::first_of(&[OURS]).actions(&[Action::Move]);
+            let bar = TabBar::new().hides_single().on_drop(ours(), Heard::Between).on_pull(|tab| {
+                let drag = Drag::new().format(OURS, || b"folder".to_vec());
+                let drag = drag.actions(&[Action::Move]).fine_anywhere();
+                drag.on_end(move |end| Heard::Ended(tab, end))
+            });
+            let bar = ui.add(ui.root(), bar)?;
+            let tabs = titles
+                .iter()
+                .map(|&title| ui.add_tab(bar, title))
+                .collect::<Result<Vec<_>, _>>()?;
+            let button = ui.add_expanding(ui.root(), Button::new("Files", Heard::Pressed))?;
+            ui.accept_drops(button, Accept::first_of(&[FILES_OF_OTHERS]), Heard::OnButton)?;
+            ui.accept_drops_anywhere(ours(), Heard::InWindow);
+            Ok((bar, tabs))
+        };
+        let (id, (bar, tabs)) = program.open(Window::new("x"), build).unwrap().unwrap();
+        program.window(id).unwrap().layout(size);
+        (id, bar, tabs)
+    };
+    let (one, bar, tabs) = open(&["one", "two", "three"]);
+    let (other, _, _) = open(&["alone"]);
+    let picture = |program: &mut Program<Heard>, id| {
+        let ui = program.window(id).unwrap();
+        ui.event(Event::Exposed(Rect::of(size)));
+        let mut canvas = Canvas::new(size).unwrap();
+        ui.paint(&mut canvas);
+        (canvas.pixel(0, 199), canvas.rows(Rect::of(size)).to_vec())
+    };
+    let still = [one, other].map(|id| picture(&mut program, id));
+    // Pulled out of the bar, it is what the application says, with the tab's title.
+    drop(program.take_orders());
+    let event = |program: &mut Program<Heard>, heard: &mut Heards, event| {
+        program.event(heard, one, event, None).unwrap();
+        program.window(one).unwrap().layout(size);
+    };
+    event(&mut program, &mut heard, Event::Pressed(Point::new(10, 12), LEFT, PLAIN, 0));
+    event(&mut program, &mut heard, Event::PointerMoved(Point::new(14, 100)));
+    let orders = program.take_orders();
+    let mut drags = orders.into_iter().filter_map(|order| {
+        if let Order::Drag(_, number, plan) = order { Some((number, plan)) } else { None }
+    });
+    let (number, plan) = drags.next().unwrap();
+    assert!(plan.is_fine_anywhere && plan.picture.is_some() && plan.formats == [OURS]);
+    let over = |at: Point, format: &str| DragOver {
+        at,
+        formats: vec![format.into()],
+        actions: vec![Action::Move, Action::Copy],
+        asked: Action::Move,
+    };
+    let (middle, between) = (Point::new(200, 150), Point::new(50, 12));
+    // Over the button of the other window: all of that is outlined. A file is the button's, as it was.
+    let ours = over(middle, OURS);
+    assert_eq!(program.drag_over(&mut heard, other, ours.clone()).unwrap(), Some(Action::Move));
+    assert_eq!(picture(&mut program, other).0, Some(CLASSIC.drop_target));
+    let file = over(middle, FILES_OF_OTHERS);
+    assert_eq!(program.drag_over(&mut heard, other, file).unwrap(), Some(Action::Copy));
+    assert_eq!(program.drag_over(&mut heard, other, over(middle, "x/y")).unwrap(), None);
+    program.drag_over(&mut heard, other, ours.clone()).unwrap();
+    program.drag_left(&mut heard, other).unwrap();
+    assert!(picture(&mut program, other) == still[1], "nothing stays");
+    // Its own window takes it as well, so that it is not let go nowhere, and makes nothing of it.
+    assert_eq!(program.drag_over(&mut heard, one, ours).unwrap(), Some(Action::Move));
+    assert!(picture(&mut program, one) == still[0], "no target is shown");
+    // The bar shows between which tabs.
+    program.drag_over(&mut heard, one, over(between, OURS)).unwrap();
+    assert!(picture(&mut program, one) != still[0], "a mark in the bar");
+    // What is dropped says where it was.
+    let got = Got::Data { format: OURS.into(), bytes: b"folder".to_vec() };
+    for (window, at) in [(one, between), (one, middle), (other, middle), (other, between)] {
+        let (read, want) =
+            program.dropped(&mut heard, window, &over(at, OURS), None).unwrap().unwrap();
+        assert_eq!(want, Want::FirstOf(vec![OURS.into()]));
+        program.clipboard_answer(&mut heard, window, read, got.clone()).unwrap();
+    }
+    program.drag_ended(&mut heard, number, DragEnd::Nowhere, None).unwrap();
+    let told = [
+        (Some(one), Heard::Between(got.clone(), 1)),
+        (Some(one), Heard::InWindow(got.clone())),
+        (Some(other), Heard::InWindow(got.clone())),
+        // One tab has no bar.
+        (Some(other), Heard::InWindow(got)),
+        (Some(one), Heard::Ended(tabs[0], DragEnd::Nowhere)),
+    ];
+    assert_eq!(heard.0, told);
+    assert!(picture(&mut program, one) == still[0], "the tab is where it was");
+    // Now that no drag of its own is on the way, it is a window like the others.
+    program.drag_over(&mut heard, one, over(middle, OURS)).unwrap();
+    assert_eq!(picture(&mut program, one).0, Some(CLASSIC.drop_target));
+    // The application puts a tab elsewhere in its bar, or takes nothing any more.
+    let ui = program.window(one).unwrap();
+    ui.move_tab(bar, tabs[0], 2).unwrap();
+    assert_eq!(ui.tabs(bar).unwrap(), [tabs[1], tabs[0], tabs[2]]);
+    ui.move_tab(bar, tabs[1], usize::MAX).unwrap();
+    assert_eq!(ui.tabs(bar).unwrap(), [tabs[0], tabs[2], tabs[1]]);
+    ui.refuse_drops_anywhere();
+    assert_eq!(program.drag_over(&mut heard, one, over(middle, OURS)).unwrap(), None);
 }

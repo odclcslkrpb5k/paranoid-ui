@@ -171,6 +171,8 @@ struct Hand {
     news: Option<(Point, Modifiers, Timestamp)>,
     /// The glyph the pointer shows.
     shape: Option<u16>,
+    /// It does not say no where nobody takes it.
+    is_fine_anywhere: bool,
 }
 
 /// The connection to the X server, with everything on it.
@@ -1075,7 +1077,14 @@ impl Display {
         let (connection, selections) = (&self.connection, &mut self.selections);
         self.drags.begin(connection, selections, number, formats, actions, place)?;
         let news = Some((at, held, self.input));
-        self.hand = Some(Hand { origin, panel, actions: actions.to_vec(), news, shape: None });
+        self.hand = Some(Hand {
+            origin,
+            panel,
+            actions: actions.to_vec(),
+            news,
+            shape: None,
+            is_fine_anywhere: false,
+        });
         self.steer()?;
         // The button may have come up before the pointer was ours, and would never do so again.
         if !now.mask.contains(KeyButMask::BUTTON1) {
@@ -1083,6 +1092,19 @@ impl Display {
         }
         self.connection.flush()?;
         Ok(self.hand.as_ref().map(|hand| hand.panel))
+    }
+
+    /// Something comes of what is dragged now where nobody takes it, too: the pointer does not say no there.
+    ///
+    /// # Errors
+    /// When the connection is lost.
+    pub fn drag_is_fine_anywhere(&mut self) -> Result<(), Error> {
+        if let Some(hand) = &mut self.hand {
+            hand.is_fine_anywhere = true;
+        }
+        self.speak()?;
+        self.connection.flush()?;
+        Ok(())
     }
 
     /// Moves what is dragged to where the pointer is.
@@ -1113,7 +1135,7 @@ impl Display {
             return Ok(());
         };
         let accepted = self.drags.held().and_then(|out| out.accepted());
-        let glyph = shape(accepted);
+        let glyph = shape(accepted.or(if_nobody(&hand.actions, hand.is_fine_anywhere)));
         if hand.shape != Some(glyph) {
             hand.shape = Some(glyph);
             let panel = hand.panel;
@@ -1719,6 +1741,11 @@ fn asked(actions: &[Action], held: Modifiers) -> Action {
     known.or(actions.first().copied()).unwrap_or(Action::Copy)
 }
 
+/// What a drop would do where nobody takes it, if something comes of it there.
+fn if_nobody(actions: &[Action], is_fine: bool) -> Option<Action> {
+    actions.first().copied().filter(|_| is_fine)
+}
+
 /// The glyph of X's own cursor font for what a drop would do.
 const fn shape(action: Option<Action>) -> u16 {
     match action {
@@ -1767,4 +1794,16 @@ fn modifiers(state: KeyButMask) -> Modifiers {
 
 fn at(x: i16, y: i16) -> Point {
     Point::new(x.into(), y.into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_pointer_says_no_where_nobody_takes_it_unless_that_is_fine() {
+        let actions = [Action::Move, Action::Copy];
+        assert_eq!(shape(if_nobody(&actions, false)), shape(None));
+        assert_eq!(shape(if_nobody(&actions, true)), shape(Some(Action::Move)));
+    }
 }

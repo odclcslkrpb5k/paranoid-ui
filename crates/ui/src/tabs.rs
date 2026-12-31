@@ -8,10 +8,11 @@ use std::sync::LazyLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use paranoid_ui_base::{
-    Action, Button as MouseButton, Canvas, Color, DragEnd, DragOver, Edges, Key, Point, Rect, Size,
+    Action, Button as MouseButton, Canvas, Color, DragEnd, DragOver, Edges, Got, Key, Point, Rect,
+    Size,
 };
 
-use crate::drag::{Drag, OnGot, Verdict};
+use crate::drag::{Accept, Drag, OnGot, Verdict};
 use crate::fonts::Fonts;
 use crate::scrollbar::arrow;
 use crate::theme::Theme;
@@ -35,6 +36,7 @@ static DRAGGED: AtomicU64 = AtomicU64::new(0);
 
 type OnTab<M> = Box<dyn Fn(TabId) -> M>;
 type OnMove<M> = Box<dyn Fn(TabId, usize) -> M>;
+type OnDrop<M> = Rc<dyn Fn(Got, usize) -> M>;
 
 /// Names a tab. No two tabs of a program ever have the same.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -92,6 +94,8 @@ pub struct TabBar<M> {
     on_move: Option<OnMove<M>>,
     on_leave: Option<Rc<dyn Fn(TabId) -> M>>,
     on_arrive: Option<Rc<dyn Fn(TabId, usize) -> M>>,
+    on_pull: Option<Rc<dyn Fn(TabId) -> Drag<M>>>,
+    on_drop: Option<(Accept, OnDrop<M>)>,
     /// Before which tab one that is dragged over the bar would come.
     mark: Option<usize>,
 }
@@ -123,6 +127,8 @@ impl<M> TabBar<M> {
             on_move: None,
             on_leave: None,
             on_arrive: None,
+            on_pull: None,
+            on_drop: None,
             mark: None,
         }
     }
@@ -173,6 +179,26 @@ impl<M> TabBar<M> {
         self
     }
 
+    /// Lets the user pull a tab out of the bar as a drag of the application's own, in place of `on_leave`: for a tab that may go to another program, which has to be told what is in
+    /// it. Without a label it has the tab's title. The tab stays here until it is removed. What becomes of the drag is for its `on_end`.
+    #[must_use]
+    pub fn on_pull(mut self, drag: impl Fn(TabId) -> Drag<M> + 'static) -> Self {
+        self.on_pull = Some(Rc::new(drag));
+        self
+    }
+
+    /// Takes what is dropped between its tabs in one of these formats, and shows where that is. The message has before which tab it belongs, counted from 0. It may also be a tab
+    /// of this bar that was pulled out with `on_pull`: `Ui::move_tab` then.
+    #[must_use]
+    pub fn on_drop(mut self, accept: Accept, message: impl Fn(Got, usize) -> M + 'static) -> Self {
+        self.on_drop = Some((accept, Rc::new(message)));
+        self
+    }
+
+    pub(crate) fn accepts(&self) -> Option<&Accept> {
+        self.on_drop.as_ref().map(|(accept, _)| accept)
+    }
+
     pub(crate) const fn takes_tabs(&self) -> bool {
         self.on_arrive.is_some() || self.on_move.is_some() && self.on_leave.is_some()
     }
@@ -181,12 +207,25 @@ impl<M> TabBar<M> {
     fn gap(&self, id: TabId, at: Point, rect: Rect) -> Option<usize> {
         let is_own = self.index(id).is_some();
         let is_welcome = if is_own { self.on_move.is_some() } else { self.on_arrive.is_some() };
+        is_welcome.then(|| self.gap_at(at, rect))
+    }
+
+    /// Before which tab a point is.
+    fn gap_at(&self, at: Point, rect: Rect) -> usize {
         let is_before = |&tab: &usize| {
             let place = self.place(tab, rect);
             at.x < place.x().saturating_add(place.w() / 2)
         };
-        let gap = (0..self.tabs.len()).find(is_before).unwrap_or(self.tabs.len());
-        is_welcome.then_some(gap)
+        (0..self.tabs.len()).find(is_before).unwrap_or(self.tabs.len())
+    }
+
+    /// Moves a tab before the one with this number, and says which number it has then.
+    fn put_before(&mut self, id: TabId, gap: usize) -> Option<usize> {
+        let from = self.index(id)?;
+        let tab = self.tabs.remove(from);
+        let to = if from < gap { gap.saturating_sub(1) } else { gap }.min(self.tabs.len());
+        self.tabs.insert(to, tab);
+        Some(to)
     }
 
     fn index(&self, id: TabId) -> Option<usize> {
@@ -514,6 +553,22 @@ impl<M: Clone + 'static> Ui<M> {
         Ok(())
     }
 
+    /// Moves a tab before the one that is number `before` now, counted from 0, or to the end if there are not so many. No message comes of it.
+    ///
+    /// # Errors
+    /// When the bar or the tab was removed.
+    pub fn move_tab(
+        &mut self,
+        bar: Id<TabBar<M>>,
+        tab: TabId,
+        before: usize,
+    ) -> Result<(), UiError> {
+        let (tabs, _) = self.bar(bar.raw).ok_or(UiError::Gone)?;
+        tabs.put_before(tab, before).ok_or(UiError::Gone)?;
+        self.tabs_changed(bar.raw);
+        Ok(())
+    }
+
     /// # Errors
     /// When the bar or the tab was removed.
     pub fn set_tab_title(
@@ -677,7 +732,7 @@ impl<M: Clone + 'static> Ui<M> {
             return;
         };
         if let Part::Tab(id) = held.part
-            && tabs.on_leave.is_some()
+            && (tabs.on_leave.is_some() || tabs.on_pull.is_some())
             && !rect.inset(rect.h().saturating_neg()).contains(at)
         {
             self.pull_tab(raw, id, held.from);
@@ -700,23 +755,30 @@ impl<M: Clone + 'static> Ui<M> {
         let Some((tabs, _)) = self.bar(raw) else {
             return;
         };
-        let (Some(at), Some(message)) = (tabs.index(id), tabs.on_leave.clone()) else {
+        let Some(at) = tabs.index(id) else {
             return;
         };
+        let (own, message) = (tabs.on_pull.clone(), tabs.on_leave.clone());
         let tab = tabs.tabs.remove(at);
+        let title = tab.title.clone();
+        tabs.tabs.insert(from.min(tabs.tabs.len()), tab);
+        // The press belongs to the drag now.
+        self.end_presses();
+        self.redraw(raw);
+        if let Some(own) = own {
+            self.drag = Some(own(id).or_label(&title));
+            return;
+        }
+        let Some(message) = message else { return };
         let drag = Drag::new().format(TAB.clone(), Vec::new).actions(&[Action::Move]);
-        let drag = drag.label(tab.title.clone()).on_some_ends(move |end| {
+        let drag = drag.label(title).fine_anywhere().on_some_ends(move |end| {
             // One of our bars may have taken it. If another program says that it did, it has nothing all the same.
             let mine = id.0.saturating_add(1);
             let ended = DRAGGED.compare_exchange(mine, 0, Ordering::Relaxed, Ordering::Relaxed);
             (ended.is_ok() && end != DragEnd::Cancelled).then(|| message(id))
         });
-        tabs.tabs.insert(from.min(tabs.tabs.len()), tab);
         DRAGGED.store(id.0.saturating_add(1), Ordering::Relaxed);
-        // The press belongs to the drag now.
-        self.end_presses();
         self.drag = Some(drag);
-        self.redraw(raw);
     }
 
     /// Something is dragged over a bar of tabs, or has left it. `None` if that is no bar which takes tabs.
@@ -735,10 +797,7 @@ impl<M: Clone + 'static> Ui<M> {
         let id = TabId::dragged()?;
         let (tabs, rect) = self.bar(raw)?;
         let gap = tabs.gap(id, at, rect)?;
-        let message = if let Some(from) = tabs.index(id) {
-            let tab = tabs.tabs.remove(from);
-            let to = if from < gap { gap.saturating_sub(1) } else { gap };
-            tabs.tabs.insert(to.min(tabs.tabs.len()), tab);
+        let message = if let Some(to) = tabs.put_before(id, gap) {
             tabs.on_move.as_ref()?(id, to)
         } else {
             tabs.on_arrive.as_ref()?(id, gap)
@@ -746,6 +805,32 @@ impl<M: Clone + 'static> Ui<M> {
         DRAGGED.store(0, Ordering::Relaxed);
         self.tabs_changed(raw);
         Some(Box::new(move |_nothing| message))
+    }
+
+    /// Something that the bar's own rule takes is over it, or has left it.
+    pub(crate) fn between_tabs(&mut self, raw: Raw, over: Option<&DragOver>) -> Verdict {
+        let Some((tabs, rect)) = self.bar(raw) else {
+            return Verdict::No;
+        };
+        let gap = over.map(|over| tabs.gap_at(over.at, rect));
+        let verdict = tabs.accepts().zip(over).map(|(accept, over)| accept.verdict(over));
+        if std::mem::replace(&mut tabs.mark, gap) != gap {
+            self.redraw(raw);
+        }
+        verdict.unwrap_or_default()
+    }
+
+    /// It was let go there.
+    pub(crate) fn drop_between_tabs(
+        &mut self,
+        raw: Raw,
+        at: Point,
+    ) -> Option<(Vec<String>, OnGot<M>)> {
+        let (tabs, rect) = self.bar(raw)?;
+        let gap = tabs.gap_at(at, rect);
+        let (accept, message) = tabs.on_drop.as_ref()?;
+        let message = Rc::clone(message);
+        Some((accept.formats(), Box::new(move |got| message(got, gap))))
     }
 
     pub(crate) fn release_tabs(&mut self, raw: Raw, at: Point) {

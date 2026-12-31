@@ -35,6 +35,7 @@ pub struct Drag<M> {
     label: String,
     icon: Option<Image>,
     on_end: Option<OnEnd<M>>,
+    is_fine_anywhere: bool,
 }
 
 impl<M> fmt::Debug for Drag<M> {
@@ -61,6 +62,7 @@ impl<M> Drag<M> {
             label: String::new(),
             icon: None,
             on_end: None,
+            is_fine_anywhere: false,
         }
     }
 
@@ -127,6 +129,14 @@ impl<M> Drag<M> {
         self
     }
 
+    /// Something comes of it where nobody takes it, too: a tab gets a window of its own, say. The pointer then does not say no there. What does come of it is for
+    /// `on_end` to do, at `DragEnd::Nowhere` or `Refused`.
+    #[must_use]
+    pub const fn fine_anywhere(mut self) -> Self {
+        self.is_fine_anywhere = true;
+        self
+    }
+
     /// The message when it is over. It comes exactly once, even if the window is gone, unless the
     /// program quits.
     #[must_use]
@@ -166,7 +176,16 @@ impl<M> Drag<M> {
             label: self.label,
             icon: self.icon,
             on_end,
+            is_fine_anywhere: self.is_fine_anywhere,
         }
+    }
+
+    /// The same with this label, if it has none.
+    pub(crate) fn or_label(mut self, label: &str) -> Self {
+        if self.label.is_empty() {
+            label.clone_into(&mut self.label);
+        }
+        self
     }
 
     pub(crate) fn plan(&self, fonts: &mut Fonts, theme: &Theme) -> DragPlan {
@@ -174,6 +193,7 @@ impl<M> Drag<M> {
             formats: self.formats.iter().map(|(format, _)| format.clone()).collect(),
             actions: self.actions.clone(),
             picture: self.picture(fonts, theme),
+            is_fine_anywhere: self.is_fine_anywhere,
         }
     }
 
@@ -230,6 +250,8 @@ pub struct DragPlan {
     pub actions: Vec<Action>,
     /// What to show beside the pointer.
     pub picture: Option<Canvas>,
+    /// The pointer does not say no where nobody takes it.
+    pub is_fine_anywhere: bool,
 }
 
 struct Request {
@@ -368,7 +390,11 @@ impl Accept {
         self
     }
 
-    fn verdict(&self, over: &DragOver) -> Verdict {
+    pub(crate) fn formats(&self) -> Vec<String> {
+        self.formats.clone()
+    }
+
+    pub(crate) fn verdict(&self, over: &DragOver) -> Verdict {
         let is_known = self.formats.iter().any(|format| over.formats.contains(format));
         let action = self.actions.iter().find(|action| over.actions.contains(action));
         match action {
@@ -384,12 +410,31 @@ pub(crate) struct Rule<M> {
     message: Rc<dyn Fn(Got) -> M>,
 }
 
+/// Who is asked about what is dragged.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Asked {
+    /// The rule for all of the window.
+    Window,
+    /// A bar's rule for what comes between its tabs.
+    Between(Raw),
+    Widget(Raw),
+}
+
+impl Asked {
+    const fn raw(self) -> Option<Raw> {
+        match self {
+            Self::Window => None,
+            Self::Between(raw) | Self::Widget(raw) => Some(raw),
+        }
+    }
+}
+
 /// Something dragged over the window.
 #[derive(Debug)]
 pub(crate) struct Guest {
     over: DragOver,
-    /// The widget under it that was asked.
-    raw: Option<Raw>,
+    /// Who was asked, if there is somebody.
+    asked: Option<Asked>,
     verdict: Option<Action>,
     /// Something changed under the pointer: it has to be asked again.
     pub(crate) is_stale: bool,
@@ -398,7 +443,12 @@ pub(crate) struct Guest {
 impl Guest {
     /// The widget that would take it.
     pub(crate) fn highlight(&self) -> Option<Raw> {
-        self.raw.filter(|_| self.verdict.is_some())
+        self.asked.filter(|_| self.verdict.is_some())?.raw()
+    }
+
+    /// Whether all of the window would.
+    pub(crate) fn is_for_window(&self) -> bool {
+        self.verdict.is_some() && self.asked == Some(Asked::Window)
     }
 }
 
@@ -434,6 +484,21 @@ impl<M: Clone + 'static> Ui<M> {
         Ok(())
     }
 
+    /// Lets things be dropped anywhere in the window, in place of any such rule before: a tab of another window, say. It goes before what the widgets take, but only for
+    /// its own formats: files still go to the view under them. Only a bar of tabs with a rule for the same (`TabBar::on_drop`) goes before it.
+    ///
+    /// All of the window is outlined, unless the drag began in it. That one is taken as well: whoever gets it back need not do anything.
+    pub fn accept_drops_anywhere(&mut self, accept: Accept, message: impl Fn(Got) -> M + 'static) {
+        self.anywhere = Some(Rule { accept, message: Rc::new(message) });
+        self.guest_is_stale();
+    }
+
+    /// Only the widgets take something any more.
+    pub fn refuse_drops_anywhere(&mut self) {
+        self.anywhere = None;
+        self.guest_is_stale();
+    }
+
     pub(crate) const fn guest_is_stale(&mut self) {
         if let Some(guest) = &mut self.guest {
             guest.is_stale = true;
@@ -452,6 +517,25 @@ impl<M: Clone + 'static> Ui<M> {
         hit.filter(|&raw| self.tree.usable(raw))
     }
 
+    /// Whose affair something is that is dragged over the window.
+    fn asked_at(&self, over: &DragOver) -> Option<Asked> {
+        let takes = |accept: &Accept| accept.verdict(over).checked(over).is_some();
+        let is_bar = |raw: &Raw| match self.tree.get(*raw) {
+            Some(Node { kind: Kind::Tabs(bar), rect, .. }) => {
+                rect.contains(over.at) && bar.accepts().is_some_and(takes)
+            }
+            _ => false,
+        };
+        let bar = self.tree.walk(self.root).into_iter().rfind(is_bar);
+        if let Some(raw) = bar.filter(|&raw| self.tree.usable(raw)) {
+            return Some(Asked::Between(raw));
+        }
+        if self.anywhere.as_ref().is_some_and(|rule| takes(&rule.accept)) {
+            return Some(Asked::Window);
+        }
+        self.host_at(over.at).map(Asked::Widget)
+    }
+
     /// The drag as a view sees it, from its own corner.
     fn seen_by(&self, raw: Raw, over: &DragOver) -> Option<DragOver> {
         let Some(Node { kind: Kind::View(host), .. }) = self.tree.get(raw) else {
@@ -464,11 +548,19 @@ impl<M: Clone + 'static> Ui<M> {
     pub fn drag_over(&mut self, over: DragOver) -> Option<Action> {
         // Whatever is dragged stands there now.
         self.tip_left();
-        let raw = self.host_at(over.at);
-        if self.guest.as_ref().is_some_and(|guest| guest.raw != raw) {
+        let asked = self.asked_at(&over);
+        if self.guest.as_ref().is_some_and(|guest| guest.asked != asked) {
             self.drag_left();
         }
-        let verdict = raw.map_or(Verdict::No, |raw| {
+        let verdict = asked.map_or(Verdict::No, |asked| {
+            let raw = match asked {
+                Asked::Window => {
+                    let rule = self.anywhere.as_ref();
+                    return rule.map_or(Verdict::No, |rule| rule.accept.verdict(&over));
+                }
+                Asked::Between(raw) => return self.between_tabs(raw, Some(&over)),
+                Asked::Widget(raw) => raw,
+            };
             if let Some(seen) = self.seen_by(raw, &over) {
                 let mut verdict = Verdict::No;
                 self.with_view(raw, |view, cx, _| {
@@ -485,12 +577,10 @@ impl<M: Clone + 'static> Ui<M> {
         });
         let verdict = verdict.checked(&over);
         let before = self.guest.as_ref().and_then(|guest| guest.verdict);
-        if let Some(raw) = raw
-            && before != verdict
-        {
-            self.redraw(raw);
+        if before != verdict {
+            self.redraw_asked(asked);
         }
-        self.guest = Some(Guest { over, raw, verdict, is_stale: false });
+        self.guest = Some(Guest { over, asked, verdict, is_stale: false });
         verdict
     }
 
@@ -503,13 +593,27 @@ impl<M: Clone + 'static> Ui<M> {
 
     /// What was dragged has left the window, or was dropped.
     pub fn drag_left(&mut self) {
-        let Some(raw) = self.guest.take().and_then(|guest| guest.raw) else {
-            return;
+        let asked = self.guest.take().and_then(|guest| guest.asked);
+        self.redraw_asked(asked);
+        let raw = match asked {
+            Some(Asked::Widget(raw)) => raw,
+            Some(Asked::Between(raw)) => {
+                self.between_tabs(raw, None);
+                return;
+            }
+            Some(Asked::Window) | None => return,
         };
-        self.redraw(raw);
         self.tab_over(raw, None);
         if self.is_view(raw) {
             self.with_view(raw, |view, cx, _| view.drag_over(cx, None).1);
+        }
+    }
+
+    fn redraw_asked(&mut self, asked: Option<Asked>) {
+        match asked {
+            Some(Asked::Window) => self.redraw_all(),
+            Some(Asked::Between(raw) | Asked::Widget(raw)) => self.redraw(raw),
+            None => {}
         }
     }
 
@@ -519,8 +623,18 @@ impl<M: Clone + 'static> Ui<M> {
         let at = over.at;
         // What it said last may be long ago.
         let is_yes = self.drag_over(over.clone()).is_some();
-        let raw = self.guest.as_ref().and_then(|guest| guest.raw).filter(|_| is_yes);
-        let taking = raw.and_then(|raw| {
+        let asked = self.guest.as_ref().and_then(|guest| guest.asked).filter(|_| is_yes);
+        let by_rule = |rule: &Rule<M>| {
+            let message = Rc::clone(&rule.message);
+            let message: OnGot<M> = Box::new(move |got| message(got));
+            Some((rule.accept.formats.clone(), message))
+        };
+        let taking = asked.and_then(|asked| {
+            let raw = match asked {
+                Asked::Window => return by_rule(self.anywhere.as_ref()?),
+                Asked::Between(raw) => return self.drop_between_tabs(raw, at),
+                Asked::Widget(raw) => raw,
+            };
             if let Some(seen) = self.seen_by(raw, over) {
                 let mut taking = Taking::none();
                 self.with_view(raw, |view, cx, _| {
@@ -532,10 +646,7 @@ impl<M: Clone + 'static> Ui<M> {
             if let Some(message) = self.drop_tab(raw, at) {
                 return Some((vec![TAB.clone()], message));
             }
-            let rule = self.rules.get(&raw)?;
-            let message = Rc::clone(&rule.message);
-            let message: OnGot<M> = Box::new(move |got| message(got));
-            Some((rule.accept.formats.clone(), message))
+            by_rule(self.rules.get(&raw)?)
         });
         self.drag_left();
         let (formats, message) = taking?;
