@@ -19,6 +19,10 @@ ui.view(notes)?.saved(copy.version());
 - **`style`** says what the parts of a line look like, with the marks of `RichText`: colours, bold, a colour behind. It is told the text of the line
   and its number. For what goes over several lines, such as a comment, keep a table by line, made on a thread if need be, and call
   `restyle` when it is another.
+- **Tab in code:** `indents_with(Indent::Spaces(4))`, or `Indent::Tab`, which `set_indent` changes while it is shown. Tab goes to the next stop. With several lines selected it puts them in by
+  one step, and Shift and Tab takes them out, or the line of the caret: one step to undo, and the lines stay selected. Lines with nothing in them stay so. Backspace among the spaces that a line begins with goes back a stop.
+  Without `indents_with` Tab types a tab, and Shift and Tab goes to the widget before; with it, Ctrl, Shift and Tab does.
+- **`tab_width(letters)`** and `set_tab_width` say how wide a tab is shown: 8 letters otherwise.
 - **In a form:** `tab_leaves()`. Without it Tab types one, and Ctrl and Tab goes to the next widget.
 - **`read_only()`** is for text to be read and copied. The application can change it all the same.
 - **Places are bytes** of the text, with one for the end of each line, whatever it is in the file. `LineEnds::read` gives a text so. `select`, `replace`, `selection` and `part` go

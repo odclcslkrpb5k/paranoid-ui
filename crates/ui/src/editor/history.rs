@@ -44,6 +44,8 @@ pub(super) struct Step {
     pub(super) swaps: Vec<Swap>,
     /// What was selected before: from where, and to where the caret was. Nothing if nobody did it with a caret.
     pub(super) before: Option<(usize, usize)>,
+    /// The same afterwards, if the caret does not go to the end of its first place.
+    pub(super) after: Option<(usize, usize)>,
     /// How lines ended before it, and after, if that is another.
     pub(super) ends: Option<(LineEnds, LineEnds)>,
     /// What the application calls it.

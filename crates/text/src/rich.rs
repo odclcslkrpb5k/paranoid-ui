@@ -13,8 +13,8 @@ use crate::line::{Way, joined, order};
 use crate::sides::Sides;
 use crate::{Font, TextSize};
 
-/// How many spaces wide the places are that a tab goes to.
-const TAB_SPACES: i32 = 8;
+/// How many spaces wide the places are that a tab goes to, if nobody says otherwise.
+const TAB_SPACES: u8 = 8;
 
 /// Which fonts: the caller knows where they are.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -72,6 +72,7 @@ pub struct RichText {
     face: TextFace,
     color: Color,
     align: Align,
+    tab_width: u8,
     marks: Vec<(Range<usize>, Mark)>,
 }
 
@@ -79,7 +80,8 @@ impl RichText {
     /// A text in one style, which marks then change in parts.
     #[must_use]
     pub fn new(text: impl Into<Arc<str>>, face: TextFace, color: Color) -> Self {
-        Self { text: text.into(), face, color, align: Align::Start, marks: Vec::new() }
+        let (align, tab_width) = (Align::Start, TAB_SPACES);
+        Self { text: text.into(), face, color, align, tab_width, marks: Vec::new() }
     }
 
     /// Marks these bytes of the text. Where marks contradict each other, the one given last counts. A
@@ -94,6 +96,13 @@ impl RichText {
     #[must_use]
     pub const fn align(mut self, align: Align) -> Self {
         self.align = align;
+        self
+    }
+
+    /// How many spaces wide the places are that a tab goes to: at least one, and 8 if this is not said.
+    #[must_use]
+    pub fn tab_width(mut self, spaces: u8) -> Self {
+        self.tab_width = spaces.max(1);
         self
     }
 
@@ -281,7 +290,7 @@ pub struct Layout {
 pub fn lay_out(rich: &RichText, room: Option<i32>, fonts: &mut impl FindFont) -> Layout {
     let spans = rich.looks();
     let looks: Vec<Look> = spans.iter().map(|(_, look)| *look).collect();
-    let measures = looks.iter().map(|look| Measures::of(look, fonts)).collect();
+    let measures = looks.iter().map(|look| Measures::of(look, rich.tab_width, fonts)).collect();
     let mut setter = Setter {
         sides: Some(Sides::of(&rich.text)).filter(|sides| !sides.is_simple()),
         text: &rich.text,
@@ -360,7 +369,7 @@ struct Measures {
 }
 
 impl Measures {
-    fn of(look: &Look, fonts: &mut impl FindFont) -> Self {
+    fn of(look: &Look, tab_width: u8, fonts: &mut impl FindFont) -> Self {
         if let Some(size) = look.room {
             return Self { above: size.h().saturating_add(look.rise), below: 0, tab: 0 };
         }
@@ -370,7 +379,7 @@ impl Measures {
         Self {
             above: font.ascent().saturating_add(look.rise),
             below: font.line_height().saturating_sub(font.ascent()).saturating_sub(look.rise),
-            tab: font.width(" ").saturating_mul(TAB_SPACES),
+            tab: font.width(" ").saturating_mul(tab_width.into()),
         }
     }
 }

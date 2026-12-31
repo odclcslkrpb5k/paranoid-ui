@@ -7,6 +7,7 @@ mod find_bar;
 mod follow;
 mod heights;
 mod history;
+mod indent;
 mod input;
 mod shared;
 mod text;
@@ -27,6 +28,7 @@ pub use self::follow::{Edit, Edits, LinePoint};
 use self::heights::{Guess, Heights};
 use self::history::Kind;
 pub use self::history::Version;
+pub use self::indent::Indent;
 pub use self::shared::{EditorText, LineEnds, NotInOrder, TextCopy};
 use self::text::{Found, Text};
 use crate::view::{Context, Measure, Painter, Response, Scroll, View, ViewEvent};
@@ -152,7 +154,7 @@ pub struct Editor<M> {
     kept: BTreeMap<(usize, usize, Arc<str>), Arc<Layout>>,
     kept_bytes: usize,
     /// What the layouts were made for: their room, and the look.
-    made_for: Option<(Option<i32>, Option<TextSize>, u64)>,
+    made_for: Option<(Option<i32>, Option<TextSize>, u8, u64)>,
     /// The text was changed from elsewhere since it was laid out, and whether the caret is to be brought in sight.
     is_stale: bool,
     is_to_reveal: bool,
@@ -161,6 +163,9 @@ pub struct Editor<M> {
     is_read_only: bool,
     takes_tab: bool,
     keeps_indent: bool,
+    /// What Tab puts lines in with, if this is for code.
+    indent: Option<Indent>,
+    tab_width: u8,
     max: usize,
     /// What is looked for.
     find: Option<Find>,
@@ -238,6 +243,8 @@ impl<M> Editor<M> {
             is_read_only: false,
             takes_tab: true,
             keeps_indent: false,
+            indent: None,
+            tab_width: 8,
             max: MAX_BYTES,
             find: None,
             has_numbers: false,
@@ -335,6 +342,21 @@ impl<M> Editor<M> {
         marks: impl Fn(LinePart<'_>) -> Vec<(Range<usize>, Mark)> + 'static,
     ) -> Self {
         self.marks = Some(Box::new(marks));
+        self
+    }
+
+    /// For code: Tab goes to the next stop, with a tab or with spaces. With several lines selected it puts them in by one step, and Shift and Tab takes them out, or the
+    /// line of the caret. Backspace goes back a stop among the spaces that a line begins with. Ctrl, Shift and Tab goes to the widget before.
+    #[must_use]
+    pub const fn indents_with(mut self, indent: Indent) -> Self {
+        self.indent = Some(indent);
+        self
+    }
+
+    /// How many letters wide the places are that a tab goes to: 8 if this is not said.
+    #[must_use]
+    pub fn tab_width(mut self, letters: u8) -> Self {
+        self.tab_width = letters.max(1);
         self
     }
 
@@ -533,6 +555,18 @@ impl<M> Editor<M> {
         self.looks_different()
     }
 
+    /// What Tab puts lines in with from now on: see `indents_with`.
+    pub fn set_indent(&mut self, indent: Indent) -> Response<M> {
+        self.indent = Some(indent);
+        Response::none()
+    }
+
+    /// How many letters wide the places are that a tab goes to.
+    pub fn set_tab_width(&mut self, letters: u8) -> Response<M> {
+        self.tab_width = letters.max(1);
+        self.looks_different()
+    }
+
     /// Whether lines that are too long are broken, or go on to the side.
     pub fn set_wrapping(&mut self, wraps: bool) -> Response<M> {
         self.wraps = wraps;
@@ -614,6 +648,12 @@ impl<M> Editor<M> {
         (self.caret, self.anchor) = (Place::at(stop), stop);
     }
 
+    /// Selects from one byte to another, or as near as there are places between two characters: an accent may have come to another letter.
+    fn select_as(&mut self, (anchor, caret): (usize, usize)) {
+        self.anchor = self.text.stop_at(anchor);
+        self.caret = Place::at(self.text.stop_at(caret));
+    }
+
     /// False if there is nothing to undo.
     fn turn_back(&mut self) -> bool {
         let Some(step) = self.shared.turn_back() else {
@@ -637,6 +677,9 @@ impl<M> Editor<M> {
         if step.before.is_some() {
             self.follow();
             self.put_caret(step.end());
+            if let Some(after) = step.after {
+                self.select_as(after);
+            }
         } else {
             self.follow_others();
         }
@@ -690,7 +733,7 @@ impl<M> Editor<M> {
         }
         let beside = self.gutter.saturating_add(right).saturating_add(GAP.saturating_mul(2));
         let room = self.wraps.then(|| self.room.w().saturating_sub(beside).max(1));
-        let made_for = Some((room, self.size, measure.generation()));
+        let made_for = Some((room, self.size, self.tab_width, measure.generation()));
         if self.made_for == made_for {
             return;
         }
@@ -718,7 +761,8 @@ impl<M> Editor<M> {
         let size = self.size.unwrap_or_else(|| measure.typefaces().size());
         let face = TextFace { family: self.family, bold: false, italic: false, size };
         // It would end a line there. Another sign that is not shown is as long.
-        RichText::new(text.replace('\r', UNSEEN), face, cx.theme.text_on_view)
+        let text = RichText::new(text.replace('\r', UNSEEN), face, cx.theme.text_on_view);
+        text.tab_width(self.tab_width)
     }
 
     /// The layout of the piece that a byte is in, and notes how high it is.

@@ -176,10 +176,34 @@ struct Inner {
     undone: Option<u64>,
 }
 
+/// More places than this are changed as one, with all that is between them: whoever follows a text is not told of each.
+const MOST_PLACES: usize = 10_000;
+
 impl Inner {
+    /// The same as one change, from the first place to the last.
+    fn in_one(&self, swaps: &[Swap]) -> Swap {
+        let at = swaps.first().map_or(0, |swap| swap.at);
+        let (mut removed, mut inserted, mut last) = (String::new(), String::new(), at);
+        for swap in swaps {
+            let between = self.text.part(last..swap.at);
+            removed.extend([between.as_str(), &swap.removed]);
+            inserted.extend([between.as_str(), &swap.inserted]);
+            last = swap.at.saturating_add(swap.removed.len());
+        }
+        Swap { at, removed, inserted }
+    }
+
     fn put_in(&mut self, bytes: Range<usize>, new: &str) {
         self.text.replace(bytes.clone(), new);
         self.log.add(bytes, new);
+    }
+
+    /// Lines end otherwise now. That is a change even if it is all there is, and whoever follows the text has to hear of it.
+    fn end_lines(&mut self, ends: LineEnds, step: &Step) {
+        self.ends = ends;
+        if step.swaps.is_empty() {
+            self.log.add(0..0, "");
+        }
     }
 
     fn add(&mut self, step: Step, kind: Kind) {
@@ -187,7 +211,7 @@ impl Inner {
             self.put_in(bytes, new);
         }
         if let Some((_, after)) = step.ends {
-            self.ends = after;
+            self.end_lines(after, &step);
         }
         self.history.add(step, kind);
         self.undone = None;
@@ -365,7 +389,7 @@ impl EditorText {
         let is_other = after != inner.ends;
         if !swaps.is_empty() || is_other {
             let ends = is_other.then_some((inner.ends, after));
-            inner.add(Step { swaps, before: None, ends, mark }, Kind::Other);
+            inner.add(Step { swaps, ends, mark, ..Step::default() }, Kind::Other);
         }
         Ok(())
     }
@@ -425,6 +449,19 @@ impl EditorText {
         inner.add(Step { swaps: vec![swap], before: Some(before), ..Step::default() }, kind);
     }
 
+    /// Several changes by an editor as one step, in the order of the text, with what is selected before and after.
+    pub(super) fn swap_places(
+        &self,
+        swaps: Vec<Swap>,
+        before: (usize, usize),
+        after: (usize, usize),
+    ) {
+        let mut inner = self.get_mut();
+        let swaps = if swaps.len() > MOST_PLACES { vec![inner.in_one(&swaps)] } else { swaps };
+        let step = Step { swaps, before: Some(before), after: Some(after), ..Step::default() };
+        inner.add(step, Kind::Other);
+    }
+
     /// What is done next is a step of its own.
     pub(super) fn close_step(&self) {
         self.get_mut().history.close();
@@ -438,7 +475,7 @@ impl EditorText {
             inner.put_in(bytes, old);
         }
         if let Some((before, _)) = step.ends {
-            inner.ends = before;
+            inner.end_lines(before, &step);
         }
         inner.undone = step.mark;
         Some(step)
@@ -452,7 +489,7 @@ impl EditorText {
             inner.put_in(bytes, new);
         }
         if let Some((_, after)) = step.ends {
-            inner.ends = after;
+            inner.end_lines(after, &step);
         }
         inner.undone = None;
         Some(step)
@@ -496,6 +533,21 @@ mod tests {
         // What is as it was is no step.
         text.change(vec![Edit { bytes: 1..2, text: "b".into() }], None, None).unwrap();
         assert!(!text.can_undo());
+    }
+
+    #[test]
+    fn other_line_ends_are_a_change_like_any_other() {
+        let text = EditorText::new("a\nb");
+        let start = text.number();
+        text.change(Vec::new(), Some(LineEnds::Dos), None).unwrap();
+        let changed = text.number();
+        assert!(changed > start && text.is_changed());
+        assert_eq!(text.edits_since(start).edits.map(|edits| edits.len()), Some(1));
+        text.turn_back().unwrap();
+        let back = text.number();
+        assert_eq!((back > changed, text.line_ends()), (true, LineEnds::Unix));
+        text.turn_forward().unwrap();
+        assert_eq!((text.number() > back, text.line_ends()), (true, LineEnds::Dos));
     }
 
     #[test]

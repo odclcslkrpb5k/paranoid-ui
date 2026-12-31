@@ -163,6 +163,7 @@ screen position, and the drag starts from a press, which Wayland demands.
 - By hand on 2026-12-22: GTK 4.14, Qt 6.4 and Chromium, both ways. The first two are ignored tests in
   `crates/x11/tests/drag.rs`, for a machine that has them. That each takes "ask" for an answer is
   tested with both versions of GTK; Qt and Chromium do not offer it.
-- **Not tried:** Firefox, a window manager, a compositor, several monitors. Chromium's page heard that
+- Tabs between two processes, by the owner in Quoin on a desktop with Xfce (2026-12-31).
+- **Not tried:** Firefox, a window manager other than Xfce's, a compositor, several monitors. Chromium's page heard that
   its drag ended with nothing, though we took it and said so. It heard the same when it dragged onto
   itself, so this X server may be the cause: look again on a desktop.

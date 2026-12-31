@@ -165,6 +165,7 @@ In this order (owner, 2026-12-27; Chase put next on 2026-12-28). What a project 
    Done (2026-12-30): [drag.md](drag.md), [windows.md](windows.md), [document.md](document.md).
 8. ~~Marks beside the lines and the scrollbar.~~ 16. ~~Line and column of any byte.~~ 17. ~~Text size, wrapping and numbers changed while it is shown.~~ 18. ~~To be told when a window gets the keyboard.~~
    Done (2026-12-30). Later: 9, a block between two lines; 11 and 12, many carets; 15, to be tried, a first picture before the window is shown.
+19. ~~What Tab does in an editor for code.~~ Done (2026-12-31). Its owner goes on with the list (2026-12-31): 11 and 12, then 9, then the trial of 15.
 
 **Quoin's tabs go to another process** (its user, 2026-12-31), or out into a new window: `TabBar::on_pull` and `on_drop`, `Ui::accept_drops_anywhere`. Done: [drag.md](drag.md).
 

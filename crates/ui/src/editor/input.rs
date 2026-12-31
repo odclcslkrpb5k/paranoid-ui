@@ -178,7 +178,7 @@ impl<M: 'static> Editor<M> {
     }
 
     /// The same after the text was changed.
-    fn changed(
+    pub(super) fn changed(
         &mut self,
         cx: &Context<'_>,
         before: &Before,
@@ -331,10 +331,13 @@ impl<M: 'static> Editor<M> {
         } else if key == Key::Enter {
             let indent = if self.keeps_indent { self.indent() } else { String::new() };
             self.typed(cx, &["\n", &indent].concat(), Kind::Typed, text)
+        } else if let Some(indent) = self.indent.filter(|_| key == Key::Tab && self.takes_tab) {
+            self.tab(held.shift, indent, cx, text)
         } else if key == Key::Tab && self.takes_tab && !held.shift {
             self.typed(cx, "\t", Kind::Typed, text)
         } else if matches!(key, Key::Backspace | Key::Delete) {
-            let to = self.text.step(self.caret.byte, key == Key::Delete);
+            let stop = self.stop_before().filter(|_| key == Key::Backspace);
+            let to = stop.unwrap_or_else(|| self.text.step(self.caret.byte, key == Key::Delete));
             self.erase(cx, to, text)
         } else {
             Response::unused()

@@ -6,7 +6,7 @@ use std::rc::Rc;
 use paranoid_ui::theme::CLASSIC;
 use paranoid_ui::{
     Canvas, ClipboardAsk, Color, Column, Composed, Edit, Editor, EditorText, Edits, Event, Family,
-    Find, FindBar, Finding, FontFiles, Fonts, Got, Id, Key, LineEnds, LineMark, LinePart,
+    Find, FindBar, Finding, FontFiles, Fonts, Got, Id, Indent, Key, LineEnds, LineMark, LinePart,
     LinePoint, Mark, Modifiers, MouseButton, Point, Rect, Response, Selection, Size, TextSize, Ui,
     View as _, Written,
 };
@@ -951,11 +951,13 @@ proptest! {
         start in "([a-e \u{5d0}\u{e9}\u{4e2d}]|\n){0,300}",
         wraps in any::<bool>(),
         (has_numbers, finds, has_marks) in any::<(bool, bool, bool)>(),
+        indent in prop::sample::select(vec![None, Some(Indent::Tab), Some(spaces(3))]),
         acts in prop::collection::vec(act(), 1..40),
     ) {
         let editor = Editor::new().with_text(&start);
         let editor = if wraps { editor } else { editor.without_wrapping() };
         let editor = if has_marks { editor.with_marks(Message::Beside) } else { editor };
+        let editor = indent.into_iter().fold(editor, Editor::indents_with);
         let mut desk = Desk::new(if has_numbers { editor.line_numbers() } else { editor });
         if finds {
             desk.change(|editor| editor.look_for(Some(Find::new("a"))));
@@ -1319,4 +1321,110 @@ fn a_place_is_known_by_line_and_column() {
     assert_eq!((at(0), at(3), at(4)), (both((0, 0)), both((0, 3)), both((1, 0))));
     assert_eq!(at(4 + 6), both((1, 4)), "an accent is no letter of its own");
     assert_eq!(at(usize::MAX), both((2, 3)));
+}
+
+fn spaces(count: u8) -> Indent {
+    Indent::Spaces(std::num::NonZeroU8::new(count).unwrap_or(std::num::NonZeroU8::MIN))
+}
+
+#[test]
+fn tab_goes_to_the_next_stop_and_backspace_to_the_one_before() {
+    let mut desk = Desk::new(Editor::new().indents_with(spaces(4)));
+    desk.type_text("abc");
+    desk.key(Key::Tab);
+    desk.key(Key::Tab);
+    assert_eq!(desk.marked(), "abc     |");
+    // Not among spaces behind something else.
+    desk.key(Key::Backspace);
+    assert_eq!(desk.marked(), "abc    |");
+    desk.change(|editor| editor.set_text("\t"));
+    desk.key(Key::End);
+    desk.type_text("x");
+    desk.key(Key::Tab);
+    assert_eq!(desk.marked(), "\tx   |", "a tab goes to column 8");
+    desk.change(|editor| editor.set_text(""));
+    desk.type_text(" ");
+    desk.key(Key::Tab);
+    desk.key(Key::Tab);
+    desk.type_text(" ");
+    assert_eq!(desk.marked(), "         |");
+    for left in [8, 4, 0, 0] {
+        desk.key(Key::Backspace);
+        assert_eq!(desk.text().len(), left);
+    }
+    // Within a line it takes the place of what is selected, as any letter.
+    desk.change(|editor| editor.set_text("abcdef"));
+    desk.change(|editor| editor.select(1..3));
+    desk.key(Key::Tab);
+    assert_eq!(desk.marked(), "a   |def");
+    desk.change(|editor| editor.set_indent(Indent::Tab));
+    desk.key(Key::Tab);
+    assert_eq!(desk.marked(), "a   \t|def");
+}
+
+#[test]
+fn whole_lines_go_in_and_out() {
+    let text = "one\n  two\n\n\tthree\nfour";
+    let mut desk = Desk::new(Editor::new().with_text(text).indents_with(spaces(4)));
+    // From within the first to the start of the last, which is not selected then.
+    desk.change(|editor| editor.select(1..18));
+    assert_eq!(desk.key(Key::Tab), [Changed, Moved]);
+    assert_eq!(desk.marked(), "    o[ne\n      two\n\n    \tthree\n]four");
+    // One step takes it back, and does it again, with what was selected.
+    desk.held(Key::Char('z'), CTRL);
+    assert_eq!(desk.marked(), "o[ne\n  two\n\n\tthree\n]four");
+    desk.held(Key::Char('z'), BOTH);
+    assert_eq!(desk.marked(), "    o[ne\n      two\n\n    \tthree\n]four");
+    desk.held(Key::Tab, SHIFT);
+    assert_eq!(desk.marked(), "o[ne\n  two\n\n\tthree\n]four");
+    // What is less than a step goes as well, and then nothing more does.
+    desk.held(Key::Tab, SHIFT);
+    assert_eq!(desk.marked(), "o[ne\ntwo\n\nthree\n]four");
+    assert_eq!(desk.held(Key::Tab, SHIFT), []);
+    // The line of the caret, wherever it is there.
+    desk.change(|editor| editor.set_text("a\n      b"));
+    desk.change(|editor| editor.select(4..4));
+    desk.held(Key::Tab, SHIFT);
+    assert_eq!(desk.marked(), "a\n|  b");
+    // With tabs. A line selected from its start has the new tab in the selection.
+    desk.change(|editor| editor.set_indent(Indent::Tab));
+    desk.change(|editor| editor.set_text("a\nb\n"));
+    desk.held(Key::Char('a'), CTRL);
+    desk.key(Key::Tab);
+    assert_eq!(desk.marked(), "[\ta\n\tb\n]");
+    // No more than there may be, and nothing in what is for reading.
+    let mut desk =
+        Desk::new(Editor::new().with_text("a\nb").indents_with(Indent::Tab).max_bytes(4));
+    desk.held(Key::Char('a'), CTRL);
+    desk.key(Key::Tab);
+    assert_eq!(desk.text(), "a\nb");
+    let mut desk = Desk::new(Editor::new().with_text("a\nb").indents_with(Indent::Tab).read_only());
+    desk.held(Key::Char('a'), CTRL);
+    desk.key(Key::Tab);
+    assert_eq!(desk.text(), "a\nb");
+}
+
+#[test]
+fn very_many_lines_go_in_as_one_change() {
+    let text = numbered(12_000, "\n");
+    let mut desk = Desk::new(Editor::new().with_text(&text).indents_with(Indent::Tab));
+    let number = desk.view().shared().number();
+    desk.change(|editor| editor.select(0..text.len()));
+    desk.key(Key::Tab);
+    let now = desk.text();
+    assert_eq!(now, text.replace("line", "\tline"));
+    assert_eq!(desk.view().selection(), 0..now.len());
+    assert_eq!(desk.view().shared().number(), number + 1);
+    desk.held(Key::Char('z'), CTRL);
+    assert_eq!((desk.text(), desk.view().selection()), (text.clone(), 0..text.len()));
+}
+
+#[test]
+fn a_tab_is_as_wide_as_it_is_said_to_be() {
+    let page =
+        |text: &str, width: u8| Desk::new(Editor::new().with_text(text).tab_width(width)).page();
+    assert!(page("\tx", 4) == page("    x", 4) && page("\tx", 4) != page("\tx", 8));
+    let mut desk = Desk::with("\tx");
+    desk.change(|editor| editor.set_tab_width(4));
+    assert!(desk.page() == page("\tx", 4), "changed while it is shown");
 }
