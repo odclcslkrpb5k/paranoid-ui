@@ -194,6 +194,9 @@ In this order (owner, 2026-12-27; Chase put next on 2026-12-28). What a project 
 
 **Quoin's tabs go to another process** (its user, 2026-12-31), or out into a new window: `TabBar::on_pull` and `on_drop`, `Ui::accept_drops_anywhere`. Done: [drag.md](drag.md).
 
+**Whole applications in another's window,** able to do real work, and with no support code in the host (owner, 2027-01-01): this comes next, for Foresheet in a tab of Quoin first, and for local files only.
+[embedding.md](embedding.md) is a draft of the contract, which the sessions of the six projects read before anything is built.
+
 **Nothing new after that until the projects use what there is** (owner, 2026-12-29). What they report or miss is done at once.
 
 Not in it, and missing: an accessibility interface, which nobody has asked for and which gets harder to add with each widget. It waits as well.
