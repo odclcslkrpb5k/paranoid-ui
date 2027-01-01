@@ -178,6 +178,16 @@ In this order (owner, 2026-12-27; Chase put next on 2026-12-28). What a project 
 
    Nothing for a small window, and half a frame at best for a large one, where the runs differ by more. It stays as it is. Of the 58.7 ms some 7 go by before the program has asked for its window;
    it has drawn after 24.5, and the rest is the compositor's. Of the 102.4 it is 8, and drawn after 53.4. Reading the screen all the while costs the server something too, the same for each.
+   The same with the compositor off, where the three differ by 4 ms at most: 30.4, 28.5 and 31.8 ms for the small window, and 49.7, 52.6 and 48.7 for the large one. So of a window's way to the screen, as it is:
+
+   | | 500x400 | 1400x800 |
+   |---|---|---|
+   | The program, to start and to draw | about 8 ms | 13 |
+   | Window manager and X server, which this cannot tell apart | 22 | 37 |
+   | Compositing, with the wait for the screen's next picture | 28 | 53 |
+
+   Why the second row grows with the window is not known; it is not our drawing, as a window that was drawn before it was asked for waits as long.
+   **No window manager of our own for the sake of speed** (owner, 2027-01-01).
 
 21. ~~All that is found, as ranges.~~ Done (2026-12-31). 22. ~~Saving in pieces.~~ 24. ~~A watch that does not read what is the same.~~ 23. ~~Recovery that writes changes only.~~ Done (2026-12-31): [document.md](document.md).
    Later: 13, new colours for some lines only, and what is left of 14, loading and finding on a thread.
