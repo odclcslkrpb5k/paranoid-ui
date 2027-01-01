@@ -168,7 +168,16 @@ In this order (owner, 2026-12-27; Chase put next on 2026-12-28). What a project 
 19. ~~What Tab does in an editor for code.~~ 11. and 12. ~~Several carets.~~ 9. ~~A block between two lines.~~ Done (2026-12-31), by its owner's word to go on with the list. 15. ~~A first picture before the window is shown.~~ Tried (2026-12-31), and not built in.
    From the start of `tabs` to its first pixels on Xvfb with xfwm4, 14 to 18 runs each, in turns, medians on a quiet machine: as it is 12 to 15 ms, and 36.5 with xfwm4's compositor. With the picture as the window's background, and the
    window asked for only then: 19 ms, and 36.4 to 51. The window manager then waits for the picture, which is drawn beside its work today. Asked for at once, with the picture handed over as the background while the
-   window manager is at it: 13 ms, and 36.5. A millisecond at best, within what the runs differ. On a desktop whose window manager takes 50 ms, as Foresheet measured on the owner's, it may be otherwise: that was not tried.
+   window manager is at it: 13 ms, and 36.5. A millisecond at best, within what the runs differ. Then on a real one (2027-01-01):
+   a laptop of its owner's with Xfce's compositor and 3840x1080 of screen, 20 runs each in turns, medians from the start to the picture as the X server has it:
+
+   | Window | As it is | Window waits for the picture | Asked at once, picture as background |
+   |---|---|---|---|
+   | 500x400 | 58.7 ms | 59.4 | 60.8 |
+   | 1400x800 | 102.4 ms | 94.4 | 101.0 |
+
+   Nothing for a small window, and half a frame at best for a large one, where the runs differ by more. It stays as it is. Of the 58.7 ms some 7 go by before the program has asked for its window;
+   it has drawn after 24.5, and the rest is the compositor's. Of the 102.4 it is 8, and drawn after 53.4. Reading the screen all the while costs the server something too, the same for each.
 
 21. ~~All that is found, as ranges.~~ Done (2026-12-31). 22. ~~Saving in pieces.~~ 24. ~~A watch that does not read what is the same.~~ 23. ~~Recovery that writes changes only.~~ Done (2026-12-31): [document.md](document.md).
    Later: 13, new colours for some lines only, and what is left of 14, loading and finding on a thread.
