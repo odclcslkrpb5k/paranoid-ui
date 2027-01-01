@@ -7,12 +7,14 @@ mod start;
 mod words;
 
 use std::fmt;
-use std::os::fd::BorrowedFd;
-use std::path::{Path, PathBuf};
+use std::os::fd::{BorrowedFd, OwnedFd};
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use paranoid_ui_base::{Button, Canvas, Color, Key, Modifiers, Point, Pointer, Rect, Size};
 use paranoid_ui_guest::{Answer, Heard, Host, Question, Said, Text, Why, limits};
+
+use rustix::process::{Signal, pidfd_send_signal};
 
 use crate::theme::Theme;
 use crate::tree::{Id, Node, Raw, UiError};
@@ -33,6 +35,13 @@ const BETWEEN_HIDDEN: Duration = Duration::from_millis(100);
 /// The view's timers.
 const HANGS: u32 = 1;
 const ASK_AGAIN: u32 = 2;
+const LEAVES: u32 = 3;
+const NEVER_CAME: u32 = 4;
+
+/// So long it has to hear that it is closed. Otherwise the line ends, and what it takes for unsaved gets a window.
+const LEAVING: Duration = Duration::from_secs(2);
+/// A program that has not said so long that it is there knows nothing of lines. It may have much to read first, though.
+const COMING: Duration = Duration::from_secs(20);
 
 /// What an application says of its view. The names of files and all texts are its own: a stranger's, for whoever shows them.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -60,20 +69,31 @@ pub enum EmbedNews {
     /// Open this other file, as if the user had: where it is opened, and never run. Say what came of it with `Embed::opened`.
     OpenOther {
         ask: u32,
-        path: PathBuf,
+        file: EmbedFile,
     },
-    /// The answer to `Embed::may_close`: everything is saved that the user wants saved. Nothing has been thrown away.
-    Ready,
-    /// The other answer: it is not to be closed.
-    Stays,
-    /// It is asking the user: bring the view to the front.
+    /// It is to be closed, and asks the user about that: bring the view to the front.
     Asking,
     /// It had no use for this key. **Never do something to a file for it:** the user was in the view.
     Unused(Key, Modifiers),
-    /// It has not answered for five seconds, or does so again.
+    /// It has not answered for five seconds, or does so again. Meanwhile all keys are this window's, Tab too.
     Hangs(bool),
-    /// It is gone, for this reason. The view stays, and can show something anew.
+    /// It is gone, for this reason. The view stays, and can show something anew. **Keys come to this window as its own now,** as nothing takes them: what
+    /// Delete does to files must not happen here.
     Ended(String),
+}
+
+/// How far a view is with being closed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Closing {
+    #[default]
+    No,
+    /// It was asked under this number.
+    Asked(u32),
+    /// It may be closed. Nothing has been thrown away, and it gets no more input.
+    Ready,
+    Stays,
+    /// It is being told that it is closed.
+    Leaving,
 }
 
 /// What the application had no use for.
@@ -116,8 +136,11 @@ pub struct Embed<M> {
     /// When a button went down, by the display's clock.
     pub(crate) pressed_at: u32,
     last_ask: u32,
-    /// The number of `MayClose` that has no answer yet.
-    closing: Option<u32>,
+    /// How far it is with being closed.
+    pub(crate) closing: Closing,
+    /// The program that was started, until it says that it is there.
+    started: Option<OwnedFd>,
+    has_said_close: bool,
     hangs: bool,
     others: (u32, u32),
     over: Option<String>,
@@ -162,31 +185,12 @@ fn is_hosts(key: Key, held: Modifiers) -> bool {
 
 /// For an application's own use.
 impl<M: 'static> Embed<M> {
-    /// Asks whether it may be closed: `EmbedNews::Ready`, `Stays` or `Asking` comes of it, and `Ready` or `Stays` after `Asking`.
-    pub fn may_close(&mut self) -> Response<M> {
-        self.last_ask = self.last_ask.saturating_add(1);
-        self.closing = Some(self.last_ask);
-        self.queue.push(Question::MayClose { ask: self.last_ask }, None);
-        self.pump(Response::none())
-    }
-
-    /// It said `Ready`, and is not closed after all.
-    pub fn go_on(&mut self) -> Response<M> {
-        self.closing = None;
-        self.queue.push(Question::GoOn {}, None);
-        self.pump(Response::none())
-    }
-
-    /// Closes it, once it said `Ready`. **One that said nothing of the kind is only left:** what is unsaved there gets a window of the application's own.
-    pub fn close(&mut self) -> Response<M> {
-        if let Some(host) = &mut self.host
-            && host.ask(&Question::Close {}).is_err()
-        {
-            // It is at something else, and learns of it by the end of the line.
-        }
+    /// Leaves the application, without asking and without a word: whatever is unsaved there gets a window of its own. For one that hangs, when the user does
+    /// not want to wait. Otherwise use `Program::close_embeds`.
+    pub fn abandon(&mut self) -> Response<M> {
         self.leave();
         self.over = None;
-        Response::none().redraw()
+        Response::none().stop_timer(HANGS).stop_timer(ASK_AGAIN).stop_timer(LEAVES).redraw()
     }
 
     /// What came of `EmbedNews::OpenOther`.
@@ -213,10 +217,47 @@ impl<M: 'static> Embed<M> {
         self.host.as_ref().is_some_and(Host::end_program)
     }
 
+    /// Whether it is being closed, by `Program::close_embeds`.
+    #[must_use]
+    pub fn is_closing(&self) -> bool {
+        self.closing != Closing::No
+    }
+
     /// Whether an application is there, or starting.
     #[must_use]
     pub const fn is_open(&self) -> bool {
         self.host.is_some()
+    }
+}
+
+/// For `Program::close_embeds`.
+impl<M: 'static> Embed<M> {
+    /// Asks whether it may be closed.
+    pub(crate) fn may_close(&mut self) -> Response<M> {
+        self.last_ask = self.last_ask.saturating_add(1);
+        self.closing = Closing::Asked(self.last_ask);
+        self.queue.push(Question::MayClose { ask: self.last_ask }, None);
+        self.pump(Response::none())
+    }
+
+    /// It is not closed after all.
+    pub(crate) fn go_on(&mut self) -> Response<M> {
+        if self.closing != Closing::No {
+            self.closing = Closing::No;
+            self.queue.push(Question::GoOn {}, None);
+        }
+        self.pump(Response::none())
+    }
+
+    /// Tells it that it is closed. Only if it is ready: another one would lose what is unsaved, and is only left.
+    pub(crate) fn say_close(&mut self) -> Response<M> {
+        if self.closing != Closing::Ready {
+            return self.abandon();
+        }
+        self.closing = Closing::Leaving;
+        self.queue = Queue::default();
+        self.queue.push(Question::Close {}, None);
+        self.pump(Response::none().timer(LEAVES, LEAVING))
     }
 }
 
@@ -247,7 +288,9 @@ impl<M: 'static> Embed<M> {
             is_focused: false,
             pressed_at: 0,
             last_ask: 0,
-            closing: None,
+            closing: Closing::No,
+            started: None,
+            has_said_close: false,
             hangs: false,
             others: (0, 0),
             over: None,
@@ -258,9 +301,10 @@ impl<M: 'static> Embed<M> {
     fn leave(&mut self) {
         self.host = None;
         self.queue = Queue::default();
-        (self.file, self.asked, self.spoke, self.closing) = (None, None, None, None);
+        (self.file, self.asked, self.spoke, self.started) = (None, None, None, None);
+        self.closing = Closing::No;
         (self.has_greeted, self.has_asked_who, self.has_knocked) = (false, false, false);
-        (self.hangs, self.has_acted) = (false, false);
+        (self.hangs, self.has_acted, self.has_said_close) = (false, false, false);
         (self.shape, self.least, self.others) = (Pointer::Arrow, Size::default(), (0, 0));
         self.popups.clear();
         self.returned.clear();
@@ -271,11 +315,11 @@ impl<M: 'static> Embed<M> {
         self.leave();
         self.over = None;
         match application.start(limits::PICTURES) {
-            Ok(host) => {
-                self.host = Some(host);
+            Ok((host, started)) => {
+                (self.host, self.started) = (Some(host), started);
                 self.file = Some(file);
                 self.ask_for_file();
-                self.pump(Response::none().redraw())
+                Response::none().redraw().timer(HANGS, PATIENCE).timer(NEVER_CAME, COMING)
             }
             Err(why) => self.end(format!("It could not be started: {why}"), Response::none()),
         }
@@ -285,9 +329,8 @@ impl<M: 'static> Embed<M> {
     fn ask_for_file(&mut self) {
         if let Some((width, height)) = side(self.size.w()).zip(side(self.size.h()))
             && let Some(file) = self.file.take()
-            && let Some(question) = file.question(width, height)
         {
-            self.queue.push(question, None);
+            self.queue.push(file.question(width, height), None);
             self.push_focus();
             if !self.is_seen {
                 self.queue.push(Question::Seen { is_seen: false }, None);
@@ -304,6 +347,7 @@ impl<M: 'static> Embed<M> {
         self.leave();
         self.over = Some(why.clone());
         let response = response.stop_timer(HANGS).stop_timer(ASK_AGAIN);
+        let response = response.stop_timer(LEAVES).stop_timer(NEVER_CAME);
         response.message((self.tell)(EmbedNews::Ended(why))).redraw()
     }
 
@@ -347,6 +391,7 @@ impl<M: 'static> Embed<M> {
         }
         // Whatever it is asked, it may say all that it has to say.
         self.has_knocked = false;
+        self.has_said_close = question == Question::Close {};
         self.asked = returned;
         response.timer(HANGS, PATIENCE)
     }
@@ -366,14 +411,38 @@ impl<M: 'static> Embed<M> {
             }
             match host.hear() {
                 Heard::Nothing => break,
-                Heard::There => {}
+                Heard::There => {
+                    self.started = None;
+                    response = self.goes_on(response.stop_timer(NEVER_CAME));
+                }
                 Heard::Knock => self.has_knocked = true,
-                Heard::Answer(answer) => response = self.answer(cx, answer, response),
+                Heard::Answer(answer) => {
+                    let has_picture = |said: &Said| matches!(said, Said::Picture { .. });
+                    let is_enough = answer.said.iter().any(has_picture);
+                    response = self.answer(cx, answer, response);
+                    if is_enough {
+                        // To copy a large one takes its time, and there is more in this window.
+                        break;
+                    }
+                }
+                Heard::End(_) if self.closing == Closing::Leaving => {
+                    self.leave();
+                    return response.stop_timer(HANGS).stop_timer(ASK_AGAIN).stop_timer(LEAVES);
+                }
                 Heard::End(why) => return self.end(sentence(why), response),
             }
             response = self.pump(response);
         }
         self.pump(response)
+    }
+
+    /// Something has come from it.
+    fn goes_on(&mut self, response: Response<M>) -> Response<M> {
+        let response = response.stop_timer(HANGS);
+        if std::mem::replace(&mut self.hangs, false) {
+            return response.message((self.tell)(EmbedNews::Hangs(false)));
+        }
+        response
     }
 
     fn answer(
@@ -382,9 +451,11 @@ impl<M: 'static> Embed<M> {
         answer: Answer,
         mut response: Response<M>,
     ) -> Response<M> {
-        response = response.stop_timer(HANGS);
-        if std::mem::replace(&mut self.hangs, false) {
-            response = response.message((self.tell)(EmbedNews::Hangs(false)));
+        response = self.goes_on(response);
+        if self.closing == Closing::Leaving && std::mem::replace(&mut self.has_said_close, false) {
+            // It knows, and the line can go.
+            self.leave();
+            return response.stop_timer(ASK_AGAIN).stop_timer(LEAVES);
         }
         if let Some(returned) = self.asked.take().filter(|_| !answer.used) {
             self.returned.push(returned);
@@ -444,13 +515,17 @@ impl<M: 'static> Embed<M> {
             }
             Said::CloseMe {} => EmbedNews::CloseMe,
             Said::BringForward { .. } => EmbedNews::BringForward,
-            Said::OpenOther { ask, path: bytes, .. } => {
+            Said::OpenOther { ask, path, spot } => {
                 // One for each press or key.
                 if !std::mem::replace(&mut self.has_acted, false) {
                     self.queue.push(Question::Opened { ask, is_open: false }, None);
                     return response;
                 }
-                EmbedNews::OpenOther { ask, path: path(bytes.as_slice()) }
+                let Some(file) = EmbedFile::from_guest(path, spot) else {
+                    self.queue.push(Question::Opened { ask, is_open: false }, None);
+                    return response;
+                };
+                EmbedNews::OpenOther { ask, file }
             }
             Said::WantToken { ask } => {
                 // Later: the desktop gives them to a program and not to a view.
@@ -458,17 +533,17 @@ impl<M: 'static> Embed<M> {
                 return response;
             }
             Said::Ready { ask } | Said::Stays { ask } | Said::Asking { ask }
-                if self.closing != Some(ask) =>
+                if self.closing != Closing::Asked(ask) =>
             {
                 return response;
             }
             Said::Ready { .. } => {
-                self.closing = None;
-                EmbedNews::Ready
+                self.closing = Closing::Ready;
+                return response;
             }
             Said::Stays { .. } => {
-                self.closing = None;
-                EmbedNews::Stays
+                self.closing = Closing::Stays;
+                return response;
             }
             Said::Asking { .. } => EmbedNews::Asking,
             Said::Others { all, unsaved } => {
@@ -645,6 +720,16 @@ impl<M: 'static> View<M> for Embed<M> {
         if self.host.is_none() {
             return Response::unused();
         }
+        if self.hangs && matches!(event, ViewEvent::Key(..)) {
+            // Otherwise nobody could get at the buttons that help, without a mouse (Quoin).
+            return Response::unused();
+        }
+        if matches!(self.closing, Closing::Ready | Closing::Leaving)
+            && !matches!(event, ViewEvent::Timer(_) | ViewEvent::Focus(_))
+        {
+            // What is done to it now might be lost.
+            return Response::none();
+        }
         match event {
             ViewEvent::Key(key, held) if is_hosts(key, held) => return Response::unused(),
             ViewEvent::Key(key, held) => self.press_key(key, held, cx.is_repeat),
@@ -671,6 +756,18 @@ impl<M: 'static> View<M> for Embed<M> {
                 self.hangs = true;
                 return Response::none().message((self.tell)(EmbedNews::Hangs(true)));
             }
+            ViewEvent::Timer(LEAVES) => return self.abandon(),
+            ViewEvent::Timer(NEVER_CAME) => {
+                // It was started for this alone, and has no work of anybody's.
+                if let Some(started) = self.started.take() {
+                    // If it has ended, that is as well.
+                    match pidfd_send_signal(&started, Signal::KILL) {
+                        Ok(()) | Err(_) => {}
+                    }
+                }
+                let why = String::from("The program does not say that it can be shown here.");
+                return self.end(why, Response::none());
+            }
             // The wheel comes by `wheel`, unrounded and both ways.
             ViewEvent::Timer(_)
             | ViewEvent::Wheel { .. }
@@ -690,7 +787,7 @@ impl<M: 'static> View<M> for Embed<M> {
     }
 
     fn takes_tab(&self) -> bool {
-        self.host.is_some()
+        self.host.is_some() && !self.hangs
     }
 
     fn paint(&self, cx: &Context<'_>, painter: &mut Painter<'_>) {
@@ -759,7 +856,7 @@ impl<M: Clone + 'static> Ui<M> {
         view.downcast_mut()
     }
 
-    fn embed(&self, raw: Raw) -> Option<&Embed<M>> {
+    pub(crate) fn embed(&self, raw: Raw) -> Option<&Embed<M>> {
         self.view(Id::<Embed<M>>::new(raw)).ok()
     }
 
@@ -842,9 +939,3 @@ impl<M: Clone + 'static> Ui<M> {
 
 #[cfg(test)]
 mod tests;
-
-/// The path of a file as bytes, if it is absolute.
-fn absolute(path: &Path) -> Option<&[u8]> {
-    use std::os::unix::ffi::OsStrExt as _;
-    path.is_absolute().then(|| path.as_os_str().as_bytes())
-}

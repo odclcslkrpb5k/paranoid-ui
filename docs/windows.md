@@ -42,6 +42,9 @@ closes and finds windows; each window's widgets are a `Ui`, as before.
 A window can be shown in that of another program, such as a file manager's: [embedding.md](embedding.md). To the application it is a window like any other. What only a window of its own can do, such as having all of the
 monitor, does nothing there.
 
+**Closing** is the same for both. `on_close` asks; then `program.allow_close(id)` or `program.keep_open(id)`. A window of its own closes with `allow_close`, and one in another program's when that says so. So throw nothing away before
+`on_closed`.
+
 ## An icon in the tray
 
 ```rust,ignore

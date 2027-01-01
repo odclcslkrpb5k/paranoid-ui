@@ -1,15 +1,18 @@
 //! How an application is started for a view, and what it is asked to show.
 
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::io;
+use std::os::fd::OwnedFd;
+use std::os::unix::ffi::OsStrExt as _;
 use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::thread;
 
-use paranoid_ui_guest::{Address, Bytes, Host, Question, Side, Spot, Text};
+use paranoid_ui_guest::{Address, Bytes, Host, Question, Said, Side, Spot, Text};
 
-use super::absolute;
+use rustix::process::{Pid, PidfdFlags, pidfd_open};
+
 use crate::launch::without_token;
 
 /// An application that can be embedded, and how it is started for that. The arguments are never those that open a window of its own.
@@ -33,7 +36,8 @@ impl Application {
     }
 
     /// Starts it with a line as its standard input. It may hand that on to one that runs already, and end.
-    pub(crate) fn start(&self, pictures: u64) -> io::Result<Host> {
+    /// Gives the process too, for as long as nobody knows whether it knows what to do with a line.
+    pub(crate) fn start(&self, pictures: u64) -> io::Result<(Host, Option<OwnedFd>)> {
         if !self.program.is_absolute() {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, "its path is not absolute"));
         }
@@ -49,27 +53,30 @@ impl Application {
             }
         }
         let mut child = command.spawn()?;
+        // Before anybody waits for it, its number is its own.
+        let process = pidfd_open(Pid::from_child(&child), PidfdFlags::empty()).ok();
         // Whoever starts a program has to wait for it, or it stays in the list of processes when it has ended.
         let waiting = thread::Builder::new().name("embedded".into());
         drop(waiting.spawn(move || drop(child.wait())));
-        Ok(host)
+        Ok((host, process))
     }
 }
 
 /// What an application is asked to show.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EmbedFile {
-    path: PathBuf,
+    path: Bytes<4096>,
     media: String,
     spot: Spot,
     token: String,
 }
 
 impl EmbedFile {
-    /// A file of this machine, by its absolute path, and its type, such as `text/markdown`.
+    /// A file of this machine, by its path, and its type, such as `text/markdown`. `None` if the path is not absolute, or longer than the system takes.
     #[must_use]
-    pub fn new(path: impl Into<PathBuf>, media: impl Into<String>) -> Self {
-        Self { path: path.into(), media: media.into(), spot: Spot::Anywhere, token: String::new() }
+    pub fn new(path: &Path, media: impl Into<String>) -> Option<Self> {
+        let path = Bytes::new(path.is_absolute().then(|| path.as_os_str().as_bytes())?)?;
+        Some(Self { path, media: media.into(), spot: Spot::Anywhere, token: String::new() })
     }
 
     /// To begin at a heading: `install` for a link to `other.md#install`. One that is too long is left out.
@@ -93,20 +100,36 @@ impl EmbedFile {
         self
     }
 
+    /// The same with another type: a view that wants another file opened doesn't say one.
     #[must_use]
-    pub fn path(&self) -> &Path {
-        &self.path
+    pub fn media(mut self, media: impl Into<String>) -> Self {
+        self.media = media.into();
+        self
     }
 
-    /// `None` if the path is not absolute, or too long.
-    pub(crate) fn question(&self, width: Side, height: Side) -> Option<Question> {
-        Some(Question::Open {
-            path: Bytes::new(absolute(&self.path)?)?,
+    #[must_use]
+    pub fn path(&self) -> &Path {
+        Path::new(OsStr::from_bytes(self.path.as_slice()))
+    }
+
+    /// What a view has named, if its path is absolute.
+    pub(crate) fn from_guest(path: Bytes<4096>, spot: Spot) -> Option<Self> {
+        let is_whole = Path::new(OsStr::from_bytes(path.as_slice())).is_absolute();
+        is_whole.then(|| Self { path, media: String::new(), spot, token: String::new() })
+    }
+
+    pub(crate) fn to_host(&self, ask: u32) -> Said {
+        Said::OpenOther { ask, path: self.path.clone(), spot: self.spot.clone() }
+    }
+
+    pub(crate) fn question(&self, width: Side, height: Side) -> Question {
+        Question::Open {
+            path: self.path.clone(),
             media: Text::cut(&self.media),
             spot: self.spot.clone(),
             token: Text::new(self.token.as_str()).unwrap_or_default(),
             width,
             height,
-        })
+        }
     }
 }

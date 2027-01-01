@@ -1,12 +1,11 @@
 //! Shows another application in a window of its own: `embed FILE PROGRAM [ARGUMENT...]`. All of the window is the application's, and the title is what it says,
 //! so that an application's tests of its own window can be run in a view as well. It is also all that a host has to write.
 
-use std::path::PathBuf;
 use std::process::ExitCode;
 
 use paranoid_ui::{
-    App, Application, Embed, EmbedFile, EmbedNews, Id, Options, Program, Size, UiError, Window,
-    WindowId, run,
+    App, Application, Embed, EmbedFile, EmbedNews, EmbedsClosed, Id, Options, Program, Size,
+    UiError, Window, WindowId, run,
 };
 
 #[derive(Clone, Debug)]
@@ -14,6 +13,8 @@ enum Message {
     Embed(EmbedNews),
     /// The user wants to close the window.
     Close,
+    /// It is closed, or stays.
+    Closed(bool),
 }
 
 struct Host {
@@ -33,8 +34,12 @@ impl App for Host {
     ) -> Result<(), UiError> {
         let Some(ui) = program.window(self.window) else { return Ok(()) };
         match message {
-            Message::Close if ui.view(self.embed)?.is_open() => {
-                ui.update_view(self.embed, Embed::may_close)
+            Message::Close => {
+                let all = [(self.window, self.embed)];
+                program.close_embeds(&all, |closed| {
+                    Message::Closed(matches!(closed, EmbedsClosed::All))
+                });
+                Ok(())
             }
             Message::Embed(EmbedNews::Title(title)) => {
                 ui.set_title(title.as_str());
@@ -45,12 +50,8 @@ impl App for Host {
                 ui.set_title(if hangs { "It does not answer" } else { &self.title });
                 Ok(())
             }
-            Message::Embed(EmbedNews::Ready | EmbedNews::CloseMe) => {
-                ui.update_view(self.embed, Embed::close)?;
-                program.close(self.window);
-                Ok(())
-            }
-            Message::Close | Message::Embed(EmbedNews::Elsewhere | EmbedNews::Refused(_)) => {
+            Message::Closed(true)
+            | Message::Embed(EmbedNews::CloseMe | EmbedNews::Elsewhere | EmbedNews::Refused(_)) => {
                 program.close(self.window);
                 Ok(())
             }
@@ -70,16 +71,16 @@ impl App for Host {
                 | EmbedNews::Progress { .. }
                 | EmbedNews::Unsaved(_)
                 | EmbedNews::File(_)
-                | EmbedNews::Stays
                 | EmbedNews::Unused(..),
-            ) => Ok(()),
+            )
+            | Message::Closed(false) => Ok(()),
         }
     }
 }
 
 fn start(
     program: &mut Program<Message>,
-    file: PathBuf,
+    file: EmbedFile,
     application: &Application,
 ) -> Result<Host, UiError> {
     let window = Window::new("Host").size(Size::new(460, 0)).on_close(Message::Close);
@@ -87,7 +88,7 @@ fn start(
         ui.set_margin(0);
         let root = ui.root();
         let embed = ui.add_embed(root, Size::new(100, 100), Message::Embed)?;
-        ui.show_in(embed, application, EmbedFile::new(file, "text/plain"))?;
+        ui.show_in(embed, application, file)?;
         ui.focus(embed)?;
         Ok(embed)
     })?;
@@ -106,6 +107,9 @@ fn main() -> ExitCode {
     let (file, program) = match paths {
         Ok(paths) => paths,
         Err(why) => return say(&why.to_string()),
+    };
+    let Some(file) = EmbedFile::new(&file, "text/plain") else {
+        return say("the name of the file is too long");
     };
     let application = arguments.fold(Application::new(program), Application::argument);
     match run(Options::new("embed"), |program| start(program, file, &application)) {

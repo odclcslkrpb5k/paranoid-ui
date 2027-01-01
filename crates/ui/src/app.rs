@@ -22,8 +22,8 @@ use crate::fonts::{FontChoice, Fonts, FontsError};
 use crate::input_method::typing::{Next, Typing};
 use crate::launch::{Launch, given_token};
 use crate::menu::PopupId;
-use crate::program::{App, Moment, Opening, Order, Program, WindowId};
-use crate::served::{Input, Served, Work};
+use crate::program::{App, Leave, Moment, Opening, Order, Program, WindowId};
+use crate::served::{Input, Served, Work, farewell};
 use crate::surface::Showing;
 use crate::theme::{CLASSIC, Theme};
 use crate::tray::TrayPlan;
@@ -186,8 +186,8 @@ impl Screen {
                     self.display.demand_attention(shown)?;
                 }
             }
-            Order::Serve(number, line) => {
-                self.served.insert(number, Served::new(line));
+            Order::Serve(number, guest) => {
+                self.served.insert(number, Served::new(guest));
             }
             Order::Refuse(number, why) => {
                 if let Some(served) = self.served.get_mut(&number) {
@@ -200,6 +200,11 @@ impl Screen {
             Order::Tell(id, news) => {
                 if let Some(served) = self.host_of(id) {
                     served.tell(news);
+                }
+            }
+            Order::OpenOther(id, ask, file) => {
+                if let Some(served) = self.host_of(id) {
+                    served.say(file.to_host(ask));
                 }
             }
             Order::Clipboard(_, ClipboardAsk::Offer(selection, offer)) => {
@@ -377,6 +382,31 @@ impl Screen {
         {
             program.set_fonts(fonts);
         }
+    }
+
+    /// Opens a window for what a host has shown until now.
+    fn take_home<M: Clone + 'static>(
+        &mut self,
+        program: &mut Program<M>,
+        id: WindowId,
+        served: &Served,
+    ) -> Result<(), RunError> {
+        let Some(ui) = program.window(id) else { return Ok(()) };
+        ui.expose(Rect::of(served.size()));
+        let opening = Opening {
+            title: served.title().to_owned(),
+            size: served.size(),
+            min_size: ui.natural_size(),
+            resizable: true,
+            parent: None,
+            modal: false,
+            popup: false,
+            fits: true,
+            host: None,
+            moment: None,
+            at_start: false,
+        };
+        self.open(id, opening)
     }
 
     fn open(&mut self, id: WindowId, opening: Opening) -> Result<(), RunError> {
@@ -641,7 +671,7 @@ pub fn run<A: App>(
         hear_hosts(&mut screen, &mut app, &mut program)?;
         let messages_left = program.take_inbox(&mut app)?;
         if program.quitting() {
-            screen.served.values_mut().for_each(Served::farewell);
+            farewell(screen.served.values_mut());
             return Ok(());
         }
         for order in program.take_orders() {
@@ -786,35 +816,23 @@ fn hear_hosts<A: App>(
                     served.used = used;
                 }
             }
+            Work::MayClose => {
+                if let Some(id) = window {
+                    program.host_closes(app, id)?;
+                }
+            }
+            Work::Opened(ask, is_open) => program.host_opened(app, ask, is_open)?,
+            Work::GoOn => {
+                if let Some(id) = window {
+                    program.set_leave(id, Leave::No);
+                }
+            }
             Work::Close | Work::Lost => {
                 let Some(served) = screen.served.remove(&number) else { continue };
                 program.host_gone(number);
                 let Some(id) = window else { continue };
-                if matches!(work, Work::Lost) && served.is_unsaved {
-                    // Nothing of it may be lost: it is a window of our own from now on.
-                    if let Some(ui) = program.window(id) {
-                        ui.is_served = false;
-                        let opening = Opening {
-                            title: served.title().to_owned(),
-                            size: served.size(),
-                            min_size: ui.natural_size(),
-                            resizable: true,
-                            parent: None,
-                            modal: false,
-                            popup: false,
-                            fits: true,
-                            host: None,
-                            moment: None,
-                            at_start: false,
-                        };
-                        ui.dismiss_menu();
-                        ui.end_presses();
-                        ui.expose(Rect::of(served.size()));
-                        screen.open(id, opening)?;
-                    }
-                } else {
-                    program.close(id);
-                    program.settle(app, None)?;
+                if program.host_ended(app, id, matches!(work, Work::Close))? {
+                    screen.take_home(program, id, &served)?;
                 }
             }
         }
@@ -911,6 +929,7 @@ fn answer_hosts<M: Clone + 'static>(screen: &mut Screen, program: &mut Program<M
             count(all.saturating_sub(usize::from(served.window.is_some()))),
             count(unsaved.saturating_sub(usize::from(served.is_unsaved))),
         );
+        served.answer_close(served.window.map_or(Leave::Allowed, |id| program.leave(id)));
         let ui = served.window.and_then(|id| program.window(id));
         served.show(ui, others);
     }

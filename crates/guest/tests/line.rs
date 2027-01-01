@@ -409,6 +409,7 @@ fn raw(said: &Said) -> Vec<u8> {
             (30, vec![*number, *on, 0, 0, 0, 0], [&[0, 0][..], &[1, 0, 0, 0, 1, 0, 0, 0]].concat())
         }
         Said::ClosePopup { number } => (31, vec![*number], Vec::new()),
+        Said::WantToken { ask } => (43, vec![*ask], Vec::new()),
         other => panic!("{other:?}"),
     };
     let numbers: Vec<u8> = numbers.into_iter().flat_map(u32::to_le_bytes).collect();
@@ -514,6 +515,34 @@ fn a_picture_is_in_a_memory_that_is_there_and_large_enough() {
     let most = u32::try_from(limits::MEMORIES).unwrap();
     let all = |count| (0..count).map(|number| vec![handed(number, &small())]).collect();
     assert!(make_sense(all(most)) && !make_sense(all(most + 1)));
+}
+
+/// To copy a large one takes the host as long as a picture of the screen's lasts, and 250 of them fit into an answer.
+#[test]
+fn an_answer_has_one_picture_of_each() {
+    let one = || vec![handed(1, &Drawn::new(64).unwrap()), popup(1, 0), picture(0, 1, Side::ONE)];
+    let and = |more| one().into_iter().chain([more]).collect::<Vec<_>>();
+    assert!(make_sense(vec![and(picture(1, 1, Side::ONE)), vec![picture(0, 1, Side::ONE)]]));
+    assert!(!make_sense(vec![and(picture(0, 1, Side::ONE))]));
+}
+
+/// What waits for an answer takes room with the host, and the keys of the user wait behind it.
+#[test]
+fn a_guest_has_so_many_requests_and_no_more() {
+    let want = |ask| (Said::WantToken { ask }, None);
+    let all = u32::try_from(limits::ASKS).unwrap();
+    assert!(make_sense((0..all).map(|ask| vec![want(ask)]).collect()));
+    assert!(!make_sense((0..=all).map(|ask| vec![want(ask)]).collect()));
+    assert!(!make_sense(vec![vec![want(1), want(1)]]));
+    // One that was answered leaves room for another.
+    let (mut host, mut guest) = both().unwrap();
+    for ask in 0..all * 3 {
+        assert!(takes(&mut host, &mut guest, vec![want(ask)]));
+        host.ask(&Question::Token { ask, token: Text::default() }).unwrap();
+        assert!(matches!(guest.hear(), Asked::Question(Question::Token { .. })));
+        guest.done(true);
+        assert!(matches!(host.hear(), Heard::Answer(_)));
+    }
 }
 
 fn popup(number: u32, on: u32) -> (Said, Option<OwnedFd>) {

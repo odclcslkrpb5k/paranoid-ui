@@ -16,7 +16,7 @@ use rustix::event::{PollFd, PollFlags, Timespec, poll};
 
 use crate::embed::{shape_of, side};
 use crate::menu::PopupId;
-use crate::program::WindowId;
+use crate::program::{Leave, WindowId};
 use crate::ui::{FrameNews, Ui};
 
 /// Memory is made in steps of so many bytes, so that a window that is being made larger doesn't need a new one each time.
@@ -70,6 +70,8 @@ struct Surface {
 #[derive(Debug)]
 struct Popup {
     number: u32,
+    /// 0 for the view, or another popup.
+    on: u32,
     id: PopupId,
     /// What the host had room for, once it has said so.
     size: Option<Size>,
@@ -97,6 +99,9 @@ pub(crate) struct Served {
     least: Size,
     others: (u32, u32),
     pub(crate) is_unsaved: bool,
+    /// The number of the question whether it may be closed, until that is answered.
+    ask: Option<u32>,
+    has_said_asking: bool,
     /// The host has not read the last picture yet, as far as is known.
     is_unread: bool,
     /// There was a use for what the last question brought.
@@ -111,6 +116,12 @@ pub(crate) enum Work {
     Show(ViewAsked),
     /// This window gets it.
     Input(Input),
+    /// The host wants to close it, and asks.
+    MayClose,
+    /// It is not closed after all.
+    GoOn,
+    /// Whether it has opened the file that was asked for under this number.
+    Opened(u32, bool),
     /// It is closed by the host.
     Close,
     /// The host is gone without a word.
@@ -125,9 +136,9 @@ pub(crate) enum Input {
 }
 
 impl Served {
-    pub(crate) fn new(line: OwnedFd) -> Self {
+    pub(crate) fn new(guest: Guest) -> Self {
         Self {
-            guest: Guest::new(line),
+            guest,
             window: None,
             above: String::new(),
             host: String::new(),
@@ -143,6 +154,8 @@ impl Served {
             least: Size::default(),
             others: (0, 0),
             is_unsaved: false,
+            ask: None,
+            has_said_asking: false,
             is_unread: false,
             used: true,
         }
@@ -208,23 +221,23 @@ impl Served {
         (self.view, self.popups) = (Surface::default(), Vec::new());
     }
 
-    /// The program ends by its own will, and not by accident: the host is told, so that it doesn't say that the program has died. It has a moment to ask.
-    pub(crate) fn farewell(&mut self) {
-        /// Long for a program that answers, and short for the user.
-        const MOMENT: Duration = Duration::from_millis(200);
-        let begun = Instant::now();
-        self.guest.knock();
-        while !self.guest.is_asked() {
-            let Some(left) = MOMENT.checked_sub(begun.elapsed()) else { return };
-            let Ok(socket) = self.guest.socket() else { return };
-            let mut wait = [PollFd::new(&socket, PollFlags::IN)];
-            let left = Timespec { tv_sec: 0, tv_nsec: left.subsec_nanos().into() };
-            if poll(&mut wait, Some(&left)).is_err() || matches!(self.guest.hear(), Asked::End(_)) {
-                return;
+    /// Answers whether it may be closed, as far as the application has said so.
+    pub(crate) fn answer_close(&mut self, leave: Leave) {
+        let Some(ask) = self.ask else { return };
+        match leave {
+            Leave::Asked if !self.has_said_asking => {
+                self.has_said_asking = true;
+                self.say(Said::Asking { ask });
             }
-        }
-        if self.guest.say(&Said::CloseMe {}, None).is_ok() {
-            self.guest.done(true);
+            Leave::Asked => {}
+            Leave::Allowed => {
+                self.ask = None;
+                self.say(Said::Ready { ask });
+            }
+            Leave::Kept | Leave::No => {
+                self.ask = None;
+                self.say(Said::Stays { ask });
+            }
         }
     }
 
@@ -276,16 +289,16 @@ impl Served {
                 Work::Nothing
             }
             Question::MayClose { ask } => {
-                // The application is not asked yet: what is unsaved stays open.
-                let stays = self.is_unsaved;
-                self.say(if stays { Said::Stays { ask } } else { Said::Ready { ask } });
-                Work::Nothing
+                (self.ask, self.has_said_asking) = (Some(ask), false);
+                Work::MayClose
+            }
+            Question::GoOn {} => {
+                self.ask = None;
+                Work::GoOn
             }
             Question::Close {} => Work::Close,
-            Question::Speak {}
-            | Question::GoOn {}
-            | Question::Opened { .. }
-            | Question::Token { .. } => Work::Nothing,
+            Question::Opened { ask, is_open } => Work::Opened(ask, is_open),
+            Question::Speak {} | Question::Token { .. } => Work::Nothing,
             Question::Key { .. } | Question::Focus { .. } | Question::Cancel {} => {
                 Work::Input(Input::Question(question))
             }
@@ -303,8 +316,14 @@ impl Served {
             }
             Question::PopupGone { number } => {
                 let input = self.input(number, question);
-                // The host's end of the line has forgotten it, and so there is nothing to close.
-                self.forget_popups(|popup| popup.number >= number);
+                // The host's end of the line has forgotten it, and so there is nothing to close. Each has a higher number than what it is on.
+                let mut gone = vec![number];
+                for popup in &self.popups {
+                    if gone.contains(&popup.on) {
+                        gone.push(popup.number);
+                    }
+                }
+                self.forget_popups(|popup| gone.contains(&popup.number));
                 input
             }
         }
@@ -426,6 +445,7 @@ impl Served {
             self.say(Said::Popup { number, on, at, is_beside, is_tip, width, height });
             self.popups.push(Popup {
                 number,
+                on,
                 id: plan.id,
                 size: None,
                 surface: Surface::default(),
@@ -524,4 +544,58 @@ const fn rectangle(rect: Rect) -> Rectangle {
 fn path_from(bytes: &[u8]) -> PathBuf {
     use std::os::unix::ffi::OsStrExt as _;
     PathBuf::from(std::ffi::OsStr::from_bytes(bytes))
+}
+
+/// The program ends by its own will, and not by accident: its hosts are told, so that they don't say that it has died. All of them together have a moment to
+/// ask.
+pub(crate) fn farewell<'a>(all: impl Iterator<Item = &'a mut Served>) {
+    /// Long for a program that answers, and short for the user.
+    const MOMENT: Duration = Duration::from_millis(200);
+    let begun = Instant::now();
+    let mut left: Vec<&mut Guest> = all.map(|served| &mut served.guest).collect();
+    for guest in &mut left {
+        guest.knock();
+    }
+    loop {
+        left.retain_mut(|guest| {
+            let is_over = !guest.is_asked() && matches!(guest.hear(), Asked::End(_));
+            if guest.is_asked() && guest.say(&Said::CloseMe {}, None).is_ok() {
+                guest.done(true);
+                return false;
+            }
+            !is_over
+        });
+        let Some(time) = MOMENT.checked_sub(begun.elapsed()).filter(|_| !left.is_empty()) else {
+            return;
+        };
+        let sockets: Vec<_> = left.iter().filter_map(|guest| guest.socket().ok()).collect();
+        let mut wait: Vec<_> =
+            sockets.iter().map(|socket| PollFd::new(socket, PollFlags::IN)).collect();
+        let time = Timespec { tv_sec: 0, tv_nsec: time.subsec_nanos().into() };
+        if poll(&mut wait, Some(&time)).is_err() {
+            return;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A list and a tip are both on the view: that the host has closed one says nothing of the other.
+    #[test]
+    fn a_popup_that_has_gone_takes_only_those_along_that_were_on_it() {
+        let (mut host, line) = line::Host::new(line::limits::PICTURES).unwrap();
+        let mut served = Served::new(Guest::new(line));
+        assert!(matches!(host.hear(), line::Heard::There));
+        let popup = |number, on| {
+            let id = PopupId::new(u64::from(number));
+            Popup { number, on, id, size: None, surface: Surface::default() }
+        };
+        served.popups = vec![popup(1, 0), popup(2, 0), popup(3, 1), popup(4, 3), popup(5, 2)];
+        host.ask(&Question::PopupGone { number: 1 }).unwrap();
+        assert!(matches!(served.hear(1), Work::Input(Input::Popup(..))));
+        let left: Vec<_> = served.popups.iter().map(|popup| popup.number).collect();
+        assert_eq!(left, [2, 5]);
+    }
 }

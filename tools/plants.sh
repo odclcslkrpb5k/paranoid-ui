@@ -381,20 +381,30 @@ plant_copy_can_be_changed() { sed -i 's/checked(strange, FIXED | SealFlags::WRIT
 plant_length_of_a_memory_is_believed() { sed -i 's/if found != bytes {/if found > bytes {/' crates/guest/src/memory.rs; }
 plant_knock_in_an_answer_is_lost() { sed -i 's/^            self.is_to_knock = true;/            self.is_to_knock = false;/' crates/guest/src/guest.rs; }
 plant_picture_beside_its_memory() { sed -i 's/|memory| bytes <= \*memory)/|memory| bytes.min(1) <= *memory)/' crates/guest/src/open.rs; }
-plant_memory_gone_under_a_picture() { sed -i 's/let gone = if self.has_picture { None }/let gone = if self.left == 0 { None }/' crates/guest/src/open.rs; }
+plant_memory_gone_under_a_picture() { sed -i 's/^                    if self.pictures.is_empty() {/                    if self.pictures.len() < 9 {/' crates/guest/src/open.rs; }
 plant_memories_without_end() { sed -i 's/self.memories.len() < limits::MEMORIES/self.memories.len() < limits::MESSAGES/' crates/guest/src/open.rs; }
 plant_popup_outlives_what_it_is_on() { sed -i 's/popup != number \&\& !gone.contains(on);/popup != number || gone.contains(on);/' crates/guest/src/open.rs; }
 plant_guest_hears_a_wrong_end() { sed -i 's/Came::End => return self.end(Why::Closed),/Came::End => return Asked::End(Why::Nonsense),/' crates/guest/src/guest.rs; }
 plant_guest_menu_opens_unasked() { sed -i 's/self.is_focused \&\& std::mem::replace(\&mut self.has_acted, false)/self.is_focused || std::mem::replace(\&mut self.has_acted, false)/' crates/ui/src/embed/popups.rs; }
 plant_guest_tip_opens_anywhere() { sed -i 's/^            self.is_under_pointer$/            self.is_under_pointer || popup.on == 0/' crates/ui/src/embed/popups.rs; }
-plant_old_answer_closes_a_view() { sed -i 's/if self.closing != Some(ask) =>/if self.closing > Some(ask.saturating_add(9)) =>/' crates/ui/src/embed.rs; }
+plant_old_answer_closes_a_view() { sed -i 's/if self.closing != Closing::Asked(ask) =>/if Closing::Asked(ask) == Closing::No =>/' crates/ui/src/embed.rs; }
 plant_guest_hears_keys_of_the_host() { sed -i "s/^            't' | 'w' | 'n' => true,/            't' | 'n' => true,/" crates/ui/src/embed.rs; }
 plant_unused_key_comes_back_elsewhere() { sed -i 's/Returned::Key(..) if self.focus != Some(raw) => {}/Returned::Key(..) if self.focus.is_none() => {}/' crates/ui/src/embed.rs; }
 plant_release_is_dropped_for_keys() { sed -i 's/if self.0.len() < MOST || !is_input(\&question) {/if self.0.len() < MOST || is_input(\&question) {/' crates/ui/src/embed/queue.rs; }
-plant_unsaved_goes_with_its_host() { sed -i 's/if matches!(work, Work::Lost) \&\& served.is_unsaved {/if matches!(work, Work::Lost) \&\& !served.is_unsaved {/' crates/ui/src/app.rs; }
-plant_unsaved_view_may_be_closed() { sed -i 's/let stays = self.is_unsaved;/let stays = self.is_unsaved \&\& !self.is_seen;/' crates/ui/src/served.rs; }
+plant_unsaved_goes_with_its_host() { sed -i 's/^        self.event(app, id, Event::CloseRequested, None)?;/        self.close(id);/' crates/ui/src/program.rs; }
+plant_unsaved_view_may_be_closed() { sed -i 's/^            entry.leave = Leave::Kept;/            entry.leave = if entry.modal { Leave::Kept } else { Leave::Allowed };/' crates/ui/src/program.rs; }
 plant_rows_beside_a_change_are_lost() { sed -i 's/ui.expose(Rect::new(0, damage.y(), size.w(), damage.h()));/ui.expose(damage);/' crates/ui/src/served.rs; }
-plant_picture_for_a_closed_menu_is_said() { sed -i 's/^                self.open.close(number);/                self.open.close(number.saturating_add(9));/' crates/guest/src/guest.rs; }
+plant_picture_for_a_closed_menu_is_said() { sed -i 's/^            self.open.hear(&question);/            self.open.hear(\&Question::Speak {});/' crates/guest/src/guest.rs; }
+plant_unready_view_hears_that_it_is_closed() { sed -i 's/^        if self.closing != Closing::Ready {/        if self.closing == Closing::Leaving {/' crates/ui/src/embed.rs; }
+plant_line_ends_before_it_hears_of_closing() { sed -i 's/Response::none().timer(LEAVES, LEAVING)/Response::none().timer(LEAVES, LEAVING.min(Duration::ZERO))/' crates/ui/src/embed.rs; }
+plant_those_before_one_that_stays_are_closed() { sed -i 's/self.views.iter().take(self.at.saturating_add(1)) {/self.views.iter().skip(self.at) {/' crates/ui/src/embeds.rs; }
+plant_two_pictures_of_one_in_an_answer() { sed -i 's/ \&\& self.pictures.insert(\*on)$/ \&\& (self.pictures.insert(*on) || *on == 0)/' crates/guest/src/open.rs; }
+plant_requests_without_end() { sed -i 's/self.asks.len() < limits::ASKS/self.asks.len() < limits::MESSAGES/' crates/guest/src/open.rs; }
+plant_silent_program_is_waited_for() { sed -i 's/.timer(NEVER_CAME, COMING)/.timer(ASK_AGAIN, COMING)/' crates/ui/src/embed.rs; }
+plant_tip_goes_with_another_menu() { sed -i 's/if gone.contains(\&popup.on) {/if popup.number > number || gone.contains(\&popup.on) {/' crates/ui/src/served.rs; }
+plant_host_closes_what_nobody_was_asked_about() { sed -i 's/^        if is_told \&\& self.leave(id) == Leave::Allowed {/        if is_told \&\& self.leave(id) != Leave::Asked {/' crates/ui/src/program.rs; }
+plant_guest_that_hangs_keeps_the_keys() { sed -i 's/^        if self.hangs \&\& matches!(event, ViewEvent::Key(..)) {/        if self.hangs \&\& matches!(event, ViewEvent::Cancelled) {/' crates/ui/src/embed.rs; }
+plant_host_that_is_gone_answers_nobody() { sed -i 's/^        let gone = self.asks.extract_if(.., |_, ask| ask.0 == id);/        let gone = self.asks.extract_if(.., |_, ask| ask.0 != id);/' crates/ui/src/program.rs; }
 plant_popup_keys_go_astray() { sed -i 's/let is_held = self.grab(id, Shared { mouse: true, keys: false })?;/let is_held = self.grab(id, Shared { mouse: true, keys: true })?;/' "$window"; }
 plant_window_stays_too_small() { sed -i 's/fixed.unwrap_or_else(|| now.max(min))/fixed.unwrap_or_else(|| now.max(now))/' "$window"; }
 plant_number_past_its_range() { sed -i 's/number.value = to.clamp(number.least, number.most);/number.value = to.clamp(number.least, number.most.max(9999));/' crates/ui/src/number.rs; }

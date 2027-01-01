@@ -16,14 +16,18 @@ use std::time::{Duration, Instant};
 use paranoid_ui_base::{Action, Desktop, DragEnd, DragOver, Event, Got, Size, Want};
 
 use crate::clipboard::ClipboardAsk;
+use paranoid_ui_guest::{Guest, limits};
+
 use crate::drag::{Drag, DragPlan, Source, Wanted};
+use crate::embed::{Embed, EmbedFile};
+use crate::embeds::{Closings, EmbedsClosed};
 use crate::fonts::{Fonts, SharedFonts, Typefaces};
 use crate::launch::{Launch, LaunchToken};
 use crate::menu::PopupId;
 use crate::served::{HostNews, ViewAsked};
 use crate::theme::Theme;
 use crate::tray::{Hung, Tray, TrayPlan};
-use crate::tree::UiError;
+use crate::tree::{Id, UiError};
 use crate::ui::{Habits, Ui};
 use crate::writing::{WriteSpot, Written};
 use paranoid_ui_x11::FilmNews;
@@ -108,6 +112,7 @@ pub struct Window<M> {
     on_close: Option<M>,
     on_closed: Option<M>,
     on_focused: Option<M>,
+    on_moved: Option<M>,
     on_no_hold: Option<M>,
     moment: Option<Moment>,
     host: Option<u64>,
@@ -127,6 +132,7 @@ impl<M> Window<M> {
             on_close: None,
             on_closed: None,
             on_focused: None,
+            on_moved: None,
             on_no_hold: None,
             moment: None,
             host: None,
@@ -187,6 +193,14 @@ impl<M> Window<M> {
     pub const fn popup(mut self) -> Self {
         self.popup = true;
         self.resizable = false;
+        self
+    }
+
+    /// The message each time that the window has become one of the program's own, as the host that showed it is gone. Give it then what only such a window has: a
+    /// bar of tabs, say. `Program::is_in_host` says how it is now.
+    #[must_use]
+    pub fn on_moved(mut self, message: M) -> Self {
+        self.on_moved = Some(message);
         self
     }
 
@@ -254,11 +268,13 @@ pub enum Order {
     /// Drag something out of a window, under this number.
     Drag(WindowId, u64, DragPlan),
     /// Listen to a host on this line, under this number.
-    Serve(u64, OwnedFd),
+    Serve(u64, Guest),
     /// The file that was asked for there is shown elsewhere, or for this reason not at all.
     Refuse(u64, Option<String>),
     /// Tell this to the program that the window is shown in, if it is in one.
     Tell(WindowId, HostNews),
+    /// Ask the same program, under this number, to open another file.
+    OpenOther(WindowId, u32, EmbedFile),
     /// Answer a request for data of a drag.
     Give(u64, Option<Vec<u8>>),
     /// Show an icon in the panel's tray in place of any before, or take it away.
@@ -423,10 +439,29 @@ struct Entry<M> {
     modal: bool,
     on_closed: Option<M>,
     on_focused: Option<M>,
+    on_moved: Option<M>,
+    /// For a window in a host's: how far it is with being closed.
+    leave: Leave,
+}
+
+/// What a window in a host's says to being closed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Leave {
+    /// Nobody has asked.
+    #[default]
+    No,
+    /// The application is asked, and asks its user.
+    Asked,
+    /// It may be closed. What the user wants thrown away is still there.
+    Allowed,
+    Kept,
 }
 
 /// Keeps the program running until the token is there.
 type OnToken<M> = (KeepAlive, Box<dyn FnOnce(LaunchToken) -> M>);
+
+/// The window that wants another file opened, and what is made of the answer.
+type OnOpened<M> = (WindowId, Box<dyn FnOnce(bool) -> M>);
 
 /// The same for as long as a host is there, and what is made of its question.
 type OnAsked<M> = (KeepAlive, Rc<dyn Fn(ViewAsked) -> M>);
@@ -454,6 +489,11 @@ pub struct Program<M> {
     /// The hosts that are listened to.
     served: BTreeMap<u64, OnAsked<M>>,
     last_served: u64,
+    /// Views of other applications that are being closed.
+    closings: Vec<Closings<M>>,
+    /// Who waits for a host's answer whether it has opened another file, and in which window.
+    asks: BTreeMap<u32, OnOpened<M>>,
+    last_ask: u32,
     answers: Answers,
     answered: Receiver<Answer>,
     /// Messages of no widget: of windows that have closed or got the keyboard, of drags and of launches.
@@ -505,6 +545,7 @@ impl<M: Clone + 'static> Program<M> {
             on_close,
             on_closed,
             on_focused,
+            on_moved,
             on_no_hold,
             moment,
             host,
@@ -556,7 +597,8 @@ impl<M: Clone + 'static> Program<M> {
             at_start,
         };
         self.orders.push(Order::Open(id, opening));
-        self.windows.push(Entry { id, ui, bond, modal, on_closed, on_focused });
+        let leave = Leave::No;
+        self.windows.push(Entry { id, ui, bond, modal, on_closed, on_focused, on_moved, leave });
         self.used.push(id);
         Ok(Some((id, made)))
     }
@@ -567,7 +609,8 @@ impl<M: Clone + 'static> Program<M> {
     pub fn serve(&mut self, line: OwnedFd, message: impl Fn(ViewAsked) -> M + 'static) {
         self.last_served = self.last_served.saturating_add(1);
         self.served.insert(self.last_served, (KeepAlive::new(&self.held), Rc::new(message)));
-        self.orders.push(Order::Serve(self.last_served, line));
+        // The host hears at once that somebody is there, however long the program takes to begin.
+        self.orders.push(Order::Serve(self.last_served, Guest::new(line)));
     }
 
     /// Answers a host that the file cannot be shown, and why.
@@ -582,9 +625,77 @@ impl<M: Clone + 'static> Program<M> {
 
     /// Tells the program that a window is shown in what it should know. For a window of its own this does nothing.
     pub fn tell_host(&mut self, id: WindowId, news: HostNews) {
-        if self.window(id).is_some_and(|ui| ui.is_served) {
+        let entry = self.windows.iter_mut().find(|entry| entry.id == id);
+        if let Some(entry) = entry.filter(|entry| entry.ui.is_served) {
+            if news == HostNews::Unsaved(true) && entry.leave == Leave::Allowed {
+                // What the user has said was not about this.
+                entry.leave = Leave::No;
+            }
             self.orders.push(Order::Tell(id, news));
         }
+    }
+
+    /// The answer to `Window::on_close`, when nothing stands against it: all is saved, or the user has said to throw it away. A window of its own closes
+    /// with that. One in a host's waits for the host's word, as another view there may yet say no. **So throw nothing away before `Window::on_closed`.**
+    pub fn allow_close(&mut self, id: WindowId) {
+        match self.windows.iter_mut().find(|entry| entry.id == id) {
+            Some(entry) if entry.ui.is_served && entry.leave != Leave::No => {
+                entry.leave = Leave::Allowed;
+            }
+            Some(_) => self.close(id),
+            None => {}
+        }
+    }
+
+    /// The other answer: it stays, as the user wants, or as it could not be saved. Needed for a window in a host's, which waits for it; for one of its
+    /// own it does nothing.
+    pub fn keep_open(&mut self, id: WindowId) {
+        let entry = self.windows.iter_mut().find(|entry| entry.id == id);
+        if let Some(entry) = entry.filter(|entry| entry.leave != Leave::No) {
+            entry.leave = Leave::Kept;
+        }
+    }
+
+    /// Closes views of other applications, in this window or in several: a tab, all of a window, or every one that shows a file of a stick. **All of them, or
+    /// none.** Each is asked, the next once the one before is ready, and with unsaved changes it asks its user; `EmbedNews::Asking` says so. At the end comes
+    /// one message. Until then they stay as they are, and so should their tabs.
+    pub fn close_embeds(
+        &mut self,
+        views: &[(WindowId, Id<Embed<M>>)],
+        message: impl FnOnce(EmbedsClosed<M>) -> M + 'static,
+    ) {
+        self.closings.push(Closings::new(views, message));
+        self.go_on_closing();
+    }
+
+    fn go_on_closing(&mut self) {
+        for closing in std::mem::take(&mut self.closings) {
+            match closing.go(&mut |id, act| {
+                let entry = self.windows.iter_mut().find(|entry| entry.id == id);
+                entry.is_some_and(|entry| act(&mut entry.ui))
+            }) {
+                Ok(message) => self.closed.push_back((None, message)),
+                Err(closing) => self.closings.push(closing),
+            }
+        }
+    }
+
+    /// Asks the program that a window is shown in to open another file, as for a link or "Open Recent". The message says whether it did. If not, open it in a
+    /// window of your own. Only in answer to something the user did in that window, and once for each: otherwise the answer is no. For a window of its
+    /// own it is no at once.
+    pub fn open_in_host(
+        &mut self,
+        id: WindowId,
+        file: EmbedFile,
+        message: impl FnOnce(bool) -> M + 'static,
+    ) {
+        if !self.is_in_host(id) || self.asks.len() >= limits::ASKS {
+            self.closed.push_back((Some(id), message(false)));
+            return;
+        }
+        self.last_ask = self.last_ask.saturating_add(1);
+        self.asks.insert(self.last_ask, (id, Box::new(message)));
+        self.orders.push(Order::OpenOther(id, self.last_ask, file));
     }
 
     /// Whether a window is shown in another program's.
@@ -686,6 +797,7 @@ impl<M: Clone + 'static> Program<M> {
         self.used.retain(|&used| used != id);
         self.focused = self.focused.filter(|&focused| focused != id);
         self.reads.retain(|(window, _), _| *window != id);
+        self.asks.retain(|_, ask| ask.0 != id);
         for child in &mut self.windows {
             if child.bond == Some((id, Bond::Belongs)) {
                 child.bond = None;
@@ -852,6 +964,9 @@ impl<M: Clone + 'static> Program<M> {
             last_launch: 0,
             served: BTreeMap::new(),
             last_served: 0,
+            closings: Vec::new(),
+            asks: BTreeMap::new(),
+            last_ask: 0,
             answers,
             answered,
             closed: VecDeque::new(),
@@ -1067,6 +1182,73 @@ impl<M: Clone + 'static> Program<M> {
         self.settle(app, Some(Moment::JUST_NOW))
     }
 
+    /// A host wants to close a window of ours: as with the button of a window manager.
+    pub(crate) fn host_closes<A: App<Message = M>>(
+        &mut self,
+        app: &mut A,
+        id: WindowId,
+    ) -> Result<(), UiError> {
+        self.set_leave(id, Leave::Asked);
+        self.event(app, id, Event::CloseRequested, Some(Moment::JUST_NOW))
+    }
+
+    pub(crate) fn set_leave(&mut self, id: WindowId, leave: Leave) {
+        if let Some(entry) = self.windows.iter_mut().find(|entry| entry.id == id) {
+            entry.leave = leave;
+        }
+    }
+
+    pub(crate) fn leave(&self, id: WindowId) -> Leave {
+        let entry = self.windows.iter().find(|entry| entry.id == id);
+        entry.map_or(Leave::No, |entry| entry.leave)
+    }
+
+    /// The line to the host of a window is over. `is_told` if it said before that the window is closed. Gives whether that is still open, as one of our own.
+    ///
+    /// **Only what the user has said so of is thrown away, whatever the host says.** Otherwise it is as if the user closed the window: the application knows
+    /// whether something would be lost, and asks.
+    pub(crate) fn host_ended<A: App<Message = M>>(
+        &mut self,
+        app: &mut A,
+        id: WindowId,
+        is_told: bool,
+    ) -> Result<bool, UiError> {
+        // Nobody will answer these any more.
+        let gone = self.asks.extract_if(.., |_, ask| ask.0 == id);
+        let answers = gone.map(|(_, (id, message))| (Some(id), message(false)));
+        self.closed.extend(answers);
+        if is_told && self.leave(id) == Leave::Allowed {
+            self.close(id);
+            self.settle(app, None)?;
+            return Ok(false);
+        }
+        self.set_leave(id, Leave::No);
+        if let Some(ui) = self.window(id) {
+            ui.is_served = false;
+            ui.dismiss_menu();
+            ui.hide_tip();
+            ui.end_presses();
+        }
+        let entry = self.windows.iter().find(|entry| entry.id == id);
+        let moved = entry.and_then(|entry| entry.on_moved.clone());
+        self.closed.extend(moved.map(|message| (Some(id), message)));
+        self.event(app, id, Event::CloseRequested, None)?;
+        Ok(self.is_open(id))
+    }
+
+    /// A host has answered whether it has opened another file.
+    pub(crate) fn host_opened<A: App<Message = M>>(
+        &mut self,
+        app: &mut A,
+        ask: u32,
+        is_open: bool,
+    ) -> Result<(), UiError> {
+        if let Some((id, message)) = self.asks.remove(&ask) {
+            self.closed.push_back((Some(id), message(is_open)));
+        }
+        self.settle(app, Some(Moment::JUST_NOW))
+    }
+
     /// A host is gone.
     pub(crate) fn host_gone(&mut self, number: u64) {
         self.served.remove(&number);
@@ -1077,11 +1259,15 @@ impl<M: Clone + 'static> Program<M> {
         self.windows.iter().flat_map(|entry| entry.ui.lines()).collect()
     }
 
-    /// Hears what the applications in its windows say.
-    pub(crate) fn hear_embeds<A: App<Message = M>>(&mut self, app: &mut A) -> Result<(), UiError> {
+    /// Hears what the applications in its windows say. `run` does it each time that one of their lines can be read.
+    ///
+    /// # Errors
+    /// Those of the application.
+    pub fn hear_embeds<A: App<Message = M>>(&mut self, app: &mut A) -> Result<(), UiError> {
         for entry in &mut self.windows {
             entry.ui.hear_embeds();
         }
+        self.go_on_closing();
         self.settle(app, None)
     }
 
@@ -1341,8 +1527,15 @@ impl<M: Clone + 'static> Program<M> {
                         self.collect_asks();
                     }
                 }
-            } else if let Some(entry) = self.windows.iter().find(|entry| entry.ui.closing()) {
-                self.close(entry.id);
+            } else if let Some(entry) = self.windows.iter_mut().find(|entry| entry.ui.closing()) {
+                let id = entry.id;
+                if entry.leave == Leave::Asked {
+                    // Nobody has anything against it, and the host has yet to say so.
+                    entry.ui.stop_closing();
+                    entry.leave = Leave::Allowed;
+                } else {
+                    self.close(id);
+                }
             } else {
                 break;
             }
@@ -1415,5 +1608,130 @@ mod tests {
     fn a_program_is_new_for_a_minute() {
         assert!(is_new(Duration::from_millis(250)) && is_new(Duration::from_secs(59)));
         assert!(!is_new(Duration::from_secs(60)) && !is_new(Duration::MAX));
+    }
+
+    const FILES: crate::fonts::FontFiles<'_> = crate::fonts::FontFiles {
+        regular: include_bytes!("../../../fixtures/fonts/LiberationSans-Regular.ttf"),
+        bold: include_bytes!("../../../fixtures/fonts/LiberationSans-Bold.ttf"),
+        italic: include_bytes!("../../../fixtures/fonts/LiberationSans-Italic.ttf"),
+        bold_italic: include_bytes!("../../../fixtures/fonts/LiberationSans-Bold.ttf"),
+    };
+
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    enum Message {
+        Show(ViewAsked),
+        Close,
+        Closed,
+        Moved,
+        Opened(bool),
+    }
+
+    /// Opens a window in its host's, and writes down what it hears after that.
+    #[derive(Default)]
+    struct Heard(Option<WindowId>, Vec<Message>);
+
+    impl App for Heard {
+        type Message = Message;
+
+        fn update(
+            &mut self,
+            program: &mut Program<Message>,
+            _from: Option<WindowId>,
+            message: Message,
+        ) -> Result<(), UiError> {
+            if let Message::Show(asked) = message {
+                let window = Window::new("Here").on_close(Message::Close);
+                let window = window.on_closed(Message::Closed).on_moved(Message::Moved);
+                let window = window.in_host(&asked);
+                self.0 = program.open(window, |_| Ok(()))?.map(|(id, ())| id);
+            } else {
+                self.1.push(message);
+            }
+            Ok(())
+        }
+    }
+
+    /// A program with a window in a host's.
+    fn hosted() -> (Program<Message>, Heard, WindowId) {
+        let fonts = Fonts::from_files(FILES, paranoid_ui_text::TextSize::pixels(13)).unwrap();
+        let mut program = Program::new(fonts, crate::theme::CLASSIC).unwrap();
+        let mut app = Heard::default();
+        program.serve(std::fs::File::open("/dev/null").unwrap().into(), Message::Show);
+        let asked = ViewAsked {
+            number: 1,
+            host: String::new(),
+            path: "/a/file".into(),
+            media: String::new(),
+            heading: None,
+            line: None,
+            token: None,
+        };
+        program.view_asked(&mut app, asked).unwrap();
+        let id = app.0.unwrap();
+        (program, app, id)
+    }
+
+    /// What may be closed is still there until the host says so, as another view may yet say no.
+    #[test]
+    fn a_window_in_a_hosts_closes_when_both_say_so() {
+        let (mut program, mut app, id) = hosted();
+        program.host_closes(&mut app, id).unwrap();
+        assert_eq!((app.1.as_slice(), program.leave(id)), (&[Message::Close][..], Leave::Asked));
+        program.allow_close(id);
+        program.settle(&mut app, None).unwrap();
+        assert!(program.is_open(id) && program.leave(id) == Leave::Allowed);
+        assert!(!program.host_ended(&mut app, id, true).unwrap());
+        assert_eq!(app.1, [Message::Close, Message::Closed]);
+    }
+
+    #[test]
+    fn a_host_is_asked_to_open_another_file() {
+        let (mut program, mut app, id) = hosted();
+        let file = || EmbedFile::new(std::path::Path::new("/other"), "").unwrap();
+        for _ in 0..2 {
+            program.open_in_host(id, file(), Message::Opened);
+        }
+        program.settle(&mut app, None).unwrap();
+        assert_eq!(app.1, [], "nobody has answered");
+        program.host_opened(&mut app, 1, true).unwrap();
+        program.host_opened(&mut app, 1, true).unwrap();
+        assert_eq!(app.1, [Message::Opened(true)]);
+        // The host goes, and with it the other answer.
+        app.1.clear();
+        assert!(program.host_ended(&mut app, id, false).unwrap());
+        assert!(app.1.contains(&Message::Opened(false)), "{:?}", app.1);
+        // A window of its own has nobody to ask.
+        app.1.clear();
+        program.open_in_host(id, file(), Message::Opened);
+        program.settle(&mut app, None).unwrap();
+        assert_eq!(app.1, [Message::Opened(false)]);
+    }
+
+    #[test]
+    fn a_host_cannot_close_what_the_user_was_not_asked_about() {
+        type Answer = fn(&mut Program<Message>, WindowId);
+        let changed: Answer = |program, id| {
+            program.allow_close(id);
+            program.tell_host(id, HostNews::Unsaved(true));
+        };
+        let asked: [(bool, Answer); 5] = [
+            (true, |_, _| {}),
+            (true, |program, id| program.keep_open(id)),
+            (true, |program, id| program.set_leave(id, Leave::No)),
+            (true, changed),
+            (false, |program, id| program.allow_close(id)),
+        ];
+        for (is_told, answer) in asked {
+            let (mut program, mut app, id) = hosted();
+            program.host_closes(&mut app, id).unwrap();
+            answer(&mut program, id);
+            app.1.clear();
+            // It is one of its own now, and its application is asked as by the button of a window manager.
+            assert!(program.host_ended(&mut app, id, is_told).unwrap());
+            assert_eq!(app.1, [Message::Moved, Message::Close]);
+            assert!(!program.is_in_host(id));
+            program.allow_close(id);
+            assert!(!program.is_open(id));
+        }
     }
 }

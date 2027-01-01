@@ -973,6 +973,10 @@ impl<M: Clone + 'static> Ui<M> {
         }
     }
 
+    pub(crate) const fn stop_closing(&mut self) {
+        self.closing = false;
+    }
+
     pub(crate) fn tell_button(&mut self, button: MouseButton) {
         let message = self.on_button.as_ref().and_then(|on_button| on_button(button));
         self.was_unused |= message.is_none();

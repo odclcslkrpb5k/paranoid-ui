@@ -81,6 +81,9 @@ enum Message {
     Below(u64),
     /// Another program wants a gallery in its window.
     Show(ViewAsked),
+    /// A window with changes is to be closed, or the user has said whether it may be.
+    AskToClose,
+    MayClose(bool),
     /// A button that only closes its window.
     Nothing,
 }
@@ -124,6 +127,8 @@ struct Gallery {
     /// The dialog that asks for files, and the window it is for.
     files: Option<(WindowId, FileDialog<Message>)>,
     renaming: Option<(WindowId, WindowId, Id<Entry<Message>>)>,
+    /// The window that asks whether it may be closed.
+    closing: Option<WindowId>,
 }
 
 impl Gallery {
@@ -134,17 +139,43 @@ impl Gallery {
         asked: Option<&ViewAsked>,
     ) -> Result<(), UiError> {
         let window = Window::new("Gallery").size(Size::new(460, 0)).on_closed(Message::Closed);
+        // For the tests: a file of this name is one with changes.
+        let is_unsaved = asked.is_some_and(|asked| asked.path.ends_with("unsaved"));
         let window = match asked {
             Some(asked) => window.in_host(asked),
             None => window,
         };
+        let window = if is_unsaved { window.on_close(Message::AskToClose) } else { window };
         if let Some((id, handles)) = program.open(window, build)? {
             self.windows.insert(id, handles);
-            // For the tests: a file of this name is one with changes.
-            let is_unsaved = asked.is_some_and(|asked| asked.path.ends_with("unsaved"));
             program.tell_host(id, HostNews::Unsaved(is_unsaved));
         }
         Ok(())
+    }
+
+    /// Asks whether the changes of a window may be thrown away, and does what the user says.
+    fn close(
+        &mut self,
+        program: &mut Program<Message>,
+        from: Option<WindowId>,
+        message: &Message,
+    ) -> Result<(), UiError> {
+        if let Message::MayClose(may) = message {
+            if let Some(window) = self.closing.take() {
+                if *may { program.allow_close(window) } else { program.keep_open(window) }
+            }
+            // The button at the top has closed nothing yet.
+            if let Some(dialog) = from {
+                program.close(dialog);
+            }
+            return Ok(());
+        }
+        let Some(id) = from else { return Ok(()) };
+        self.closing = Some(id);
+        let window = Window::new("Unsaved").follows(id).modal().on_close(Message::MayClose(false));
+        let dialog = Dialog::new(window, "Unsaved", "Throw the changes away?");
+        let dialog = dialog.button("Throw away", Message::MayClose(true));
+        dialog.default_button("Keep", Message::MayClose(false)).open(program).map(drop)
     }
 
     fn ask_name(
@@ -244,19 +275,17 @@ impl App for Gallery {
             return self.open(program, None);
         } else if let Message::Show(asked) = &message {
             return self.open(program, Some(asked));
+        } else if matches!(message, Message::AskToClose | Message::MayClose(_)) {
+            return self.close(program, from, &message);
         } else if matches!(message, Message::Renamed) {
             return self.renamed(program);
         }
         let Some(id) = from else { return Ok(()) };
-        let Some(&handles) = self.windows.get(&id) else {
-            return Ok(());
-        };
+        let Some(&handles) = self.windows.get(&id) else { return Ok(()) };
         if matches!(message, Message::Closed) {
             self.windows.remove(&id);
         }
-        let Some(ui) = program.window(id) else {
-            return Ok(());
-        };
+        let Some(ui) = program.window(id) else { return Ok(()) };
         let Handles { name, greet, status, details, list, tabs, .. } = handles;
         match message {
             Message::About => {
@@ -323,6 +352,8 @@ impl App for Gallery {
             | Message::Files(_)
             | Message::NewWindow
             | Message::Show(_)
+            | Message::AskToClose
+            | Message::MayClose(_)
             | Message::Renamed
             | Message::Closed
             | Message::Nothing => Ok(()),

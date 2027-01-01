@@ -9,6 +9,7 @@ mod drag;
 mod drawings;
 mod editor;
 mod embed;
+mod embeds;
 mod entry;
 mod files;
 mod fonts;
@@ -59,6 +60,7 @@ pub use editor::{
     LineMark, LinePart, LinePoint, MOST_CARETS, NotInOrder, Selected, TextBlock, TextCopy, Version,
 };
 pub use embed::{Application, Embed, EmbedFile, EmbedNews};
+pub use embeds::EmbedsClosed;
 pub use files::{FileAnswer, FileDialog, FileEvent, FileRequest};
 pub use fonts::{FontChoice, FontFiles, Fonts, FontsError, GivenFont, Typefaces, Typesetter};
 pub use icons::{ButtonIcon, Icon};

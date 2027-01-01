@@ -119,9 +119,7 @@ impl Guest {
             }
             (self.messages, self.bytes, self.handed) = (0, 0, 0);
             self.open.begin();
-            if let Question::PopupGone { number } = question {
-                self.open.close(number);
-            }
+            self.open.hear(&question);
             return Asked::Question(question);
         }
     }

@@ -127,6 +127,7 @@ impl Desk {
             Order::Serve(..) => String::from("serve"),
             Order::Refuse(..) => String::from("refuse"),
             Order::Tell(..) => String::from("tell"),
+            Order::OpenOther(..) => String::from("open other"),
             Order::Tray(plan) => format!("tray {}", plan.is_some()),
             Order::NotLaunched(id) => format!("not launched {id}"),
             Order::Appeared(id) => format!("appeared {id}"),

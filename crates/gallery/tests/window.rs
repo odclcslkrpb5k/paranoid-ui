@@ -1037,12 +1037,28 @@ fn what_is_unsaved_gets_a_window_of_its_own_when_the_host_dies() {
     screen.window = wait_for("its own window", || titled(&screen.x, screen.root, "Gallery").pop());
     assert_ne!(numbers(&screen.x, screen.window, "_NET_WM_PID"), [screen.gallery.id()]);
     wait_for("its picture", || (screen.pixel(400, 305) == SLATE).then_some(()));
+    // The gallery is asked as if the user closed it, and asks the user. Enter is "Keep".
+    answer(&screen, &[0xff0d]);
     // It goes on as if nothing had been.
     screen.fake(MOTION_NOTIFY_EVENT, 0, 80, 420);
     screen.fake(4, 3, 0, 0);
     screen.fake(5, 3, 0, 0);
     wait_for("a menu", || open_menu(&screen));
     kill_process(guest, Signal::KILL).unwrap();
+}
+
+/// Presses these keys in the dialog that asks whether changes may be thrown away, and waits until it is gone.
+#[expect(clippy::unwrap_used, reason = "a test helper: a panic is the failure")]
+fn answer(screen: &Screen, keys: &[u32]) {
+    let dialog = wait_for("a question", || titled(&screen.x, screen.root, "Unsaved").pop());
+    assert_eq!(numbers(&screen.x, dialog, "WM_TRANSIENT_FOR"), [screen.window]);
+    screen.x.set_input_focus(InputFocus::PARENT, dialog, 0_u32).unwrap();
+    screen.x.sync().unwrap();
+    for &key in keys {
+        screen.key(key);
+    }
+    let gone = || titled(&screen.x, screen.root, "Unsaved").is_empty().then_some(());
+    wait_for("the question to go", gone);
 }
 
 #[test]
@@ -1055,13 +1071,19 @@ fn a_guest_with_nothing_unsaved_ends_with_its_host() {
     assert_eq!(titled(&screen.x, screen.root, "Gallery"), [0_u32; 0]);
 }
 
+/// The application asks the user, in a dialog of its own over the host's window.
 #[test]
-fn a_view_with_something_unsaved_is_not_closed() {
+fn a_view_with_something_unsaved_is_closed_when_the_user_says_so() {
     let mut screen = Screen::start_as(&[], &[], Some("unsaved"));
     close(&screen);
-    sleep(Duration::from_millis(300));
-    assert!(screen.gallery.try_wait().unwrap().is_none());
-    assert_eq!(title(&screen.x, screen.window), "Gallery");
+    answer(&screen, &[0xff0d]);
+    sleep(Duration::from_millis(100));
+    assert!(screen.gallery.try_wait().unwrap().is_none(), "it was to be kept");
+    close(&screen);
+    // The other button, by Tab and Enter.
+    answer(&screen, &[0xff09, 0xff0d]);
+    assert!(screen.ended().success());
+    assert_eq!(titled(&screen.x, screen.root, "Gallery"), [0_u32; 0], "nothing is left of it");
 }
 
 /// The host says so, and goes on when the guest does. It ends nobody by itself.

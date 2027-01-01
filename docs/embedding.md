@@ -73,7 +73,7 @@ start reads recovery copies before anything else (*Foresheet*).
 | Everything else: copying, pasting, drags, long messages | those, and **can't be written** | Otherwise `ls` is copied, and `rm` is pasted ten minutes later (*Mainsheet*, tried) |
 
 - **The seals are asked for before anything else.** What has none is no memory: a socket can hold up `close` for seconds, and a file of some file systems for as long as its owner likes. So what is refused is closed on a thread, never on the one that draws.
-- **A limit for the whole view,** popups with it, and not for each picture alone. `Host` keeps count of all of it, and looks whether each picture is in a memory that is there and large enough (*Mainsheet*). `Guest` keeps the same account, and leaves unsaid what makes no sense any more, such as a picture for a
+- **A limit for the whole view,** popups with it, and not for each picture alone. `Host` keeps count of all of it, and looks whether each picture is in a memory that is there and large enough (*Mainsheet*). An answer has one picture of each, or a guest with 250 of them stops the host for seconds (*Mainsheet*, tried: 17 s), and at most 8 requests wait for an answer. `Guest` keeps the same account, and leaves unsaid what makes no sense any more, such as a picture for a
   menu that the host has closed meanwhile: a mistake costs a picture, and not the view.
 - **Whoever closes a memory last gives it back to the system,** which took 0.3 s for 3 GiB, and a guest can see to it that it is the host (*Mainsheet*, tried). So that is done aside too.
 
@@ -161,7 +161,8 @@ An application that only reads says `Ready` at once, so it needs no mark of its 
 |---|---|
 | The guest | The host lives and keeps the tab: it ended, and a button opens the file again. Never by itself, or a file that ends programs would do so for ever. One program with several views ends them all (*Foresheet*) |
 | The guest doesn't answer | The host says so, and offers to wait, to close the view, or to **end the program** (*Mainsheet*: one that computes for ever would otherwise stay, and the next try starts another). With the last it says how many other views and windows that program has, and how many of them are unsaved, as the guest last told. **By itself it ends no process,** but for one that it started and that never said its first bytes. Closing is the next row, for when the guest comes to |
-| The line, without a Close, **whatever ended it:** nonsense from the host and a fault of the system too | A view with something unsaved becomes a window of the guest's own. All others close |
+| The line, without a Close, **whatever ended it:** nonsense from the host and a fault of the system too; or with a Close that the guest was not ready for | A view with something unsaved becomes a window of the guest's own. All others close |
+| The program never says that it is there | After 5 s the host says that it hangs. After 20 s it ends it, as it was started for this alone and has no work of anybody's |
 | Guest and host at once, or the session | The application's recovery, as always |
 
 **Which process it is** the host may not take from the guest's word, nor from `SO_PEERCRED`, which names whoever made the line, so the host itself (tried). The kernel puts the sender's number on each message (`SCM_CREDENTIALS`), if the host asked for that before it gave the line away. So (*Mainsheet*):
@@ -247,15 +248,26 @@ fn main() {
 // And when that message comes, in the place of a window of one's own:
 program.open(Window::new(title).in_host(&asked), |ui| ...)?;     // Or program.refuse(&asked, "It is no text"), or program.shown_elsewhere(&asked).
 program.tell_host(id, HostNews::Unsaved(true));                  // At each change. For a window of its own this does nothing.
+
+// Closing is the same for both kinds of window. The message of `Window::on_close` comes, and when the user has been asked:
+program.allow_close(id);                                         // It is saved, or is to be thrown away. Or program.keep_open(id).
+// Throw nothing away before the message of `Window::on_closed`: in a host's window another view may yet say no.
 ```
 
-If the host is gone without a goodbye and something is unsaved, the same window, with the same `WindowId` and the same widgets, is one of the application's own. It has nothing to do for that.
+**To open another file from there,** as for a link or "Open Recent": `program.open_in_host(id, file, Message::Opened)`. With `Opened(false)` the application opens it in a window of its own. **When a view has become a window of its own,** the message
+of `Window::on_moved` says so, for what only such a window has, such as a bar of tabs (*Foresheet*).
+
+**If the host is gone without a goodbye,** it is as if the user had pressed the button that closes the window: the message of `on_close` comes. If nothing is unsaved the application closes, and nothing was seen. Otherwise the same window, with the same `WindowId` and the same widgets, is one of its own, with
+its question over it. So what the application knows decides, and not what it has told of `Unsaved`, which is only for the host to show (*Mainsheet*).
 
 **A host** has a widget, and what it hears there is the list below.
 
 ```rust,ignore
 let embed = ui.add_embed(root, Size::new(200, 100), Message::Embed)?;      // Message::Embed(EmbedNews)
-ui.show_in(embed, &Application::new("/usr/bin/viewer").argument("--embedded"), EmbedFile::new(path, "text/plain"))?;
+ui.show_in(embed, &Application::new("/usr/bin/viewer").argument("--embedded"), file)?;     // EmbedFile::new(path, "text/plain")
+
+// A tab, all of a window, or every view of a file on a stick. One message at the end: EmbedsClosed::All, or Stays and which one.
+program.close_embeds(&[(window, embed), ...], Message::Closed);
 ```
 
 ## What becomes of version 1
@@ -270,7 +282,10 @@ the page to fetch: that was the support code.
 
 ## What a host still writes itself
 
-The list that this is judged by (*Quoin*): its tabs and their titles; the status line; bringing a tab and its window forward; opening another file; what a key does that comes back; and when to close. **Whatever else turns up when Quoin shows Foresheet belongs in the toolkit.**
+The list that this is judged by (*Quoin*): its tabs and their titles; the status line; bringing a tab and its window forward; opening another file; what a key does that comes back; and when to close. **Whatever else turns up when Quoin shows Foresheet belongs in the toolkit.** The first to turn up (*Quoin*, 2027-01-01): the row above a view in trouble,
+with "End Program", "Open Again" and the question before. It comes into the widget.
+
+**When a view has ended, or hangs, keys are the host's again.** Delete must not do there what it does to files.
 
 ## Not in the first version
 
@@ -285,8 +300,8 @@ The list that this is judged by (*Quoin*): its tabs and their titles; the status
    What belongs to the steps 3 and 4, such as copying, dragging and composing, has no messages yet. The numbers of messages are in `question.rs` and `answer.rs`; what both contracts are made of is in `crates/bytes`.
 2. **The guest's side in `Program`, and a widget for the host:** built (2027-01-01): pictures, mouse, keys, menus, tips, dialogs, what it tells, and what comes of it when either side ends or hangs. See "How it is used". A view is a `WindowId` like any other. Tried with our own gallery in a small host,
    `crates/gallery/src/bin/embed.rs`: fourteen of the gallery's tests of its own window run in a view as well, and both look the same, pixel by pixel. A key takes 1.4 ms more there (medians of 200 in turns on a busy machine, not built for release: 1.7 and 3.1).
-   Not yet: with "May you close?" a guest answers by itself, by what it last said of `Unsaved`. Tokens are refused, and the clipboard is still the guest's own, by its own way to the X server.
-3. Clipboard, drags, input methods, closing, and all rows of "When something ends".
+   Not yet: tokens are refused, and the clipboard is still the guest's own, by its own way to the X server.
+3. **Closing, and all rows of "When something ends":** built (2027-01-01), after Mainsheet's session had shown six faults in step 2, each by a test that failed. Still to come: the clipboard, drags and input methods.
 4. The door and the ticket. The door is made from Foresheet's crate `instance`, which its user has given for all our applications (2027-01-01); Foresheet then uses ours.
 5. **Foresheet in a tab of Quoin,** by their sessions. Then the first version is done, and not before.
 

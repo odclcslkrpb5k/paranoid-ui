@@ -112,6 +112,12 @@ impl Host {
         Ok((host, theirs))
     }
 
+    /// Whether the guest has said that it is there. One that never does knows nothing of lines, and has nothing to lose.
+    #[must_use]
+    pub const fn is_there(&self) -> bool {
+        self.is_there
+    }
+
     /// Whether the next question can be asked.
     #[must_use]
     pub const fn can_ask(&self) -> bool {
@@ -124,9 +130,7 @@ impl Host {
         if !self.can_ask() {
             return Err(Busy);
         }
-        if let Question::PopupGone { number } = question {
-            self.open.close(*number);
-        }
+        self.open.hear(question);
         self.has_asked = true;
         self.line.send(question.to_bytes(), None);
         Ok(())
