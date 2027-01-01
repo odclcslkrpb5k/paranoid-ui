@@ -53,6 +53,12 @@ jobs:
           fail-on-cache-miss: true
       - name: Unpack the image
         run: zstd -dc "$RUNNER_TEMP/image.tar.zst" | docker load
+      # It has the network, and that may fail for a moment. By itself, so that the log says why.
+      - name: Dependencies
+        run: |
+          export HOST_UID=$(id -u) HOST_GID=$(id -g)
+          for try in 1 2 3; do docker compose run --rm fetch && exit 0; sleep 20; done
+          exit 1
       # The services a workstation runs (TC-9).
       - name: Gate, advisories
         run: |
@@ -82,6 +88,12 @@ jobs:
           fail-on-cache-miss: true
       - name: Unpack the image
         run: zstd -dc "$RUNNER_TEMP/image.tar.zst" | docker load
+      # It has the network, and that may fail for a moment. By itself, so that the log says why.
+      - name: Dependencies
+        run: |
+          export HOST_UID=$(id -u) HOST_GID=$(id -g)
+          for try in 1 2 3; do docker compose run --rm fetch && exit 0; sleep 20; done
+          exit 1
       - name: Planted bugs
         env:
           SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}

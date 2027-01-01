@@ -15,7 +15,7 @@ use rustix::io::Errno;
 /// How many names are tried for a new file beside another.
 const NAMES: usize = 1000;
 /// More than a tick of the clock that files are stamped by, and of one that knows only whole seconds.
-const TICK: Duration = Duration::from_millis(100);
+pub(crate) const TICK: Duration = Duration::from_millis(100);
 const COARSE_TICK: Duration = Duration::from_secs(3);
 /// Where the system has the files that this program has open.
 const OPEN_FILES: &str = "/proc/self/fd";

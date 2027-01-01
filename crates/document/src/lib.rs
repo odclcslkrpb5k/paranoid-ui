@@ -344,11 +344,25 @@ fn bytes(path: &Path, most: usize) -> Result<(Vec<u8>, Option<Stamp>), ReadError
 mod tests {
     use super::*;
 
+    /// What comes of something that has to be over within a tick: a busy machine may stop in the middle of it, and then it is done once more.
+    fn at_once<T>(mut act: impl FnMut() -> T) -> T {
+        for _ in 0..100 {
+            let began = std::time::Instant::now();
+            let done = act();
+            if began.elapsed().saturating_mul(2) < place::TICK {
+                return done;
+            }
+        }
+        panic!("the machine is too slow for this");
+    }
+
     #[test]
     fn a_file_that_the_system_says_is_the_same_is_not_read() {
         let path = std::env::temp_dir().join(format!("paranoid-look-{}", std::process::id()));
-        std::fs::write(&path, "one").unwrap();
-        let (document, _) = Document::open(&path, 100).unwrap();
+        let document = at_once(|| {
+            std::fs::write(&path, "one").unwrap();
+            Document::open(&path, 100).unwrap().0
+        });
         assert!(document.known().stamp.is_none(), "it was written just now");
         std::thread::sleep(std::time::Duration::from_millis(300));
         assert!(document.look().is_none());
@@ -358,8 +372,11 @@ mod tests {
         document.known().seen = Seen::Is(FileVersion::of(b"two"));
         assert!(document.look().is_none());
         // Once more in its place, and as long: then it is read.
-        std::fs::write(&path, "two").unwrap();
-        assert!(document.look().is_none());
+        let news = at_once(|| {
+            std::fs::write(&path, "two").unwrap();
+            document.look()
+        });
+        assert!(news.is_none());
         assert!(document.known().stamp.is_none());
         std::fs::write(&path, "six").unwrap();
         assert!(matches!(document.look(), Some(News::Changed(text)) if text.text == "six"));
