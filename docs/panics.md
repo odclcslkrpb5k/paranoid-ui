@@ -83,6 +83,11 @@ Tabs that leave, a window for another process, and one watcher for all documents
 server's clock, and in what now lies elsewhere as the compiler put it. The others are the standard library's channel, lock, thread and random keys. A tab is taken out of its list at the index that
 was just found there. The thread that all documents share can end only by a failure in what belongs to the application, when that is dropped: the next watch then begins a new one, which a test does.
 
+The line to an application in another's window (`crates/guest`, 2027-01-01), which reads what that application says: 28 lines, of which four are
+old ones whose parts moved to `crates/bytes`. None is a line of ours. `rustix` checks itself: that a buffer has room (ours has), that no descriptor is -1 (the kernel gives none after a success),
+and that the name of the sender's socket has a length that can be. That last one the other side has a say in, as it may give its socket any name: the kernel keeps to 3 to 110 bytes, and a test tries the longest. Starting a thread may end the
+process where the standard library says so. Offsets into lists are those of `read_exact_at` and `write_all_at`.
+
 The editor's text in shared pieces (2026-12-30) brought 109. The new ones by kind are the text's `RefCell`: it is borrowed only within the methods of `EditorText`, none of which calls anything of the
 application's, so no borrow meets another. `Heights::follow` takes parts out of a list at places that it has bounded by its length. The rest is searching for `\r\n`, and what was there under other names.
 

@@ -9,30 +9,18 @@ mod answer;
 mod fonts;
 pub mod limits;
 mod message;
-mod parts;
 mod request;
-
-use std::fmt;
 
 pub use answer::{
     Action, Answers, Board, Done, Frame, Problem, Said, Shape, Turn, What, Where, Whose,
 };
 pub use fonts::{Face, FontFamily, fonts_from_bytes, fonts_to_bytes};
 pub use message::{HEAD, Header};
-pub use parts::{Address, Bytes, Color, List, Place, Rectangle, Text};
-pub use request::{Button, Granted, Held, Key, Look, Moment, Request, Side, Times120};
+pub use paranoid_ui_bytes::{
+    Address, Button, Bytes, Color, Held, Key, List, Nonsense, Place, Rectangle, Side, Text,
+    Times120,
+};
+pub use request::{Granted, Look, Moment, Request};
 
 /// What a forme says once it is locked in, before it is asked anything. The number is the version of all of this.
 pub const READY: [u8; 8] = *b"forme 1\n";
-
-/// The other side said something that means nothing. It is not to be listened to any longer.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Nonsense;
-
-impl fmt::Display for Nonsense {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("the other program says what nobody understands")
-    }
-}
-
-impl std::error::Error for Nonsense {}

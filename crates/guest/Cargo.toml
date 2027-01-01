@@ -1,0 +1,18 @@
+[package]
+name = "paranoid-ui-guest"
+description = "What an application in another's window and that window's owner say to each other, and how: docs/embedding.md"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+paranoid-ui-bytes.workspace = true
+rustix.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+
+[lints]
+workspace = true

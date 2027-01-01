@@ -1,0 +1,13 @@
+[package]
+name = "paranoid-ui-bytes"
+description = "What the messages between two programs are made of: docs/forme.md and docs/embedding.md"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true

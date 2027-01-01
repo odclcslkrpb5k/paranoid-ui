@@ -3,11 +3,10 @@
 use crate::Nonsense;
 use crate::limits::{MESSAGE_BYTES, MESSAGES};
 use crate::message::{HEAD, Header, message};
-use crate::parts::Bytes;
-use crate::parts::{
-    Address, Color, List, Part, Place, Rectangle, Rest, Text, messages, numbered, parts,
+use paranoid_ui_bytes::{
+    Address, Bytes, Color, List, Part, Place, Rectangle, Rest, Side, Text, messages, numbered,
+    parts,
 };
-use crate::request::Side;
 
 /// The most bytes of a message, and of one that copies.
 const MOST: usize = 64 << 10;

@@ -1,6 +1,6 @@
 # Chase: one application's view inside another
 
-**Whole applications that can do real work are the next version,** by the user's word of 2027-01-01: [embedding.md](embedding.md), a draft. Where it differs from this, it counts.
+**Whole applications that can do real work are the next version,** by the user's word of 2027-01-01: [embedding.md](embedding.md). Where it differs from this, it counts.
 
 Status: **approved by the user on 2026-12-27.** This was the plan. Built since (2026-12-28): the contract ([forme.md](forme.md)), both sides of it, and the lock. What the user has decided by
 itself is marked so.

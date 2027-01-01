@@ -1,0 +1,146 @@
+//! What the host says.
+
+use paranoid_ui_bytes::{
+    Address, Button, Bytes, Held, Key, Nonsense, Part, Place, Rest, Side, Text, messages,
+};
+
+/// Where in a file to begin.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Spot {
+    /// Where the application likes: at the top, or where the user was the last time.
+    #[default]
+    Anywhere,
+    /// A heading, such as `install` for a link to `other.md#install`.
+    Heading(Address<2048>),
+    /// Both count from 1.
+    Line { line: u32, column: u32 },
+}
+
+impl Part for Spot {
+    fn put(&self, out: &mut Vec<u8>) {
+        match self {
+            Self::Anywhere => 0_u8.put(out),
+            Self::Heading(heading) => {
+                1_u8.put(out);
+                heading.put(out);
+            }
+            Self::Line { line, column } => {
+                2_u8.put(out);
+                line.put(out);
+                column.put(out);
+            }
+        }
+    }
+
+    fn take(rest: &mut Rest<'_>) -> Result<Self, Nonsense> {
+        match u8::take(rest)? {
+            0 => Ok(Self::Anywhere),
+            1 => Ok(Self::Heading(Address::take(rest)?)),
+            2 => Ok(Self::Line { line: u32::take(rest)?, column: u32::take(rest)? }),
+            _ => Err(Nonsense),
+        }
+    }
+}
+
+messages! {
+    /// What the host asks. The guest says what it has to say, and then that it is done.
+    ///
+    /// `on` is where something happened: 0 is the view, and everything else the popup of this number.
+    Question {
+        /// The first of all.
+        1 Hello {
+            /// The host's name, to be shown.
+            host: Text<100>,
+            /// Its window, for dialogs to be above it, as desktop portals name one: `x11:` and a number.
+            above: Text<200>,
+            /// The longest side that a picture may have.
+            most: Side,
+        }
+        /// Show this file. `Here`, `Elsewhere` or `Refused` may come with a later answer.
+        2 Open {
+            /// Absolute, and bytes: a file's name need not be text.
+            path: Bytes<4096>,
+            /// Its type, such as `text/markdown`.
+            media: Text<100>,
+            spot: Spot,
+            /// Of the user's click, for a window of the guest's own to come to the front. Empty: none.
+            token: Text<256>,
+            width: Side,
+            height: Side,
+        }
+        3 Room { width: Side, height: Side, }
+        /// Whether the view is seen. While it is not, no pictures are wanted.
+        4 Seen { is_seen: bool, }
+        /// The guest knocked.
+        5 Speak {}
+        10 Key { key: Key, held: Held, repeats: bool, }
+        11 Press {
+            on: u32,
+            place: Place,
+            button: Button,
+            held: Held,
+            /// 2 for a double click.
+            count: u8,
+        }
+        12 Release { on: u32, place: Place, button: Button, }
+        13 Move { on: u32, place: Place, held: Held, }
+        /// The mouse is elsewhere.
+        14 Leave { on: u32, }
+        /// In 120ths of a step, positive to the right and down.
+        15 Wheel { on: u32, place: Place, across: i32, down: i32, held: Held, fingers: bool, }
+        16 Focus { has_keyboard: bool, is_window_active: bool, }
+        /// This popup is open, with so much room.
+        20 Popup { number: u32, width: Side, height: Side, }
+        /// This one is closed, and all that belonged to it: the user went elsewhere, or there was none to be had.
+        21 PopupGone { number: u32, }
+        /// What came of `OpenOther`. If nothing did, the guest does what it does alone.
+        30 Opened { ask: u32, is_open: bool, }
+        /// What came of `WantToken`. Empty: none.
+        31 Token { ask: u32, token: Text<256>, }
+        /// May this view be closed? `Ready`, `Stays` or `Asking` may come with a later answer.
+        40 MayClose {}
+        /// It is not closed after all. What the user said about its changes is void.
+        41 GoOn {}
+        /// It is closed. Only now is anything thrown away, and only what the user has said so of.
+        42 Close {}
+        /// Which process is it? The answer repeats the number, which nobody can guess.
+        50 Who { number: Number, }
+    }
+}
+
+/// Sixteen bytes that nobody can guess.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Number(pub(crate) [u8; 16]);
+
+/// Not the bytes: whoever has them may speak for somebody.
+impl std::fmt::Debug for Number {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Number(..)")
+    }
+}
+
+impl Part for Number {
+    fn put(&self, out: &mut Vec<u8>) {
+        out.extend_from_slice(&self.0);
+    }
+
+    fn take(rest: &mut Rest<'_>) -> Result<Self, Nonsense> {
+        rest.some(16)?.try_into().map(Self).map_err(|_never| Nonsense)
+    }
+}
+
+impl Question {
+    pub(crate) fn to_bytes(&self) -> Vec<u8> {
+        let mut out = vec![self.kind()];
+        self.put(&mut out);
+        out
+    }
+
+    /// Reads one. None of them brings a descriptor.
+    pub(crate) fn read(bytes: &[u8], handed: usize) -> Result<Self, Nonsense> {
+        let mut rest = Rest::new(bytes);
+        let question = Self::take(u8::take(&mut rest)?, &mut rest)?;
+        rest.end()?;
+        if handed == 0 { Ok(question) } else { Err(Nonsense) }
+    }
+}

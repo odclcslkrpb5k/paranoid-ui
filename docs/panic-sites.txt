@@ -926,7 +926,7 @@ paranoid-ui-forme-program bin=plain: <paranoid_ui::widget::Label>::lines -> core
 paranoid-ui-forme-program bin=plain: <paranoid_ui::widget::Label>::lines -> core::str::slice_error_fail (through <unicode_segmentation::grapheme::Graphemes as core::iter::traits::iterator::Iterator>::next)
 paranoid-ui-forme-program bin=plain: <paranoid_ui_base::canvas::Canvas>::disc -> core::panicking::panic_const::panic_const_add_overflow
 paranoid-ui-forme-program bin=plain: <paranoid_ui_base::canvas::Canvas>::dotted -> core::panicking::panic_const::panic_const_add_overflow
-paranoid-ui-forme-program bin=plain: <paranoid_ui_forme::parts::Text<200>>::cut -> alloc::raw_vec::capacity_overflow (through <str as alloc::borrow::ToOwned>::to_owned)
+paranoid-ui-forme-program bin=plain: <paranoid_ui_bytes::parts::Text<200>>::cut -> alloc::raw_vec::capacity_overflow (through <str as alloc::borrow::ToOwned>::to_owned)
 paranoid-ui-forme-program bin=plain: <paranoid_ui_forme_program::desk::Notes>::link -> core::option::unwrap_failed
 paranoid-ui-forme-program bin=plain: <paranoid_ui_forme_program::desk::Notes>::link -> core::panicking::panic
 paranoid-ui-forme-program bin=plain: <paranoid_ui_forme_program::desk::Notes>::link -> core::slice::index::slice_index_fail
@@ -1398,7 +1398,6 @@ paranoid-ui-forme-program bin=plain: paranoid_ui::subtitles::outlined::{closure#
 paranoid-ui-forme-program bin=plain: paranoid_ui::subtitles::outlined::{closure#2} -> core::panicking::panic_const::panic_const_add_overflow
 paranoid-ui-forme-program bin=plain: paranoid_ui_forme_program::serve::name_it -> alloc::raw_vec::capacity_overflow (through std::env::args_os)
 paranoid-ui-forme-program bin=plain: paranoid_ui_forme_program::serve::name_it -> core::slice::index::slice_index_fail (through std::fs::write::inner)
-paranoid-ui-forme-program bin=plain: paranoid_ui_forme_program::serve::serve::<plain::Plain> -> alloc::raw_vec::capacity_overflow (through <paranoid_ui_forme::parts::Address as paranoid_ui_forme::parts::Part>::take)
 paranoid-ui-forme-program bin=plain: paranoid_ui_forme_program::serve::serve::<plain::Plain> -> core::option::unwrap_failed (through core::ptr::drop_glue)
 paranoid-ui-forme-program bin=plain: paranoid_ui_forme_program::serve::serve::<plain::Plain> -> core::panicking::panic_fmt (through core::ptr::drop_glue)
 paranoid-ui-forme-program bin=plain: paranoid_ui_forme_program::serve::start::<plain::Plain> -> core::panicking::panic (through paranoid_ui_forme_program::serve::name_it)
@@ -2873,6 +2872,7 @@ paranoid-ui-gallery bin=host: <paranoid_ui::widget::Label>::lines -> alloc::raw_
 paranoid-ui-gallery bin=host: <paranoid_ui::widget::Label>::lines -> alloc::raw_vec::capacity_overflow (through paranoid_ui_text::fit::around)
 paranoid-ui-gallery bin=host: <paranoid_ui_base::canvas::Canvas>::disc -> core::panicking::panic_const::panic_const_add_overflow
 paranoid-ui-gallery bin=host: <paranoid_ui_base::canvas::Canvas>::dotted -> core::panicking::panic_const::panic_const_add_overflow
+paranoid-ui-gallery bin=host: <paranoid_ui_bytes::parts::Text<100>>::cut -> alloc::raw_vec::capacity_overflow (through <str as alloc::borrow::ToOwned>::to_owned)
 paranoid-ui-gallery bin=host: <paranoid_ui_chase::chase::Chase<host::Message> as paranoid_ui::view::View<host::Message>>::event -> core::option::expect_failed (through <paranoid_ui_chase::chase::Link>::seen)
 paranoid-ui-gallery bin=host: <paranoid_ui_chase::chase::Chase<host::Message> as paranoid_ui::view::View<host::Message>>::event -> core::result::unwrap_failed (through <paranoid_ui_chase::chase::Link>::seen)
 paranoid-ui-gallery bin=host: <paranoid_ui_chase::chase::Chase<host::Message> as paranoid_ui::view::View<host::Message>>::layout -> core::option::unwrap_failed (through core::ptr::drop_glue)
@@ -3108,7 +3108,6 @@ paranoid-ui-gallery bin=host: <paranoid_ui_document::watch::Watcher>::work::{clo
 paranoid-ui-gallery bin=host: <paranoid_ui_document::watch::Watcher>::work::{closure#0} -> core::result::unwrap_failed
 paranoid-ui-gallery bin=host: <paranoid_ui_document::watch::Watcher>::work::{closure#0} -> core::result::unwrap_failed (through <paranoid_ui_document::Document>::look_with)
 paranoid-ui-gallery bin=host: <paranoid_ui_document::watch::Watcher>::work::{closure#0} -> core::slice::index::slice_index_fail (through <paranoid_ui_document::watch::Folders>::places)
-paranoid-ui-gallery bin=host: <paranoid_ui_forme::parts::Text<100>>::cut -> alloc::raw_vec::capacity_overflow (through <str as alloc::borrow::ToOwned>::to_owned)
 paranoid-ui-gallery bin=host: <paranoid_ui_text::font::Face>::find::<core::iter::sources::once::Once<char>> -> core::panicking::panic_bounds_check (through <paranoid_font::face::Face>::parse)
 paranoid-ui-gallery bin=host: <paranoid_ui_text::font::Face>::find::<core::iter::sources::once::Once<char>> -> core::panicking::panic_fmt
 paranoid-ui-gallery bin=host: <paranoid_ui_text::font::Face>::find::<core::iter::sources::once::Once<char>> -> core::slice::index::slice_index_fail (through <paranoid_font::face::Face>::parse)
@@ -6471,7 +6470,7 @@ paranoid-ui-gallery bin=host: paranoid_ui::subtitles::outlined -> std::sys::thre
 paranoid-ui-gallery bin=host: paranoid_ui::subtitles::outlined -> std::sys::thread_local::key::unix::fail (through std::thread::spawnhook::run_spawn_hooks)
 paranoid-ui-gallery bin=host: paranoid_ui::subtitles::outlined::{closure#0} -> core::panicking::panic_fmt
 paranoid-ui-gallery bin=host: paranoid_ui::subtitles::outlined::{closure#2} -> core::panicking::panic_const::panic_const_add_overflow
-paranoid-ui-gallery bin=host: paranoid_ui_chase::chase::look -> alloc::raw_vec::capacity_overflow (through <paranoid_ui_forme::parts::Text>::cut)
+paranoid-ui-gallery bin=host: paranoid_ui_chase::chase::look -> alloc::raw_vec::capacity_overflow (through <paranoid_ui_bytes::parts::Text>::cut)
 paranoid-ui-gallery bin=host: paranoid_ui_chase::chase::server -> core::panicking::panic_bounds_check
 paranoid-ui-gallery bin=host: paranoid_ui_chase::chase::server -> core::panicking::panic_bounds_check (through <core::str::pattern::StrSearcher>::new)
 paranoid-ui-gallery bin=host: paranoid_ui_chase::chase::server -> core::slice::index::slice_index_fail (through <core::str::iter::SplitInternal>::next_back)
@@ -6494,8 +6493,7 @@ paranoid-ui-gallery bin=host: paranoid_ui_chase::line::serve::<<paranoid_ui_chas
 paranoid-ui-gallery bin=host: paranoid_ui_chase::line::serve::<<paranoid_ui_chase::chase::Chase<host::Message>>::start::{closure#0}> -> <std::thread::id::ThreadId>::new::exhausted (through <std::sync::mpsc::Receiver>::recv)
 paranoid-ui-gallery bin=host: paranoid_ui_chase::line::serve::<<paranoid_ui_chase::chase::Chase<host::Message>>::start::{closure#0}> -> _exit (through <std::process::Command>::spawn)
 paranoid-ui-gallery bin=host: paranoid_ui_chase::line::serve::<<paranoid_ui_chase::chase::Chase<host::Message>>::start::{closure#0}> -> alloc::raw_vec::capacity_overflow (through <paranoid_ui_chase::line::Running>::copy)
-paranoid-ui-gallery bin=host: paranoid_ui_chase::line::serve::<<paranoid_ui_chase::chase::Chase<host::Message>>::start::{closure#0}> -> alloc::raw_vec::capacity_overflow (through <paranoid_ui_forme::answer::What as paranoid_ui_forme::parts::Part>::take)
-paranoid-ui-gallery bin=host: paranoid_ui_chase::line::serve::<<paranoid_ui_chase::chase::Chase<host::Message>>::start::{closure#0}> -> alloc::raw_vec::capacity_overflow (through <paranoid_ui_forme::parts::Address as paranoid_ui_forme::parts::Part>::take)
+paranoid-ui-gallery bin=host: paranoid_ui_chase::line::serve::<<paranoid_ui_chase::chase::Chase<host::Message>>::start::{closure#0}> -> alloc::raw_vec::capacity_overflow (through <paranoid_ui_forme::answer::What as paranoid_ui_bytes::parts::Part>::take)
 paranoid-ui-gallery bin=host: paranoid_ui_chase::line::serve::<<paranoid_ui_chase::chase::Chase<host::Message>>::start::{closure#0}> -> alloc::raw_vec::capacity_overflow (through <std::process::Command>::args)
 paranoid-ui-gallery bin=host: paranoid_ui_chase::line::serve::<<paranoid_ui_chase::chase::Chase<host::Message>>::start::{closure#0}> -> alloc::raw_vec::capacity_overflow (through <std::sys::process::unix::common::Command>::new)
 paranoid-ui-gallery bin=host: paranoid_ui_chase::line::serve::<<paranoid_ui_chase::chase::Chase<host::Message>>::start::{closure#0}> -> alloc::raw_vec::capacity_overflow (through <std::sys::process::unix::common::Command>::set_arg_0)
@@ -13440,6 +13438,30 @@ paranoid-ui-gallery bin=paranoid-ui-gallery: std::sys::backtrace::__rust_begin_s
 paranoid-ui-gallery bin=paranoid-ui-gallery: std::sys::backtrace::__rust_begin_short_backtrace::<std::thread::lifecycle::spawn_unchecked<<paranoid_ui::files::FileDialog<paranoid_ui_gallery::Message>>::aside<<paranoid_ui::files::FileDialog<paranoid_ui_gallery::Message>>::ask<<paranoid_ui::files::FileDialog<paranoid_ui_gallery::Message>>::go::{closure#0}>::{closure#0}>::{closure#0}, ()>::{closure#1}::{closure#0}::{closure#0}, ()> -> std::sys::thread_local::destructors::list::register::{closure#0}
 paranoid-ui-gallery bin=paranoid-ui-gallery: std::sys::backtrace::__rust_begin_short_backtrace::<std::thread::lifecycle::spawn_unchecked<<paranoid_ui::files::FileDialog<paranoid_ui_gallery::Message>>::aside<<paranoid_ui::files::FileDialog<paranoid_ui_gallery::Message>>::ask<<paranoid_ui::files::FileDialog<paranoid_ui_gallery::Message>>::go::{closure#0}>::{closure#0}>::{closure#0}, ()>::{closure#1}::{closure#0}::{closure#0}, ()> -> std::sys::thread_local::key::unix::fail
 paranoid-ui-gallery bin=paranoid-ui-gallery: std::sys::backtrace::__rust_begin_short_backtrace::<std::thread::lifecycle::spawn_unchecked<<paranoid_ui::files::FileDialog<paranoid_ui_gallery::Message>>::aside<<paranoid_ui::files::FileDialog<paranoid_ui_gallery::Message>>::ask<<paranoid_ui::files::FileDialog<paranoid_ui_gallery::Message>>::go::{closure#0}>::{closure#0}>::{closure#0}, ()>::{closure#1}::{closure#0}::{closure#0}, ()> -> std::thread::local::panic_access_error
+paranoid-ui-guest: <paranoid_ui_guest::line::Line>::flush -> core::panicking::panic_const::panic_const_add_overflow (through <rustix::net::send_recv::msg::SendAncillaryBuffer>::new)
+paranoid-ui-guest: <paranoid_ui_guest::line::Line>::flush -> core::panicking::panic_const::panic_const_sub_overflow (through <rustix::net::send_recv::msg::SendAncillaryBuffer>::new)
+paranoid-ui-guest: <paranoid_ui_guest::line::Line>::flush -> core::slice::index::slice_index_fail (through <rustix::net::send_recv::msg::SendAncillaryBuffer>::new)
+paranoid-ui-guest: <paranoid_ui_guest::line::Line>::read -> core::panicking::panic (through rustix::net::send_recv::msg::recvmsg)
+paranoid-ui-guest: <paranoid_ui_guest::line::Line>::read -> core::panicking::panic_const::panic_const_add_overflow (through <rustix::net::send_recv::msg::RecvAncillaryBuffer>::new)
+paranoid-ui-guest: <paranoid_ui_guest::line::Line>::read -> core::panicking::panic_const::panic_const_sub_overflow (through <rustix::net::send_recv::msg::RecvAncillaryBuffer>::new)
+paranoid-ui-guest: <paranoid_ui_guest::line::Line>::read -> core::slice::index::slice_index_fail (through <rustix::net::send_recv::msg::RecvAncillaryBuffer>::new)
+paranoid-ui-guest: <paranoid_ui_guest::memory::Drawn>::write -> core::slice::index::slice_index_fail (through <std::fs::File as std::os::unix::fs::FileExt>::write_all_at)
+paranoid-ui-guest: <paranoid_ui_guest::memory::Shown>::read -> core::slice::index::slice_index_fail (through <std::fs::File as std::os::unix::fs::FileExt>::read_exact_at)
+paranoid-ui-guest: <paranoid_ui_guest::process::Process>::question -> core::option::expect_failed (through rustix::process::pidfd::pidfd_open)
+paranoid-ui-guest: <std::thread::lifecycle::spawn_unchecked<paranoid_ui_guest::aside::close::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> core::panicking::panic_cannot_unwind
+paranoid-ui-guest: <std::thread::lifecycle::spawn_unchecked<paranoid_ui_guest::aside::close::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> core::slice::index::slice_index_fail
+paranoid-ui-guest: <std::thread::lifecycle::spawn_unchecked<paranoid_ui_guest::aside::close::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> std::process::abort
+paranoid-ui-guest: paranoid_ui_guest::aside::close -> core::panicking::panic_cannot_unwind (through <std::thread::builder::Builder>::spawn)
+paranoid-ui-guest: paranoid_ui_guest::aside::close -> core::panicking::panic_cannot_unwind (through core::mem::drop)
+paranoid-ui-guest: paranoid_ui_guest::aside::close -> core::slice::index::slice_index_fail (through <std::thread::builder::Builder>::spawn)
+paranoid-ui-guest: paranoid_ui_guest::aside::close -> core::slice::index::slice_index_fail (through core::mem::drop)
+paranoid-ui-guest: paranoid_ui_guest::aside::close -> std::process::abort (through <std::thread::builder::Builder>::spawn)
+paranoid-ui-guest: paranoid_ui_guest::aside::close -> std::process::abort (through core::mem::drop)
+paranoid-ui-guest: paranoid_ui_guest::guest::take_line -> core::option::expect_failed (through rustix::io::fcntl::fcntl_dupfd_cloexec)
+paranoid-ui-guest: paranoid_ui_guest::guest::take_line -> core::panicking::assert_failed::<usize, usize> (through rustix::net::sockopt::socket_type)
+paranoid-ui-guest: paranoid_ui_guest::memory::memory -> core::option::expect_failed (through rustix::fs::memfd_create::memfd_create)
+paranoid-ui-guest: paranoid_ui_guest::memory::seal -> core::slice::index::slice_index_fail (through <std::fs::File as std::os::unix::fs::FileExt>::write_all_at)
+paranoid-ui-guest: paranoid_ui_guest::memory::unseal -> core::slice::index::slice_index_fail (through <std::fs::File as std::os::unix::fs::FileExt>::read_exact_at)
 paranoid-ui-text: <alloc::vec::Vec<u8> as paranoid_ui_text::sparse::Source>::read -> core::slice::copy_from_slice_impl::len_mismatch_fail
 paranoid-ui-text: <paranoid_ui_text::emoji::Emoji>::get -> core::option::unwrap_failed (through <alloc::collections::btree::map::BTreeMap>::clear)
 paranoid-ui-text: <paranoid_ui_text::emoji::Emoji>::get -> core::option::unwrap_failed (through <alloc::collections::btree::map::BTreeMap>::insert)

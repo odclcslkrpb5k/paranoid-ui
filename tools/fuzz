@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Tries damaged fonts with texts of all scripts (TS-16) for as many seconds, 30 if not said, as the gate does. For longer:
+# Tries damaged fonts with texts of all scripts (TS-16) for as many seconds, 30 if not said, as the gate does, and then a third of
+# that what an application in another's window could say. For longer:
 #   docker compose run --rm shell tools/fuzz 600
-# It starts from the fixtures' fonts and what it found before (.cache/fuzz/corpus). An input that breaks something is kept in
+# It starts from the fixtures' fonts and what it found before (.cache/fuzz/corpus and guest). An input that breaks something is kept in
 # .cache/fuzz/broken, and is to become a test.
 {
 set -euo pipefail
@@ -34,21 +35,29 @@ if ((fonts < 7)); then
   printf 'only %s fonts to start from\n' "$fonts"
   exit 1
 fi
-log=$work/log
-# -max_len is beyond the largest of the fonts, and -rss_limit_mb stops what takes too much memory.
-if ! cargo "+${FUZZ_NIGHTLY:?}" fuzz run --fuzz-dir "$PWD/fuzz" text "$work/corpus" "$work/seeds" -- \
-    -max_total_time="$seconds" -max_len=65536 -timeout=10 -rss_limit_mb=2048 \
-    -artifact_prefix="$work/broken/" > "$log" 2>&1; then
-  grep -vE '^#|NEW_FUNC' "$log" | tail -n 60
-  exit 1
-fi
-runs=$(sed -nE 's/^Done ([0-9]+) runs in .*/\1/p' "$log")
-# The program that ran is the one of this tree.
-if ! grep -F 'Running `.cache/fuzz-target/' "$log" > /dev/null || ((${runs:-0} < 100)); then
-  printf 'the fuzzer did not do its work: %s runs\n' "${runs:-no}"
-  tail -n 20 "$log"
-  exit 1
-fi
-printf '%s fonts tried\n' "$runs"
+mkdir -p "$work/guest"
+# One after the other: target, seconds, longest input, and where to start from.
+try() {
+  local target=$1 time=$2 longest=$3 log=$work/log-$1 runs
+  shift 3
+  # -rss_limit_mb stops what takes too much memory.
+  if ! cargo "+${FUZZ_NIGHTLY:?}" fuzz run --fuzz-dir "$PWD/fuzz" "$target" "$@" -- \
+      -max_total_time="$time" -max_len="$longest" -timeout=10 -rss_limit_mb=2048 \
+      -artifact_prefix="$work/broken/" > "$log" 2>&1; then
+    grep -vE '^#|NEW_FUNC' "$log" | tail -n 60
+    return 1
+  fi
+  runs=$(sed -nE 's/^Done ([0-9]+) runs in .*/\1/p' "$log")
+  # The program that ran is the one of this tree.
+  if ! grep -F 'Running `.cache/fuzz-target/' "$log" > /dev/null || ((${runs:-0} < 100)); then
+    printf 'the fuzzer did not do its work: %s runs of %s\n' "${runs:-no}" "$target"
+    tail -n 20 "$log"
+    return 1
+  fi
+  printf '%s tried for %s\n' "$runs" "$target"
+}
+# The longest is beyond the largest of the fonts.
+try text "$seconds" 65536 "$work/corpus" "$work/seeds"
+try guest "$(((seconds + 2) / 3))" 2048 "$work/guest"
 exit
 }

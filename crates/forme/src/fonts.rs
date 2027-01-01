@@ -1,7 +1,7 @@
 //! The fonts that a forme starts with: one piece of memory with all files in it, one after the other.
 
 use crate::Nonsense;
-use crate::parts::{Part, Rest, numbered};
+use paranoid_ui_bytes::{Part, Rest, numbered};
 
 numbered! {
     /// What a font is for.

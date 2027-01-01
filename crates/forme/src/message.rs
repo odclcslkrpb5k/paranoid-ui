@@ -1,7 +1,7 @@
 //! Where a message begins and ends.
 
 use crate::Nonsense;
-use crate::parts::{Part as _, Rest};
+use paranoid_ui_bytes::{Part as _, Rest};
 
 /// The bytes before each message: how many follow, what it is, and three that are 0.
 pub const HEAD: usize = 8;

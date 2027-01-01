@@ -1,4 +1,4 @@
-//! What messages are made of. Numbers are little-endian.
+//! Numbers, texts and lists with their limits, and the macros that write messages. Numbers are little-endian.
 
 use std::fmt;
 
@@ -6,14 +6,17 @@ use crate::Nonsense;
 
 /// The bytes of a message that are still to be read.
 #[derive(Debug)]
-pub(crate) struct Rest<'a>(&'a [u8]);
+pub struct Rest<'a>(&'a [u8]);
 
 impl<'a> Rest<'a> {
-    pub(crate) const fn new(bytes: &'a [u8]) -> Self {
+    #[must_use]
+    pub const fn new(bytes: &'a [u8]) -> Self {
         Self(bytes)
     }
 
-    pub(crate) fn some(&mut self, count: usize) -> Result<&'a [u8], Nonsense> {
+    /// # Errors
+    /// When there are fewer.
+    pub fn some(&mut self, count: usize) -> Result<&'a [u8], Nonsense> {
         let (some, rest) = self.0.split_at_checked(count).ok_or(Nonsense)?;
         self.0 = rest;
         Ok(some)
@@ -26,19 +29,28 @@ impl<'a> Rest<'a> {
     }
 
     /// Bytes that are kept free. Whoever puts something there means something else than this version.
-    pub(crate) fn zeros<const COUNT: usize>(&mut self) -> Result<(), Nonsense> {
+    ///
+    /// # Errors
+    /// When something is there.
+    pub fn zeros<const COUNT: usize>(&mut self) -> Result<(), Nonsense> {
         if self.array::<COUNT>()? == [0; COUNT] { Ok(()) } else { Err(Nonsense) }
     }
 
     /// Nothing may be left.
-    pub(crate) const fn end(self) -> Result<(), Nonsense> {
+    ///
+    /// # Errors
+    /// When something is.
+    pub const fn end(self) -> Result<(), Nonsense> {
         if self.0.is_empty() { Ok(()) } else { Err(Nonsense) }
     }
 }
 
 /// Something that can be in a message.
-pub(crate) trait Part: Sized {
+pub trait Part: Sized {
     fn put(&self, out: &mut Vec<u8>);
+
+    /// # Errors
+    /// When what comes next is no such thing.
     fn take(rest: &mut Rest<'_>) -> Result<Self, Nonsense>;
 }
 
@@ -249,37 +261,39 @@ impl<A: Part, B: Part> Part for (A, B) {
 }
 
 /// Structures whose fields are written one after the other.
+#[macro_export]
 macro_rules! parts {
     ($($(#[$about:meta])* $name:ident { $($(#[$note:meta])* $field:ident: $type:ty,)* })*) => {$(
         $(#[$about])*
         pub struct $name { $($(#[$note])* pub $field: $type,)* }
 
-        impl $crate::parts::Part for $name {
+        impl $crate::Part for $name {
             fn put(&self, out: &mut Vec<u8>) {
-                $($crate::parts::Part::put(&self.$field, out);)*
+                $($crate::Part::put(&self.$field, out);)*
             }
 
-            fn take(rest: &mut $crate::parts::Rest<'_>) -> Result<Self, $crate::Nonsense> {
-                Ok(Self { $($field: $crate::parts::Part::take(rest)?,)* })
+            fn take(rest: &mut $crate::Rest<'_>) -> Result<Self, $crate::Nonsense> {
+                Ok(Self { $($field: $crate::Part::take(rest)?,)* })
             }
         }
     )*};
 }
 
 /// Choices that are one byte, and nothing but the numbers named here.
+#[macro_export]
 macro_rules! numbered {
     ($($(#[$about:meta])* $name:ident { $($(#[$note:meta])* $number:literal $choice:ident,)* })*) => {$(
         $(#[$about])*
         #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
         pub enum $name { $($(#[$note])* $choice,)* }
 
-        impl $crate::parts::Part for $name {
+        impl $crate::Part for $name {
             fn put(&self, out: &mut Vec<u8>) {
                 out.push(match self { $(Self::$choice => $number,)* });
             }
 
-            fn take(rest: &mut $crate::parts::Rest<'_>) -> Result<Self, $crate::Nonsense> {
-                match <u8 as $crate::parts::Part>::take(rest)? {
+            fn take(rest: &mut $crate::Rest<'_>) -> Result<Self, $crate::Nonsense> {
+                match <u8 as $crate::Part>::take(rest)? {
                     $($number => Ok(Self::$choice),)*
                     _ => Err($crate::Nonsense),
                 }
@@ -289,6 +303,7 @@ macro_rules! numbered {
 }
 
 /// Messages of one side: each has a number, and its fields one after the other.
+#[macro_export]
 macro_rules! messages {
     ($(#[$about:meta])* $name:ident {
         $($(#[$note:meta])* $number:literal $kind:ident { $($(#[$hint:meta])* $field:ident: $type:ty,)* })*
@@ -305,20 +320,18 @@ macro_rules! messages {
             #[expect(clippy::allow_attributes, reason = "a message without fields uses none of these")]
             #[allow(unused_variables, clippy::ptr_arg, reason = "a message may have no fields")]
             fn put(&self, out: &mut Vec<u8>) {
-                match self { $(Self::$kind { $($field,)* } => { $($crate::parts::Part::put($field, out);)* })* }
+                match self { $(Self::$kind { $($field,)* } => { $($crate::Part::put($field, out);)* })* }
             }
 
-            fn take(kind: u8, rest: &mut $crate::parts::Rest<'_>) -> Result<Self, $crate::Nonsense> {
+            fn take(kind: u8, rest: &mut $crate::Rest<'_>) -> Result<Self, $crate::Nonsense> {
                 match kind {
-                    $($number => Ok(Self::$kind { $($field: $crate::parts::Part::take(rest)?,)* }),)*
+                    $($number => Ok(Self::$kind { $($field: $crate::Part::take(rest)?,)* }),)*
                     _ => Err($crate::Nonsense),
                 }
             }
         }
     };
 }
-
-pub(crate) use {messages, numbered, parts};
 
 parts! {
     #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
