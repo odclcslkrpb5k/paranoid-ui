@@ -12,10 +12,24 @@ use rustix::net::{
 };
 use rustix::process::Pid;
 
-use crate::{VERSION, aside, limits};
+use crate::aside::{self, Strange};
+use crate::{VERSION, limits};
 
 /// The first message, both ways, of this version and all others: these letters, and then its number.
 const LETTERS: [u8; 14] = *b"paranoid-guest";
+
+/// Why a line is over.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Why {
+    /// The other end was closed.
+    Closed,
+    /// The other side said what means nothing, or not now.
+    Nonsense,
+    /// It speaks this other version.
+    OtherVersion(u16),
+    /// The system would not go on.
+    Failed(io::ErrorKind),
+}
 
 /// What a first message says.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -46,6 +60,7 @@ pub(crate) enum Came {
     End,
     /// Something was cut off, as it was longer than anything that is said.
     TooLong,
+    Failed(io::ErrorKind),
 }
 
 #[derive(Debug)]
@@ -60,42 +75,45 @@ pub(crate) struct Message {
 /// One end. Neither reading nor writing ever waits.
 #[derive(Debug)]
 pub(crate) struct Line {
-    /// `None` only while it is dropped.
-    socket: Option<OwnedFd>,
+    /// With it goes what lies in it unread, and that may be anything: a lingering socket, say.
+    socket: Strange,
     /// What there was no room for yet.
     unsent: VecDeque<(Vec<u8>, Option<OwnedFd>)>,
     /// For the longest message there is: of a longer one the kernel throws the rest away, and says so.
     room: Vec<u8>,
-}
-
-/// With the line goes what lies in it unread, and that may be anything: a lingering socket, say.
-impl Drop for Line {
-    fn drop(&mut self) {
-        aside::close(self.socket.take().into_iter().collect());
-    }
+    /// Nothing can be sent or read any more.
+    failed: Option<io::ErrorKind>,
 }
 
 impl Line {
     pub(crate) fn new(socket: OwnedFd) -> Self {
-        Self { socket: Some(socket), unsent: VecDeque::new(), room: vec![0; limits::MESSAGE] }
+        let room = vec![0; limits::MESSAGE];
+        Self { socket: Strange::new(socket), unsent: VecDeque::new(), room, failed: None }
     }
 
     pub(crate) fn socket(&self) -> io::Result<BorrowedFd<'_>> {
-        self.socket.as_ref().map(OwnedFd::as_fd).ok_or_else(|| io::ErrorKind::NotConnected.into())
+        self.socket.get()
     }
 
     /// Sends it, or keeps it until there is room. To an end that is gone it goes nowhere: what that one said last is still to
-    /// be read, and then `read` says so.
-    pub(crate) fn send(&mut self, bytes: Vec<u8>, handed: Option<OwnedFd>) -> io::Result<()> {
+    /// be read, and then `read` says so. It says too if the line has failed.
+    pub(crate) fn send(&mut self, bytes: Vec<u8>, handed: Option<OwnedFd>) {
         self.unsent.push_back((bytes, handed));
-        self.flush()
+        self.flush();
     }
 
     pub(crate) fn has_unsent(&self) -> bool {
         !self.unsent.is_empty()
     }
 
-    pub(crate) fn flush(&mut self) -> io::Result<()> {
+    pub(crate) fn flush(&mut self) {
+        if let Err(why) = self.try_flush() {
+            self.failed = Some(why.kind());
+            self.unsent.clear();
+        }
+    }
+
+    fn try_flush(&mut self) -> io::Result<()> {
         while let Some((bytes, handed)) = self.unsent.front() {
             let handed: Vec<_> = handed.iter().map(OwnedFd::as_fd).collect();
             let mut space = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(1))];
@@ -117,13 +135,21 @@ impl Line {
         Ok(())
     }
 
-    pub(crate) fn read(&mut self) -> io::Result<Came> {
+    pub(crate) fn read(&mut self) -> Came {
+        match (self.try_read(), self.failed) {
+            (Ok(Came::Nothing), Some(why)) => Came::Failed(why),
+            (Ok(came), _) => came,
+            (Err(why), _) => Came::Failed(why.kind()),
+        }
+    }
+
+    fn try_read(&mut self) -> io::Result<Came> {
         // For as many as one message can have: of those that there is no room for the kernel would close the rest here and now.
         let mut space =
             [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(253), ScmCredentials(1))];
         loop {
             let mut control = RecvAncillaryBuffer::new(&mut space);
-            let socket = self.socket.as_ref().ok_or(io::ErrorKind::NotConnected)?;
+            let socket = self.socket.get()?;
             let flags = RecvFlags::DONTWAIT | RecvFlags::CMSG_CLOEXEC;
             let room = &mut [IoSliceMut::new(&mut self.room)];
             let got = match recvmsg(socket, room, &mut control, flags) {

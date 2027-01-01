@@ -3,10 +3,12 @@
 use std::fs::File;
 use std::os::unix::fs::FileExt;
 
-use rustix::fs::{MemfdFlags, SealFlags, fcntl_add_seals, ftruncate, memfd_create};
+use rustix::fs::{SealFlags, fcntl_add_seals};
 use x11rb::connection::Connection;
 use x11rb::protocol::shm::{ConnectionExt, Seg};
 use x11rb::rust_connection::RustConnection;
+
+use crate::film::memory;
 
 /// A segment the X server has attached.
 #[derive(Debug)]
@@ -19,12 +21,10 @@ pub(crate) struct SharedFrame {
 impl SharedFrame {
     /// `None` when this system or server cannot share memory: the caller sends pixels instead.
     pub(crate) fn new(connection: &RustConnection, len: usize) -> Option<Self> {
-        let flags = MemfdFlags::CLOEXEC | MemfdFlags::ALLOW_SEALING;
-        let fd = memfd_create("paranoid-ui frame", flags).ok()?;
-        ftruncate(&fd, u64::try_from(len).ok()?).ok()?;
+        let file = memory("paranoid-ui frame").ok()?;
+        file.set_len(u64::try_from(len).ok()?).ok()?;
         // Its size can never change, so the server cannot be made to read past its end.
-        fcntl_add_seals(&fd, SealFlags::SHRINK | SealFlags::GROW | SealFlags::SEAL).ok()?;
-        let file = File::from(fd);
+        fcntl_add_seals(&file, SealFlags::SHRINK | SealFlags::GROW | SealFlags::SEAL).ok()?;
         let segment = connection.generate_id().ok()?;
         let server_copy = file.try_clone().ok()?;
         connection.shm_attach_fd(segment, server_copy, true).ok()?.check().ok()?;

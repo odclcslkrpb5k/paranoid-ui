@@ -106,8 +106,11 @@ impl Buffer {
 }
 
 /// A file in memory, which can be sealed.
-fn memory(name: &str) -> IoResult<File> {
-    Ok(File::from(memfd_create(name, MemfdFlags::CLOEXEC | MemfdFlags::ALLOW_SEALING)?))
+pub(crate) fn memory(name: &str) -> IoResult<File> {
+    let flags = MemfdFlags::CLOEXEC | MemfdFlags::ALLOW_SEALING;
+    // Some systems refuse one that could be run as a program, and Linux before 6.3 does not know how to say that.
+    let made = memfd_create(name, flags | MemfdFlags::NOEXEC_SEAL);
+    Ok(File::from(made.or_else(|_old| memfd_create(name, flags))?))
 }
 
 /// Sees to it that nobody can make a file shorter: whoever reads it from memory would be ended by that.

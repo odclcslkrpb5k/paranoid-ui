@@ -8,10 +8,10 @@ use std::os::unix::process::CommandExt as _;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-use paranoid_ui_guest::memory::{Drawn, NotGood, Shown, seal, unseal};
+use paranoid_ui_guest::memory::{Drawn, NotGood, seal, unseal};
 use paranoid_ui_guest::{
-    Address, Answer, Asked, Button, Bytes, Color, Guest, Heard, Held, Host, Key, Place, Question,
-    Rectangle, Said, Shape, Side, Spot, Text, limits, take_line,
+    Address, Answer, Asked, Busy, Button, Bytes, Color, Guest, Heard, Held, Host, Key, Place,
+    Question, Rectangle, Said, Shape, Side, Spot, Text, Why, limits, take_line,
 };
 use proptest::prelude::*;
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
@@ -20,20 +20,23 @@ use rustix::net::{SendAncillaryBuffer, SendAncillaryMessage, SendFlags, SocketAd
 /// What begins each line.
 const FIRST: &[u8] = b"paranoid-guest\x01\x00";
 
+/// What the pictures of a guest may have here.
+const MOST: u64 = 1 << 20;
+
 /// Two ends that know each other.
 fn both() -> io::Result<(Host, Guest)> {
-    let (mut host, line) = Host::new()?;
-    let mut guest = Guest::new(line)?;
-    let (there, nothing) = (host.hear()?, guest.hear()?);
+    let (mut host, line) = Host::new(MOST)?;
+    let mut guest = Guest::new(line);
+    let (there, nothing) = (host.hear(), guest.hear());
     let good = matches!(there, Heard::There) && nothing == Asked::Nothing;
     if good { Ok((host, guest)) } else { Err(io::ErrorKind::Other.into()) }
 }
 
 /// A host, and the bare line of a guest that says what it likes.
 fn stranger() -> io::Result<(Host, OwnedFd)> {
-    let (mut host, line) = Host::new()?;
+    let (mut host, line) = Host::new(MOST)?;
     send(&line, FIRST, &[])?;
-    if matches!(host.hear()?, Heard::There) {
+    if matches!(host.hear(), Heard::There) {
         Ok((host, line))
     } else {
         Err(io::ErrorKind::Other.into())
@@ -56,8 +59,8 @@ fn wait(socket: BorrowedFd<'_>, seconds: i64) -> bool {
     poll(&mut wait, Some(&Timespec { tv_sec: seconds, tv_nsec: 0 })) == Ok(1)
 }
 
-fn is_nonsense(heard: io::Result<Heard>) -> bool {
-    heard.is_err_and(|why| why.kind() == io::ErrorKind::InvalidData)
+const fn is_nonsense(heard: &Heard) -> bool {
+    matches!(heard, Heard::End(Why::Nonsense))
 }
 
 fn side() -> impl Strategy<Value = Side> {
@@ -74,10 +77,6 @@ fn path() -> impl Strategy<Value = Bytes<4096>> {
 
 fn place() -> impl Strategy<Value = Place> {
     any::<(i32, i32)>().prop_map(|(x, y)| Place { x, y })
-}
-
-fn rectangle() -> impl Strategy<Value = Rectangle> {
-    any::<[i32; 4]>().prop_map(|[x, y, width, height]| Rectangle { x, y, width, height })
 }
 
 fn held() -> impl Strategy<Value = Held> {
@@ -116,19 +115,15 @@ fn question() -> impl Strategy<Value = Question> {
             held,
             repeats
         }),
-        (any::<u32>(), place(), held(), any::<u8>()).prop_map(|(on, place, held, count)| {
-            Question::Press { on, place, button: Button::Right, held, count }
+        (any::<u32>(), place(), held(), any::<u32>()).prop_map(|(on, place, held, time)| {
+            Question::Press { on, place, button: Button::Forward, held, time }
         }),
         (any::<u32>(), place()).prop_map(|(on, place)| Question::Release {
             on,
             place,
             button: Button::Left
         }),
-        (any::<u32>(), place(), held()).prop_map(|(on, place, held)| Question::Move {
-            on,
-            place,
-            held
-        }),
+        (any::<u32>(), place()).prop_map(|(on, place)| Question::Move { on, place }),
         (any::<(u32, i32, i32, bool)>(), place(), held()).prop_map(
             |((on, across, down, fingers), place, held)| Question::Wheel {
                 on,
@@ -153,47 +148,30 @@ fn question() -> impl Strategy<Value = Question> {
         any::<u32>().prop_map(|number| Question::PopupGone { number }),
         any::<u32>().prop_map(|on| Question::Leave { on }),
         Just(Question::Speak {}),
-        Just(Question::MayClose {}),
+        any::<u32>().prop_map(|ask| Question::MayClose { ask }),
         Just(Question::GoOn {}),
         Just(Question::Close {}),
     ]
 }
 
 fn said() -> impl Strategy<Value = Said> {
-    let words = prop_oneof![
-        Just(Said::Here {}),
-        Just(Said::Elsewhere {}),
-        Just(Said::CloseMe {}),
-        Just(Said::Ready {}),
-        Just(Said::Stays {}),
-        Just(Said::Asking {}),
-    ];
+    let words = prop_oneof![Just(Said::Here {}), Just(Said::Elsewhere {}), Just(Said::CloseMe {}),];
     let numbers = prop_oneof![
         any::<(u64, u64)>().prop_map(|(done, of)| Said::Progress { done, of }),
         any::<(u32, u32)>().prop_map(|(all, unsaved)| Said::Others { all, unsaved }),
         any::<bool>().prop_map(|is_unsaved| Said::Unsaved { is_unsaved }),
-        any::<u32>().prop_map(|number| Said::Forget { number }),
         any::<u32>().prop_map(|number| Said::ClosePopup { number }),
+        any::<u32>().prop_map(|ask| Said::Ready { ask }),
+        any::<u32>().prop_map(|ask| Said::Stays { ask }),
+        any::<u32>().prop_map(|ask| Said::Asking { ask }),
         any::<u32>().prop_map(|ask| Said::WantToken { ask }),
         any::<(bool, [u8; 4])>().prop_map(|(is_centred, [red, green, blue, opacity])| {
             Said::Around { is_centred, color: Color { red, green, blue, opacity } }
         }),
     ];
-    let popup = (any::<(u32, u32, bool, bool)>(), rectangle(), side(), side()).prop_map(
-        |((number, on, is_beside, is_tip), at, width, height)| Said::Popup {
-            number,
-            on,
-            at,
-            is_beside,
-            is_tip,
-            width,
-            height,
-        },
-    );
     prop_oneof![
         words,
         numbers,
-        popup,
         text().prop_map(|why| Said::Refused { why }),
         text().prop_map(|title| Said::Title { title }),
         text().prop_map(|status| Said::Status { status }),
@@ -206,15 +184,6 @@ fn said() -> impl Strategy<Value = Said> {
             path,
             spot
         }),
-        (any::<(u32, u32)>(), side(), side(), rectangle()).prop_map(
-            |((on, memory), width, height, changed)| Said::Picture {
-                on,
-                memory,
-                width,
-                height,
-                changed
-            }
-        ),
     ]
 }
 
@@ -228,13 +197,13 @@ proptest! {
         let (mut host, mut guest) = both().unwrap();
         host.ask(&asked).unwrap();
         prop_assert!(!host.can_ask());
-        prop_assert_eq!(guest.hear().unwrap(), Asked::Question(asked));
+        prop_assert_eq!(guest.hear(), Asked::Question(asked));
         for one in &all {
-            prop_assert!(guest.say(one, None).unwrap());
+            prop_assert!(guest.say(one, None));
         }
-        prop_assert!(matches!(host.hear().unwrap(), Heard::Nothing), "it counts only at its end");
-        guest.done(used).unwrap();
-        let Heard::Answer(answer) = host.hear().unwrap() else { panic!("no answer") };
+        prop_assert!(matches!(host.hear(), Heard::Nothing), "it counts only at its end");
+        guest.done(used);
+        let Heard::Answer(answer) = host.hear() else { panic!("no answer") };
         prop_assert_eq!((&answer.said, answer.used), (&all, used));
         prop_assert!(host.can_ask());
     }
@@ -249,9 +218,9 @@ proptest! {
         host.ask(&Question::Speak {}).unwrap();
         send(&line, &message, &[]).unwrap();
         let heard = host.hear();
-        prop_assert!(matches!(heard, Ok(Heard::Nothing | Heard::Answer(_))) || is_nonsense(heard));
+        prop_assert!(matches!(heard, Heard::Nothing | Heard::Answer(_)) || is_nonsense(&heard));
         // And what a host says, to a guest.
-        let (ours, theirs) = Host::new().unwrap();
+        let (ours, theirs) = Host::new(MOST).unwrap();
         drop(ours);
         drop(theirs);
         let (strange, line) = rustix::net::socketpair(
@@ -260,12 +229,11 @@ proptest! {
             rustix::net::SocketFlags::CLOEXEC,
             None,
         ).unwrap();
-        let mut guest = Guest::new(line).unwrap();
+        let mut guest = Guest::new(line);
         send(&strange, FIRST, &[]).unwrap();
         send(&strange, &message, &[]).unwrap();
         let asked = guest.hear();
-        let is_refused = asked.as_ref().is_err_and(|why| why.kind() == io::ErrorKind::InvalidData);
-        prop_assert!(matches!(asked, Ok(Asked::Question(_))) || is_refused);
+        prop_assert!(matches!(asked, Asked::Question(_) | Asked::End(Why::Nonsense)));
     }
 }
 
@@ -275,17 +243,17 @@ fn nothing_may_follow_what_is_said() {
     let (mut host, line) = stranger().unwrap();
     host.ask(&Question::Speak {}).unwrap();
     send(&line, &[1, 0], &[]).unwrap();
-    assert!(is_nonsense(host.hear()));
+    assert!(is_nonsense(&host.hear()));
 }
 
 #[test]
 fn another_version_is_told_apart_from_nonsense() {
     for (bytes, version) in [(&b"paranoid-guest\x02\x01"[..], Some(258)), (b"something", None)] {
-        let (mut host, line) = Host::new().unwrap();
+        let (mut host, line) = Host::new(MOST).unwrap();
         send(&line, bytes, &[]).unwrap();
         match (host.hear(), version) {
-            (Ok(Heard::OtherVersion(found)), Some(version)) => assert_eq!(found, version),
-            (heard, None) => assert!(is_nonsense(heard)),
+            (Heard::End(Why::OtherVersion(found)), Some(version)) => assert_eq!(found, version),
+            (heard, None) => assert!(is_nonsense(&heard)),
             (heard, Some(_)) => panic!("{heard:?}"),
         }
         assert!(!host.can_ask());
@@ -297,22 +265,21 @@ fn another_version_is_told_apart_from_nonsense() {
 fn the_last_word_of_a_guest_that_ends_is_heard() {
     let (mut host, mut guest) = both().unwrap();
     host.ask(&Question::Speak {}).unwrap();
-    assert_eq!(guest.hear().unwrap(), Asked::Question(Question::Speak {}));
-    assert!(guest.say(&Said::CloseMe {}, None).unwrap());
-    guest.done(false).unwrap();
-    host.ask(&Question::MayClose {}).unwrap_err();
+    assert_eq!(guest.hear(), Asked::Question(Question::Speak {}));
+    assert!(guest.say(&Said::CloseMe {}, None));
+    guest.done(false);
+    assert_eq!(host.ask(&Question::MayClose { ask: 1 }), Err(Busy));
     // It is asked again before its answer was read, as by a host that is a stranger.
     let (mut host, line) = stranger().unwrap();
     host.ask(&Question::Speak {}).unwrap();
     send(&line, &[40], &[]).unwrap();
     send(&line, &[254, 0], &[]).unwrap();
     drop(line);
-    let Heard::Answer(answer) = host.hear().unwrap() else { panic!("the last word is lost") };
+    let Heard::Answer(answer) = host.hear() else { panic!("the last word is lost") };
     assert_eq!(answer.said, [Said::CloseMe {}]);
-    assert!(matches!(host.hear().unwrap(), Heard::End));
-    // Nobody is there any more, and that is no error.
-    host.ask(&Question::Speak {}).unwrap();
-    assert!(matches!(host.hear().unwrap(), Heard::End));
+    assert!(matches!(host.hear(), Heard::End(Why::Closed)));
+    assert!(!host.can_ask());
+    assert!(matches!(host.hear(), Heard::End(Why::Closed)));
 }
 
 /// To the kernel an empty message and a closed line are the same.
@@ -320,7 +287,7 @@ fn the_last_word_of_a_guest_that_ends_is_heard() {
 fn an_empty_message_is_the_end() {
     let (mut host, line) = stranger().unwrap();
     send(&line, &[], &[]).unwrap();
-    assert!(matches!(host.hear().unwrap(), Heard::End));
+    assert!(matches!(host.hear(), Heard::End(Why::Closed)));
 }
 
 #[test]
@@ -330,37 +297,37 @@ fn what_is_longer_than_a_message_is_refused_and_not_cut() {
     let mut long = vec![4, 1, 0, 0, 0, b'x'];
     long.resize(limits::MESSAGE + 7, 0);
     send(&line, &long, &[]).unwrap();
-    assert!(is_nonsense(host.hear()));
+    assert!(is_nonsense(&host.hear()));
 }
 
 #[test]
 fn a_knock_is_heard_once_and_an_answer_is_for_a_question() {
     let (mut host, mut guest) = both().unwrap();
-    guest.knock().unwrap();
-    guest.knock().unwrap();
-    assert!(!guest.say(&Said::Ready {}, None).unwrap(), "nobody asked");
-    assert!(matches!(host.hear().unwrap(), Heard::Knock));
-    assert!(matches!(host.hear().unwrap(), Heard::Nothing));
+    guest.knock();
+    guest.knock();
+    assert!(!guest.say(&Said::CloseMe {}, None), "nobody asked");
+    assert!(matches!(host.hear(), Heard::Knock));
+    assert!(matches!(host.hear(), Heard::Nothing));
     // One that crosses with a question is answered by it, and the next counts anew.
     for _ in 0..2 {
         host.ask(&Question::Speak {}).unwrap();
-        assert_eq!(guest.hear().unwrap(), Asked::Question(Question::Speak {}));
-        guest.knock().unwrap();
-        guest.done(false).unwrap();
-        guest.knock().unwrap();
-        assert!(matches!(host.hear().unwrap(), Heard::Answer(_)));
-        assert!(matches!(host.hear().unwrap(), Heard::Knock));
+        assert_eq!(guest.hear(), Asked::Question(Question::Speak {}));
+        guest.knock();
+        guest.done(false);
+        guest.knock();
+        assert!(matches!(host.hear(), Heard::Answer(_)));
+        assert!(matches!(host.hear(), Heard::Knock));
     }
     // Strangers that knock twice, and that answer nobody.
     let (mut host, line) = stranger().unwrap();
     send(&line, &[255], &[]).unwrap();
     send(&line, &[255], &[]).unwrap();
-    assert!(matches!(host.hear().unwrap(), Heard::Knock));
-    assert!(is_nonsense(host.hear()));
+    assert!(matches!(host.hear(), Heard::Knock));
+    assert!(is_nonsense(&host.hear()));
     for word in [&[1][..], &[254, 0]] {
         let (mut host, line) = stranger().unwrap();
         send(&line, word, &[]).unwrap();
-        assert!(is_nonsense(host.hear()));
+        assert!(is_nonsense(&host.hear()));
     }
 }
 
@@ -368,27 +335,26 @@ fn a_knock_is_heard_once_and_an_answer_is_for_a_question() {
 fn a_guest_cannot_talk_for_ever_and_an_honest_one_does_not() {
     let (mut host, mut guest) = both().unwrap();
     host.ask(&Question::Speak {}).unwrap();
-    assert_eq!(guest.hear().unwrap(), Asked::Question(Question::Speak {}));
-    let said = (0..1000).filter(|_| guest.say(&Said::Ready {}, None).unwrap()).count();
+    assert_eq!(guest.hear(), Asked::Question(Question::Speak {}));
+    let said = (0..1000).filter(|_| guest.say(&Said::CloseMe {}, None)).count();
     assert_eq!(said, limits::MESSAGES - 1, "one is left for the end");
-    guest.done(false).unwrap();
+    guest.done(false);
     let Heard::Answer(answer) = hear_all(&mut host, &mut guest) else { panic!("no answer") };
     assert_eq!(answer.said.len(), said);
     let (mut host, line) = stranger().unwrap();
     host.ask(&Question::Speak {}).unwrap();
     let is_refused = (0..1000).any(|_| {
-        send(&line, &[50], &[]).unwrap();
-        is_nonsense(host.hear())
+        send(&line, &[40], &[]).unwrap();
+        is_nonsense(&host.hear())
     });
     assert!(is_refused);
 }
 
 /// Reads until something comes, while the other end gets rid of what it still has.
-#[expect(clippy::unwrap_used, reason = "a test helper: a panic is the failure")]
 fn hear_all(host: &mut Host, guest: &mut Guest) -> Heard {
     for _ in 0..1000 {
-        guest.flush().unwrap();
-        let heard = host.hear().unwrap();
+        guest.flush();
+        let heard = host.hear();
         if !matches!(heard, Heard::Nothing) {
             return heard;
         }
@@ -401,36 +367,234 @@ fn hear_all(host: &mut Host, guest: &mut Guest) -> Heard {
 fn nobody_waits_for_an_end_that_does_not_read() {
     let (mut host, mut guest) = both().unwrap();
     host.ask(&Question::Speak {}).unwrap();
-    assert_eq!(guest.hear().unwrap(), Asked::Question(Question::Speak {}));
+    assert_eq!(guest.hear(), Asked::Question(Question::Speak {}));
     let status = Said::Status { status: Text::cut(&"…".repeat(200)) };
-    let said = (0..limits::MESSAGES).filter(|_| guest.say(&status, None).unwrap()).count();
+    let said = (0..limits::MESSAGES).filter(|_| guest.say(&status, None)).count();
     let path = Said::File { path: Bytes::new(vec![b'x'; 4096]).unwrap() };
-    assert!(!guest.say(&path, None).unwrap());
-    guest.done(true).unwrap();
+    assert!(!guest.say(&path, None));
+    guest.done(true);
     let Heard::Answer(answer) = hear_all(&mut host, &mut guest) else { panic!("no answer") };
     assert_eq!((answer.said.len(), answer.used), (said, true));
     assert!(!guest.has_unsent());
 }
 
+/// What a guest says to one question: whether the host takes it.
+#[expect(clippy::unwrap_used, reason = "a test helper: a panic is the failure")]
+fn takes(host: &mut Host, guest: &mut Guest, said: Vec<(Said, Option<OwnedFd>)>) -> bool {
+    host.ask(&Question::Speak {}).unwrap();
+    assert!(matches!(guest.hear(), Asked::Question(_)));
+    for (one, handed) in said {
+        assert!(guest.say(&one, handed));
+    }
+    guest.done(false);
+    let heard = host.hear();
+    assert!(matches!(heard, Heard::Answer(_)) || is_nonsense(&heard));
+    matches!(heard, Heard::Answer(_))
+}
+
+fn picture(on: u32, memory: u32, width: Side) -> (Said, Option<OwnedFd>) {
+    (Said::Picture { on, memory, width, height: Side::ONE, changed: Rectangle::default() }, None)
+}
+
+fn handed(number: u32, drawn: &Drawn) -> (Said, Option<OwnedFd>) {
+    (Said::Memory { number, bytes: drawn.bytes() }, drawn.to_hand().ok())
+}
+
 #[test]
 fn a_picture_goes_over_once_and_then_by_its_number() {
     let (mut host, mut guest) = both().unwrap();
-    let drawn = Drawn::new(4096).unwrap();
-    let here = Said::Memory { number: 7, bytes: drawn.bytes() };
-    host.ask(&Question::Speak {}).unwrap();
-    assert_eq!(guest.hear().unwrap(), Asked::Question(Question::Speak {}));
-    assert!(!guest.say(&here, None).unwrap(), "without the memory it means nothing");
-    assert!(guest.say(&here, Some(drawn.to_hand().unwrap())).unwrap());
-    guest.done(false).unwrap();
-    let Heard::Answer(mut answer) = host.hear().unwrap() else { panic!("no answer") };
-    let shown = Shown::new(answer.handed.remove(0), 4096, 1 << 20).unwrap();
+    let drawn = Drawn::new(64).unwrap();
+    let wide = Side::new(16).unwrap();
+    assert!(!guest.say(&handed(7, &drawn).0, None), "without the memory it means nothing");
+    assert!(takes(&mut host, &mut guest, vec![handed(7, &drawn), picture(0, 7, wide)]));
     for word in [*b"one", *b"two"] {
-        drawn.write(4093, &word).unwrap();
+        drawn.write(61, &word).unwrap();
+        assert!(takes(&mut host, &mut guest, vec![picture(0, 7, wide)]));
         let mut seen = [0; 3];
-        shown.read(4093, &mut seen).unwrap();
+        host.read(7, 61, &mut seen).unwrap();
         assert_eq!(seen, word);
     }
-    assert!(drawn.write(4094, b"end").is_err() && shown.read(4094, &mut [0; 3]).is_err());
+    assert!(drawn.write(62, b"end").is_err() && host.read(7, 62, &mut [0; 3]).is_err());
+    assert!(host.memory(7).is_some() && host.memory(8).is_none());
+    // It is given back, and the next may have its number.
+    assert!(takes(
+        &mut host,
+        &mut guest,
+        vec![(Said::Forget { number: 7 }, None), handed(7, &drawn)]
+    ));
+}
+
+#[test]
+fn a_picture_is_in_a_memory_that_is_there_and_large_enough() {
+    let small = || Drawn::new(64).unwrap();
+    let wide = Side::new(17).unwrap();
+    let forget = || (Said::Forget { number: 1 }, None);
+    for bad in [
+        vec![picture(0, 1, Side::ONE)],
+        vec![handed(1, &small()), picture(0, 2, Side::ONE)],
+        vec![handed(1, &small()), picture(0, 1, wide)],
+        vec![handed(1, &small()), picture(3, 1, Side::ONE)],
+        vec![handed(1, &small()), handed(1, &small())],
+        vec![handed(1, &small()), picture(0, 1, Side::ONE), forget()],
+        vec![forget()],
+        vec![
+            handed(1, &Drawn::new(MOST / 2).unwrap()),
+            handed(2, &Drawn::new(MOST / 2 + 1).unwrap()),
+        ],
+    ] {
+        let (mut host, mut guest) = both().unwrap();
+        assert!(!takes(&mut host, &mut guest, bad));
+    }
+    // So many, and no more. What was given back does not count.
+    let (mut host, mut guest) = both().unwrap();
+    for number in 0..60 {
+        assert!(takes(
+            &mut host,
+            &mut guest,
+            vec![
+                handed(1, &small()),
+                forget(),
+                handed(number + 9, &small()),
+                (Said::Forget { number: number + 9 }, None)
+            ]
+        ));
+    }
+    let most = u32::try_from(limits::MEMORIES).unwrap();
+    for number in 0..most {
+        assert!(takes(&mut host, &mut guest, vec![handed(number, &small())]));
+    }
+    assert!(!takes(&mut host, &mut guest, vec![handed(most, &small())]));
+}
+
+fn popup(number: u32, on: u32) -> (Said, Option<OwnedFd>) {
+    let (is_beside, is_tip, width, height) = (false, false, Side::ONE, Side::ONE);
+    let at = Rectangle::default();
+    (Said::Popup { number, on, at, is_beside, is_tip, width, height }, None)
+}
+
+#[test]
+fn a_popup_is_on_what_is_open_and_closes_with_it() {
+    let small = Drawn::new(64).unwrap();
+    let open = || {
+        let (mut host, mut guest) = both().unwrap();
+        let all = vec![
+            handed(1, &small),
+            popup(3, 0),
+            popup(4, 3),
+            popup(9, 4),
+            picture(9, 1, Side::ONE),
+        ];
+        assert!(takes(&mut host, &mut guest, all));
+        (host, guest)
+    };
+    let close = || (Said::ClosePopup { number: 3 }, None);
+    for (good, said) in [
+        (true, vec![popup(10, 0), picture(4, 1, Side::ONE)]),
+        (false, vec![popup(9, 0)]),
+        (false, vec![popup(8, 0)]),
+        (false, vec![popup(10, 5)]),
+        (false, vec![close(), picture(9, 1, Side::ONE)]),
+        (false, vec![close(), popup(10, 4)]),
+        (true, vec![close(), popup(10, 0), close()]),
+        (false, (10..16).map(|number| popup(number, 0)).collect()),
+    ] {
+        let (mut host, mut guest) = open();
+        assert_eq!(takes(&mut host, &mut guest, said), good);
+    }
+    // Or the host closes it.
+    let (mut host, mut guest) = open();
+    host.ask(&Question::PopupGone { number: 3 }).unwrap();
+    assert_eq!(guest.hear(), Asked::Question(Question::PopupGone { number: 3 }));
+    guest.done(false);
+    assert!(matches!(host.hear(), Heard::Answer(_)));
+    assert!(!takes(&mut host, &mut guest, vec![picture(9, 1, Side::ONE)]));
+}
+
+/// A save ends while the guest answers a question, and the view rests: nobody would ask it again.
+#[test]
+fn a_knock_in_the_middle_of_an_answer_is_heard_behind_it() {
+    let (mut host, mut guest) = both().unwrap();
+    host.ask(&Question::Speak {}).unwrap();
+    assert_eq!(guest.hear(), Asked::Question(Question::Speak {}));
+    guest.knock();
+    guest.done(false);
+    assert!(matches!(host.hear(), Heard::Answer(_)));
+    assert!(matches!(host.hear(), Heard::Knock));
+    assert!(matches!(host.hear(), Heard::Nothing));
+}
+
+/// However the line ends, the guest is told of it in the one place where it gives what is unsaved a window.
+#[test]
+fn every_end_is_told_in_one_place() {
+    let strange = |message: &[u8]| {
+        let (ours, line) = rustix::net::socketpair(
+            rustix::net::AddressFamily::UNIX,
+            rustix::net::SocketType::SEQPACKET,
+            rustix::net::SocketFlags::CLOEXEC,
+            None,
+        )
+        .unwrap();
+        send(&ours, FIRST, &[]).unwrap();
+        send(&ours, message, &[]).unwrap();
+        (ours, Guest::new(line))
+    };
+    let (_host, mut guest) = strange(&[99]);
+    assert_eq!(guest.hear(), Asked::End(Why::Nonsense));
+    guest.knock();
+    assert!(!guest.say(&Said::CloseMe {}, None));
+    assert_eq!(guest.hear(), Asked::End(Why::Nonsense), "and it stays so");
+    // The host goes in the middle of an answer.
+    let (host, mut guest) = strange(&[5]);
+    assert_eq!(guest.hear(), Asked::Question(Question::Speak {}));
+    drop(host);
+    assert!(guest.say(&Said::CloseMe {}, None));
+    guest.done(false);
+    guest.knock();
+    assert_eq!(guest.hear(), Asked::End(Why::Closed));
+    // What is no line at all.
+    let mut guest = Guest::new(std::fs::File::open("/dev/null").unwrap().into());
+    assert!(matches!(guest.hear(), Asked::End(Why::Failed(_))));
+}
+
+/// Whoever closes a memory last gives it back to the system, which takes its time, and a guest can see to it that it is the host.
+#[test]
+fn a_large_memory_does_not_hold_up_the_host() {
+    const LARGE: u64 = 512 << 20;
+    let filled = || {
+        let drawn = Drawn::new(LARGE).unwrap();
+        let some = vec![1; 1 << 24];
+        for at in (0..LARGE).step_by(1 << 24) {
+            drawn.write(at, &some).unwrap();
+        }
+        drawn
+    };
+    let took = |what: &mut dyn FnMut()| {
+        let begun = Instant::now();
+        what();
+        begun.elapsed()
+    };
+    // Given back here and now, to compare with.
+    let usual = {
+        let drawn = filled();
+        took(&mut || drop(drawn.to_hand().map(drop).map(|()| &drawn))) + {
+            let mut drawn = Some(drawn);
+            took(&mut || drop(drawn.take()))
+        }
+    };
+    let drawn = filled();
+    let mut sent = Some(drawn.to_hand().unwrap());
+    drop(drawn);
+    let refused = took(&mut || assert!(unseal(sent.take().unwrap(), 9).is_err()));
+    let (mut host, line) = Host::new(LARGE).unwrap();
+    let mut guest = Guest::new(line);
+    assert!(matches!(host.hear(), Heard::There) && guest.hear() == Asked::Nothing);
+    let drawn = filled();
+    let here = handed(1, &drawn);
+    drop(drawn);
+    assert!(takes(&mut host, &mut guest, vec![here]));
+    let mut host = Some(host);
+    let dropped = took(&mut || drop(host.take()));
+    assert!(refused < usual / 2 && dropped < usual / 2, "{usual:?} {refused:?} {dropped:?}");
 }
 
 #[test]
@@ -443,12 +607,19 @@ fn what_is_copied_cannot_be_changed_any_more() {
     // A picture's memory can be written to, and so is no such thing.
     assert_eq!(unseal(Drawn::new(2).unwrap().to_hand().unwrap(), 2), Err(NotGood::Unsealed));
     // And the other way round: what it says of its length has to be so.
-    let hand = || Drawn::new(64).unwrap().to_hand().unwrap();
-    assert!(Shown::new(hand(), 64, 64).is_ok());
-    assert_eq!(Shown::new(hand(), 65, 99).unwrap_err(), NotGood::Length);
-    assert_eq!(Shown::new(hand(), 64, 63).unwrap_err(), NotGood::Length);
-    let file = std::fs::File::open("/dev/null").unwrap();
-    assert_eq!(Shown::new(file.into(), 0, 9).unwrap_err(), NotGood::Unsealed);
+    for (bytes, is_good) in [(64, true), (65, false), (63, false)] {
+        let (mut host, mut guest) = both().unwrap();
+        let hand = Drawn::new(64).unwrap().to_hand().unwrap();
+        let said = vec![(Said::Memory { number: 1, bytes }, Some(hand))];
+        assert_eq!(takes(&mut host, &mut guest, said), is_good, "{bytes}");
+    }
+    let (mut host, mut guest) = both().unwrap();
+    let file = std::fs::File::open("/dev/null").unwrap().into();
+    assert!(!takes(
+        &mut host,
+        &mut guest,
+        vec![(Said::Memory { number: 1, bytes: 0 }, Some(file))]
+    ));
 }
 
 /// A socket whose closing waits four seconds for somebody who never reads.
@@ -479,29 +650,29 @@ fn nothing_that_a_stranger_sends_holds_up_the_host() {
     };
     let limit = Duration::from_secs(2);
     // Read, with a message that brings none; and never read.
-    assert!(took(&|mut host, _line| assert!(is_nonsense(host.hear()))) < limit);
+    assert!(took(&|mut host, _line| assert!(is_nonsense(&host.hear()))) < limit);
     assert!(took(&|host, _line| drop(host)) < limit);
-    // In the place of a picture, looked at and not.
-    for is_looked_at in [true, false] {
+    // In the place of a picture.
+    let memory = [&[20, 1, 0, 0, 0][..], &64_u64.to_le_bytes()].concat();
+    let hand = |line: &OwnedFd| {
+        let (client, other) = lingering();
+        send(line, &memory, &[client.as_fd()]).unwrap();
+        other
+    };
+    for is_ended in [true, false] {
         let (mut host, line) = stranger().unwrap();
         host.ask(&Question::Speak {}).unwrap();
-        let (client, _other) = lingering();
-        let memory = [&[20, 1, 0, 0, 0][..], &64_u64.to_le_bytes()].concat();
-        send(&line, &memory, &[client.as_fd()]).unwrap();
-        send(&line, &[254, 0], &[]).unwrap();
-        drop(client);
-        let start = Instant::now();
-        let Heard::Answer(mut answer) = host.hear().unwrap() else { panic!("no answer") };
-        if is_looked_at {
-            let strange = answer.handed.remove(0);
-            assert_eq!(Shown::new(strange, 64, 64).unwrap_err(), NotGood::Unsealed);
+        let _others = (hand(&line), hand(&line));
+        if is_ended {
+            send(&line, &[254, 0], &[]).unwrap();
         }
-        drop(answer);
-        assert!(start.elapsed() < limit, "{is_looked_at}");
+        let start = Instant::now();
+        assert_eq!(is_nonsense(&host.hear()), is_ended);
+        drop(host);
+        assert!(start.elapsed() < limit, "{is_ended}");
     }
 }
 
-/// The kernel tells it with each message, and the call that reads them stops the program over a name of a wrong length.
 #[test]
 fn a_stranger_may_give_its_end_any_name() {
     let id = std::process::id().to_le_bytes();
@@ -516,7 +687,7 @@ fn a_stranger_may_give_its_end_any_name() {
         rustix::net::bind(&line, &name.unwrap()).unwrap();
         host.ask(&Question::Speak {}).unwrap();
         send(&line, &[254, 1], &[]).unwrap();
-        assert!(matches!(host.hear().unwrap(), Heard::Answer(Answer { used: true, .. })));
+        assert!(matches!(host.hear(), Heard::Answer(Answer { used: true, .. })));
     }
     std::fs::remove_file(folder).unwrap();
 }
@@ -529,19 +700,19 @@ fn descriptors_come_only_where_they_mean_something() {
         let (mut host, line) = stranger().unwrap();
         host.ask(&Question::Speak {}).unwrap();
         send(&line, bytes, &vec![file.as_fd(); count]).unwrap();
-        is_nonsense(host.hear())
+        is_nonsense(&host.hear())
     };
     assert!(!refused(&memory, 1) && refused(&memory, 0) && refused(&memory, 2));
-    assert!(!refused(&[50], 0) && refused(&[50], 1) && refused(&[50], 40));
+    assert!(!refused(&[40], 0) && refused(&[40], 1) && refused(&[40], 40));
     // And only so many in one answer.
     let (mut host, line) = stranger().unwrap();
     host.ask(&Question::Speak {}).unwrap();
     for _ in 0..limits::HANDED {
         send(&line, &memory, &[file.as_fd()]).unwrap();
-        assert!(matches!(host.hear().unwrap(), Heard::Nothing));
+        assert!(matches!(host.hear(), Heard::Nothing));
     }
     send(&line, &memory, &[file.as_fd()]).unwrap();
-    assert!(is_nonsense(host.hear()));
+    assert!(is_nonsense(&host.hear()));
 }
 
 /// Not a test: what the tests below start, as a program of its own.
@@ -569,21 +740,21 @@ fn a_guest_of_its_own() {
         this_program("knocks", line).spawn().unwrap().wait().unwrap();
         return;
     }
-    let mut guest = Guest::new(line).unwrap();
+    let mut guest = Guest::new(line);
     if role == "leaves a child" {
         drop(Command::new("sleep").arg("5").spawn().unwrap());
         return;
     }
     while wait(guest.socket().unwrap(), 20) {
-        match guest.hear().unwrap() {
+        match guest.hear() {
             Asked::Nothing => {}
             Asked::Question(question) => {
                 if let Question::Who { number } = question {
-                    assert!(guest.say(&Said::Me { number }, None).unwrap());
+                    assert!(guest.say(&Said::Me { number }, None));
                 }
-                guest.done(false).unwrap();
+                guest.done(false);
             }
-            Asked::End | Asked::OtherVersion(_) => return,
+            Asked::End(_) => return,
         }
     }
 }
@@ -591,7 +762,7 @@ fn a_guest_of_its_own() {
 /// Starts this very program as a guest.
 #[expect(clippy::unwrap_used, reason = "a test helper: a panic is the failure")]
 fn start(role: &str) -> (Host, std::process::Child) {
-    let (host, line) = Host::new().unwrap();
+    let (host, line) = Host::new(MOST).unwrap();
     (host, this_program(role, line).spawn().unwrap())
 }
 
@@ -607,7 +778,7 @@ fn this_program(role: &str, line: OwnedFd) -> Command {
 #[expect(clippy::unwrap_used, reason = "a test helper: a panic is the failure")]
 fn next(host: &mut Host) -> Heard {
     loop {
-        let heard = host.hear().unwrap();
+        let heard = host.hear();
         if !matches!(heard, Heard::Nothing) {
             return heard;
         }
@@ -622,7 +793,7 @@ fn a_program_that_the_guest_starts_does_not_have_the_line() {
     assert!(matches!(next(&mut host), Heard::There));
     child.wait().unwrap();
     assert!(wait(host.socket().unwrap(), 2), "its child still has the line");
-    assert!(matches!(host.hear().unwrap(), Heard::End));
+    assert!(matches!(host.hear(), Heard::End(Why::Closed)));
 }
 
 #[test]
@@ -636,7 +807,7 @@ fn the_guests_program_is_found_out_and_ended() {
     assert!(host.knows_program());
     assert!(host.end_program());
     assert!(!child.wait().unwrap().success());
-    assert!(matches!(next(&mut host), Heard::End));
+    assert!(matches!(next(&mut host), Heard::End(Why::Closed)));
     assert!(!host.end_program(), "it has ended");
 }
 

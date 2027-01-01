@@ -1,8 +1,13 @@
 //! What the host says.
 
 use paranoid_ui_bytes::{
-    Address, Button, Bytes, Held, Key, Nonsense, Part, Place, Rest, Side, Text, messages,
+    Address, Bytes, Held, Key, Nonsense, Part, Place, Rest, Side, Text, messages, numbered,
 };
+
+numbered! {
+    /// The buttons of a mouse. The last two are at its side.
+    Button { 0 Left, 1 Middle, 2 Right, 3 Back, 4 Forward, }
+}
 
 /// Where in a file to begin.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -79,16 +84,19 @@ messages! {
             place: Place,
             button: Button,
             held: Held,
-            /// 2 for a double click.
-            count: u8,
+            /// In milliseconds of the host's, from no particular start, and wrapping: only what lies between two presses means
+            /// anything. How soon a second click makes a double one is the guest's to know.
+            time: u32,
         }
         12 Release { on: u32, place: Place, button: Button, }
-        13 Move { on: u32, place: Place, held: Held, }
+        13 Move { on: u32, place: Place, }
         /// The mouse is elsewhere.
         14 Leave { on: u32, }
         /// In 120ths of a step, positive to the right and down.
         15 Wheel { on: u32, place: Place, across: i32, down: i32, held: Held, fingers: bool, }
         16 Focus { has_keyboard: bool, is_window_active: bool, }
+        /// Every button that is down counts as let go, and not as a click.
+        17 Cancel {}
         /// This popup is open, with so much room.
         20 Popup { number: u32, width: Side, height: Side, }
         /// This one is closed, and all that belonged to it: the user went elsewhere, or there was none to be had.
@@ -97,8 +105,9 @@ messages! {
         30 Opened { ask: u32, is_open: bool, }
         /// What came of `WantToken`. Empty: none.
         31 Token { ask: u32, token: Text<256>, }
-        /// May this view be closed? `Ready`, `Stays` or `Asking` may come with a later answer.
-        40 MayClose {}
+        /// May this view be closed? `Ready`, `Stays` or `Asking` may come with a later answer, and repeat the number. It is another each time:
+        /// what the user said to a question of before is no answer to this one.
+        40 MayClose { ask: u32, }
         /// It is not closed after all. What the user said about its changes is void.
         41 GoOn {}
         /// It is closed. Only now is anything thrown away, and only what the user has said so of.

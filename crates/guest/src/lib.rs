@@ -21,10 +21,11 @@ mod question;
 pub use answer::{Said, Shape};
 pub use guest::{Asked, Guest, take_line};
 pub use host::{Answer, Busy, Heard, Host};
+pub use line::Why;
 pub use paranoid_ui_bytes::{
-    Address, Button, Bytes, Color, Held, Key, List, Nonsense, Place, Rectangle, Side, Text,
+    Address, Bytes, Color, Held, Key, List, Nonsense, Place, Rectangle, Side, Text,
 };
-pub use question::{Question, Spot};
+pub use question::{Button, Question, Spot};
 
 /// The version of all that is said. Any other is refused.
 pub const VERSION: u16 = 1;

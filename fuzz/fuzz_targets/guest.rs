@@ -6,9 +6,11 @@ use std::io::IoSlice;
 use std::os::fd::OwnedFd;
 
 use libfuzzer_sys::fuzz_target;
-use paranoid_ui_guest::{Asked, Guest, Heard, Host, Question};
+use paranoid_ui_guest::{Asked, Guest, Heard, Host, Question, Said};
 use rustix::net::{AddressFamily, SendAncillaryBuffer, SendFlags, SocketFlags, SocketType};
 
+/// What a guest's pictures may have.
+const MOST: u64 = 1 << 20;
 /// What begins each line, both ways.
 const FIRST: &[u8] = b"paranoid-guest\x01\x00";
 
@@ -27,30 +29,33 @@ fuzz_target!(|data: &[u8]| {
         messages.push(message);
         rest = after;
     }
-    let (mut host, line) = Host::new().unwrap();
+    let (mut host, line) = Host::new(MOST).unwrap();
     send(&line, FIRST);
-    assert!(matches!(host.hear(), Ok(Heard::There)));
+    assert!(matches!(host.hear(), Heard::There));
     for message in &messages {
         if host.can_ask() {
             host.ask(&Question::Speak {}).unwrap();
         }
         send(&line, message);
         match host.hear() {
-            Ok(Heard::Answer(answer)) => {
-                let (mut again, line) = Host::new().unwrap();
-                let mut guest = Guest::new(line).unwrap();
-                assert!(matches!(again.hear(), Ok(Heard::There)));
+            Heard::Answer(answer) => {
+                let (mut again, line) = Host::new(MOST).unwrap();
+                let mut guest = Guest::new(line);
+                assert!(matches!(again.hear(), Heard::There));
                 again.ask(&Question::Speak {}).unwrap();
-                assert!(matches!(guest.hear(), Ok(Asked::Question(Question::Speak {}))));
-                for said in &answer.said {
-                    assert!(guest.say(said, None).unwrap());
+                assert!(matches!(guest.hear(), Asked::Question(Question::Speak {})));
+                // A popup is on those that were opened before, and there are none here.
+                let has_popup = |said: &Said| matches!(said, Said::Popup { .. });
+                for said in answer.said.iter().filter(|said| !has_popup(said)) {
+                    assert!(guest.say(said, None));
                 }
-                guest.done(answer.used).unwrap();
-                let Ok(Heard::Answer(same)) = again.hear() else { panic!("it is refused") };
-                assert_eq!((&same.said, same.used), (&answer.said, answer.used));
+                guest.done(answer.used);
+                let Heard::Answer(same) = again.hear() else { panic!("it is refused") };
+                let all: Vec<_> = answer.said.iter().filter(|said| !has_popup(said)).collect();
+                assert_eq!((same.said.iter().collect(), same.used), (all, answer.used));
             }
-            Ok(Heard::Nothing | Heard::Knock) => {}
-            Ok(Heard::There | Heard::End | Heard::OtherVersion(_)) | Err(_) => break,
+            Heard::Nothing | Heard::Knock => {}
+            Heard::There | Heard::End(_) => break,
         }
     }
     let (strange, line) = rustix::net::socketpair(
@@ -60,11 +65,11 @@ fuzz_target!(|data: &[u8]| {
         None,
     )
     .unwrap();
-    let mut guest = Guest::new(line).unwrap();
+    let mut guest = Guest::new(line);
     send(&strange, FIRST);
     for message in &messages {
         send(&strange, message);
-        let Ok(Asked::Question(_)) = guest.hear() else { break };
-        guest.done(false).unwrap();
+        let Asked::Question(_) = guest.hear() else { break };
+        guest.done(false);
     }
 });

@@ -4,11 +4,10 @@ use std::fs::File;
 use std::io;
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 
-use paranoid_ui_bytes::Nonsense;
 use rustix::net::SocketType;
 
 use crate::answer::{Said, Word};
-use crate::line::{Came, First, Line, first, read_first};
+use crate::line::{Came, First, Line, Why, first, read_first};
 use crate::question::Question;
 use crate::{aside, limits};
 
@@ -35,52 +34,59 @@ pub enum Asked {
     Nothing,
     /// Say what there is to say, and then `done`.
     Question(Question),
-    /// The host is gone without a goodbye, unless the last question was `Close`. What is unsaved needs a window.
-    End,
-    /// The host is of this other version. The line is over.
-    OtherVersion(u16),
+    /// The line is over, whatever the reason. **Unless the last question was `Close`, what is unsaved needs a window now.** This is the only place
+    /// that says so: nothing else here fails.
+    End(Why),
 }
 
 /// The guest's end of the line.
 #[derive(Debug)]
+#[expect(clippy::struct_excessive_bools, reason = "independent facts, not one state")]
 pub struct Guest {
     line: Line,
     has_heard_first: bool,
     /// It is to answer.
     is_asked: bool,
+    /// It has knocked, and no answer has ended since.
     has_knocked: bool,
+    /// It wanted to while it was answering. The host hears of it behind the answer.
+    is_to_knock: bool,
     messages: usize,
     bytes: usize,
     handed: usize,
+    over: Option<Why>,
 }
 
 impl Guest {
-    /// # Errors
-    /// When nothing can be sent.
-    pub fn new(line: OwnedFd) -> io::Result<Self> {
+    #[must_use]
+    pub fn new(line: OwnedFd) -> Self {
         let mut line = Line::new(line);
-        line.send(first(), None)?;
-        Ok(Self {
+        line.send(first(), None);
+        Self {
             line,
             has_heard_first: false,
             is_asked: false,
             has_knocked: false,
+            is_to_knock: false,
             messages: 0,
             bytes: 0,
             handed: 0,
-        })
+            over: None,
+        }
     }
 
-    /// Never waits. Look again when the line can be read, and until there is nothing.
-    ///
-    /// # Errors
-    /// When the host says what means nothing, or the line fails. It is over then.
-    pub fn hear(&mut self) -> io::Result<Asked> {
+    /// Never waits. Look when the line can be read, until there is nothing, and also after `say`, `done`, `knock` and `flush`: if those could not
+    /// do their work, this says so.
+    pub fn hear(&mut self) -> Asked {
+        if let Some(why) = self.over {
+            return Asked::End(why);
+        }
         loop {
-            let message = match self.line.read()? {
-                Came::Nothing => return Ok(Asked::Nothing),
-                Came::End => return Ok(Asked::End),
-                Came::TooLong => return Err(nonsense(Nonsense)),
+            let message = match self.line.read() {
+                Came::Nothing => return Asked::Nothing,
+                Came::End => return self.end(Why::Closed),
+                Came::TooLong => return self.end(Why::Nonsense),
+                Came::Failed(why) => return self.end(Why::Failed(why)),
                 Came::Message(message) => message,
             };
             let handed = message.handed.len();
@@ -88,18 +94,25 @@ impl Guest {
             if !self.has_heard_first {
                 match read_first(&message.bytes) {
                     First::Ours if handed == 0 => self.has_heard_first = true,
-                    First::Other(version) => return Ok(Asked::OtherVersion(version)),
-                    First::Ours | First::Nonsense => return Err(nonsense(Nonsense)),
+                    First::Other(version) => return self.end(Why::OtherVersion(version)),
+                    First::Ours | First::Nonsense => return self.end(Why::Nonsense),
                 }
                 continue;
             }
-            let question = Question::read(&message.bytes, handed).map_err(nonsense)?;
+            let Ok(question) = Question::read(&message.bytes, handed) else {
+                return self.end(Why::Nonsense);
+            };
             if std::mem::replace(&mut self.is_asked, true) {
-                return Err(nonsense(Nonsense));
+                return self.end(Why::Nonsense);
             }
             (self.messages, self.bytes, self.handed) = (0, 0, 0);
-            return Ok(Asked::Question(question));
+            return Asked::Question(question);
         }
+    }
+
+    const fn end(&mut self, why: Why) -> Asked {
+        (self.over, self.is_asked) = (Some(why), false);
+        Asked::End(why)
     }
 
     /// Whether `say` may be called: a question waits for its answer.
@@ -109,10 +122,8 @@ impl Guest {
     }
 
     /// Says something to the question. `false` if nobody asked, or there was no room for it in this answer: knock, and say it then.
-    ///
-    /// # Errors
-    /// When the line fails.
-    pub fn say(&mut self, said: &Said, handed: Option<OwnedFd>) -> io::Result<bool> {
+    #[must_use]
+    pub fn say(&mut self, said: &Said, handed: Option<OwnedFd>) -> bool {
         let bytes = said.to_bytes();
         let has = usize::from(handed.is_some());
         let all = (
@@ -126,34 +137,31 @@ impl Guest {
             && all.2 <= limits::HANDED
             && bytes.len() <= limits::MESSAGE;
         if !self.is_asked || !has_room || has != said.handed() {
-            return Ok(false);
+            return false;
         }
         (self.messages, self.bytes, self.handed) = all;
-        self.line.send(bytes, handed)?;
-        Ok(true)
+        self.line.send(bytes, handed);
+        true
     }
 
     /// That was all. `used` says whether there was a use for the key, press or wheel; the host may do something with the others.
-    ///
-    /// # Errors
-    /// When the line fails.
-    pub fn done(&mut self, used: bool) -> io::Result<()> {
+    pub fn done(&mut self, used: bool) {
         if std::mem::replace(&mut self.is_asked, false) {
             self.has_knocked = false;
-            self.line.send(Word::Done { used }.to_bytes(), None)?;
+            self.line.send(Word::Done { used }.to_bytes(), None);
+            if std::mem::replace(&mut self.is_to_knock, false) {
+                self.knock();
+            }
         }
-        Ok(())
     }
 
-    /// There is something to say: ask me. As often as one likes; the host hears it once.
-    ///
-    /// # Errors
-    /// When the line fails.
-    pub fn knock(&mut self) -> io::Result<()> {
-        if !self.is_asked && !std::mem::replace(&mut self.has_knocked, true) {
-            self.line.send(Word::Knock.to_bytes(), None)?;
+    /// There is something to say: ask me. As often as one likes, and at any time; the host hears it once.
+    pub fn knock(&mut self) {
+        if self.is_asked {
+            self.is_to_knock = true;
+        } else if !std::mem::replace(&mut self.has_knocked, true) {
+            self.line.send(Word::Knock.to_bytes(), None);
         }
-        Ok(())
     }
 
     /// Whether something still waits for room in the line. Call `flush` when it can be written to.
@@ -162,10 +170,8 @@ impl Guest {
         self.line.has_unsent()
     }
 
-    /// # Errors
-    /// When the line fails.
-    pub fn flush(&mut self) -> io::Result<()> {
-        self.line.flush()
+    pub fn flush(&mut self) {
+        self.line.flush();
     }
 
     /// To wait for.
@@ -175,8 +181,4 @@ impl Guest {
     pub fn socket(&self) -> io::Result<BorrowedFd<'_>> {
         self.line.socket()
     }
-}
-
-pub(crate) fn nonsense(why: Nonsense) -> io::Error {
-    io::Error::new(io::ErrorKind::InvalidData, why)
 }

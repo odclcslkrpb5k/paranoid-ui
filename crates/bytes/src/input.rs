@@ -12,6 +12,8 @@ const FUNCTION_KEYS: u32 = 35;
 pub struct Side(u32);
 
 impl Side {
+    pub const ONE: Self = Self(1);
+
     #[must_use]
     pub fn new(pixels: u32) -> Option<Self> {
         (1..=MOST_SIDE).contains(&pixels).then_some(Self(pixels))

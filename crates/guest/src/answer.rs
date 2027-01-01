@@ -8,7 +8,7 @@ use crate::question::{Number, Spot};
 
 numbered! {
     /// What the mouse looks like.
-    Shape { 0 Arrow, 1 Text, 2 Link, 3 Wait, 4 Across, 5 UpAndDown, }
+    Shape { 0 Arrow, 1 Text, 2 Link, 3 Sideways, 4 UpAndDown, 5 Hidden, }
 }
 
 messages! {
@@ -34,7 +34,7 @@ messages! {
         11 Around { is_centred: bool, color: Color, }
         /// A memory for pictures, which comes with this message, and its number from now on.
         20 Memory { number: u32, bytes: u64, }
-        /// The guest uses it no longer. Its number may be given anew.
+        /// The guest uses it no longer. Its number may be given anew. Not in an answer that has a picture in it.
         21 Forget { number: u32, }
         /// A picture at the beginning of a memory: rows without gaps, of four bytes a pixel, which are blue, green, red and one that
         /// does not count. The guest leaves that memory alone until it is asked the next time.
@@ -46,7 +46,7 @@ messages! {
             /// Where it differs from the last one there. Only a help: if it is wrong, something old stays on the screen.
             changed: Rectangle,
         }
-        /// Open a menu, a list or a tip. Its number is never used again.
+        /// Open a menu, a list or a tip. Its number is higher than all before.
         30 Popup {
             number: u32,
             /// What it belongs to: 0 the view, or another popup.
@@ -69,10 +69,10 @@ messages! {
         /// For another program, or a window of the guest's own, to come to the front.
         43 WantToken { ask: u32, }
         /// The view may be closed: what was to be saved is.
-        50 Ready {}
-        51 Stays {}
+        50 Ready { ask: u32, }
+        51 Stays { ask: u32, }
         /// The user is being asked. The host shows the view.
-        52 Asking {}
+        52 Asking { ask: u32, }
         /// How many other windows and views this program has, and how many of them have something unsaved.
         53 Others { all: u32, unsaved: u32, }
         /// Repeats the number of `Who`.

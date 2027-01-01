@@ -33,7 +33,8 @@ The left column is what a program without a window in front can't do on Wayland,
 - **One crate does all this,** without the toolkit, for both sides: nobody reads the line by himself.
 - **Written down as bytes** (*Cartouche, Mainsheet, Capstan*, which have window code of their own), with the rules for fields that [forme.md](forme.md) has, in a crate without the toolkit.
 - **The host asks, the guest answers, and then the host asks again.** One question at a time, as in version 1, for the same reasons: nothing comes late, and nothing queues up with the guest.
-- **The guest may knock:** a message that means "ask me". It knocks once and waits until it was asked; a second knock before that is nonsense. The host asks it at most once for each refresh of the screen, and a hidden
+- **The guest may knock:** a message that means "ask me". It knocks once and waits until it was asked; a second knock before that is nonsense. One that it wants to make
+  while it answers comes right behind the answer. The host asks it at most once for each refresh of the screen, and a hidden
   one ten times a second, however often it knocks (*Mainsheet*).
 - **A film does not wait for that** (*Capstan* feared a round trip for each picture). A round trip between two processes is well under a millisecond (version 1: 0.26 ms, with the picture), and it runs beside the film:
   the guest says "buffer 2, due at T" a picture ahead.
@@ -72,7 +73,8 @@ start reads recovery copies before anything else (*Foresheet*).
 | Everything else: copying, pasting, drags, long messages | those, and **can't be written** | Otherwise `ls` is copied, and `rm` is pasted ten minutes later (*Mainsheet*, tried) |
 
 - **The seals are asked for before anything else.** What has none is no memory: a socket can hold up `close` for seconds, and a file of some file systems for as long as its owner likes. So what is refused is closed on a thread, never on the one that draws.
-- **A limit for the whole view,** popups with it, and not for each picture alone.
+- **A limit for the whole view,** popups with it, and not for each picture alone. `Host` keeps count of all of it, and looks whether each picture is in a memory that is there and large enough (*Mainsheet*).
+- **Whoever closes a memory last gives it back to the system,** which took 0.3 s for 3 GiB, and a guest can see to it that it is the host (*Mainsheet*, tried). So that is done aside too.
 
 ## Pictures
 
@@ -129,6 +131,8 @@ the keys meant for the page (*Mainsheet*). So:
 
 Title; a line for the status; progress; the shape of the pointer; **unsaved or not**; and **which file it shows**, which changes with "Save as" (*Foresheet*) and with the next picture of a folder (*Cartouche*), together with the picture. A view always has a file with a path: a text that was never saved is offered to no host.
 
+**That file is only its word.** What a host does to a file, such as renaming it or putting it in the trash, it does to the path that it opened itself, or to one that the user has seen in the question (*Mainsheet*).
+
 It may ask the host for:
 
 | | |
@@ -142,7 +146,7 @@ It may ask the host for:
 
 **In two steps,** for a window with many tabs: otherwise three are gone when the fourth says no.
 
-1. **"May you close?"** goes to the views concerned, **to the next one only once the last one is ready,** so that the user never has five dialogs at once (*Quoin*). Each answers `Ready`, `Stays` or `Asking`. With `Asking` the host shows that view, and the guest asks its user in a dialog of its own. It says `Ready` only **once the save has ended** (*Foresheet*), and `Stays` if that failed.
+1. **"May you close?"** has a number, another each time, which the answers repeat: what the user said to an earlier question is no answer to this one, or somebody's text is lost by it (*Mainsheet*). It goes to the views concerned, **to the next one only once the last one is ready,** so that the user never has five dialogs at once (*Quoin*). Each answers `Ready`, `Stays` or `Asking`. With `Asking` the host shows that view, and the guest asks its user in a dialog of its own. It says `Ready` only **once the save has ended** (*Foresheet*), and `Stays` if that failed.
    **After "don't save" it is ready, and has thrown nothing away yet:** a later view may still say `Stays`, and then this one goes on with its text. Only **Close** throws away (*Mainsheet*), **and only what the user has said so of.** If something else has become unsaved since `Ready`, as its file was deleted, it gets a window, as when the line ends (*Foresheet*). Both get a test with a planted bug.
 2. A view that is ready gets no more input. When all are, the host sends **Close** to each. If one stays, it sends **Go on** to those before it, and asks no more.
 
@@ -156,7 +160,7 @@ An application that only reads says `Ready` at once, so it needs no mark of its 
 |---|---|
 | The guest | The host lives and keeps the tab: it ended, and a button opens the file again. Never by itself, or a file that ends programs would do so for ever. One program with several views ends them all (*Foresheet*) |
 | The guest doesn't answer | The host says so, and offers to wait, to close the view, or to **end the program** (*Mainsheet*: one that computes for ever would otherwise stay, and the next try starts another). With the last it says how many other views and windows that program has, and how many of them are unsaved, as the guest last told. **By itself it ends no process,** but for one that it started and that never said its first bytes. Closing is the next row, for when the guest comes to |
-| The line, without a Close | A view with something unsaved becomes a window of the guest's own. All others close |
+| The line, without a Close, **whatever ended it:** nonsense from the host and a fault of the system too | A view with something unsaved becomes a window of the guest's own. All others close |
 | Guest and host at once, or the session | The application's recovery, as always |
 
 **Which process it is** the host may not take from the guest's word, nor from `SO_PEERCRED`, which names whoever made the line, so the host itself (tried). The kernel puts the sender's number on each message (`SCM_CREDENTIALS`), if the host asked for that before it gave the line away. So (*Mainsheet*):
@@ -166,6 +170,8 @@ An application that only reads says `Ready` at once, so it needs no mark of its 
 3. Once that answer is read, and it carries the same process number, the host looks whether the process it opened has ended. If not, that is the one.
 
 Until then, and if a message ever carries another number, there is no button. Tried with a guest that answers ahead, and with two processes on one line.
+
+A gap: in a container that doesn't see the guest's process the kernel gives its number as 0, which `rustix` has no room for. Nobody runs a host so today.
 
 ## Moving a view
 
@@ -245,7 +251,7 @@ The list that this is judged by (*Quoin*): its tabs and their titles; the status
 
 ## What is built, in this order
 
-1. **The bytes and the line:** built (2027-01-01), `crates/guest`, without the toolkit: `Host` and `Guest`, the limits, taking the line, reading and sending, memory that is handed over, and which process a guest is. Fuzzed. Mainsheet's session is to attack it before anybody builds on it.
+1. **The bytes and the line:** built (2027-01-01), `crates/guest`, without the toolkit: `Host` and `Guest`, the limits, taking the line, reading and sending, memory that is handed over, and which process a guest is. Fuzzed, and attacked by Mainsheet's session, whose findings are in.
    What belongs to the steps 3 and 4, such as copying, dragging and composing, has no messages yet. The numbers of messages are in `question.rs` and `answer.rs`; what both contracts are made of is in `crates/bytes`.
 2. **The guest's side in `Program`, and a widget for the host:** pictures, mouse, keys, menus, tips, dialogs, what it tells. A view is a `WindowId` like any other, and `Ui` says what it can't do there. Tried with our own gallery in a small host.
 3. Clipboard, drags, input methods, closing, and all rows of "When something ends".
