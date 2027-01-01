@@ -24,6 +24,17 @@ clippy() {
   if grep '^warning' .cache/clippy.log; then return 1; fi
 }
 
+# In an empty folder of its own. Tests name theirs by the number of the process, and numbers come round again: one that an
+# earlier run had left behind, as it was cut short or fontconfig still wrote there, would fail a test that is right.
+# shellcheck disable=SC2329 # step calls it by name
+tests() {
+  local folder status=0
+  folder=$(mktemp -d)
+  TMPDIR=$folder cargo nextest run --workspace --locked --no-fail-fast || status=$?
+  rm -rf "$folder" || true
+  return "$status"
+}
+
 committable_tree() {
   git diff --quiet && [[ -z "$(git ls-files --others --exclude-standard)" ]] && git write-tree
 }
@@ -43,7 +54,7 @@ step "format of the fuzz target" cargo fmt --manifest-path fuzz/Cargo.toml --che
 step "clippy" clippy
 step "dependencies" tools/deny
 step "dependencies of the fuzz target" cargo deny --manifest-path fuzz/Cargo.toml --config deny.toml --offline --locked check bans licenses sources
-step "tests" cargo nextest run --workspace --locked --no-fail-fast
+step "tests" tests
 step "documentation" cargo test --doc --workspace --locked
 step "test floor" rust-checks test-floor --workspace
 # After the tests: most planted bugs are for those, and need not wait for these two builds. Many also add
