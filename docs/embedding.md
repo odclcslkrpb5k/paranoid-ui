@@ -24,11 +24,15 @@ The left column is what a program without a window in front can't do on Wayland,
 
 ## The line
 
-- **A Unix socket that keeps messages apart** (`SOCK_SEQPACKET`). A message comes whole with its descriptors, or not at all, so there is no framing to get wrong (Eliminate). At most 64 KiB;
+- **A Unix socket that keeps messages apart** (`SOCK_SEQPACKET`), with their descriptors, so there is no framing to get wrong (Eliminate). At most 64 KiB;
   what is larger goes as a sealed memory file, by descriptor.
+- **What the kernel does not do for us** (*Mainsheet*, tried; tried again here): an empty message reads just like a closed line, so **every message has at least one byte, and nothing means the end**. What doesn't fit into the
+  reader's room is cut off, and only a flag tells: the room is always for the largest message, and a message or its descriptors cut off are nonsense. If the other side ends while a question of ours is unread, the next read is an error, and
+  *the one after it* gives its last word: read on until the end, or "Moved" is lost. Each kind of message says how many descriptors it may have, mostly none; they close on exec, and there is a limit for each guest.
+- **One crate does all this,** without the toolkit, for both sides: nobody reads the line by himself.
 - **Written down as bytes** (*Cartouche, Mainsheet, Capstan*, which have window code of their own), with the rules for fields that [forme.md](forme.md) has, in a crate without the toolkit.
 - **The host asks, the guest answers, and then the host asks again.** One question at a time, as in version 1, for the same reasons: nothing comes late, and nothing queues up with the guest.
-- **The guest may knock:** one empty message that means "ask me". It knocks once and waits until it was asked. The host asks it at most once for each refresh of the screen, and a hidden
+- **The guest may knock:** a message that means "ask me". It knocks once and waits until it was asked; a second knock before that is nonsense. The host asks it at most once for each refresh of the screen, and a hidden
   one ten times a second, however often it knocks (*Mainsheet*).
 - **A film does not wait for that** (*Capstan* feared a round trip for each picture). A round trip between two processes is well under a millisecond (version 1: 0.26 ms, with the picture), and it runs beside the film:
   the guest says "buffer 2, due at T" a picture ahead.
@@ -41,8 +45,11 @@ The left column is what a program without a window in front can't do on Wayland,
 1. The host finds the application's entry, as version 1 finds formes: a fixed folder, owners and rights checked, an application's id, the types of files, the program and its arguments. **The entry also says whether the
    application reads files locked in** (*Mainsheet*). That is the application's statement and no proof; the host may show it.
 2. It starts that program with the line as its standard input, and the host's environment without what belongs to the host alone: start-up tokens and `GIT_*`. This is never the same as `foresheet FILE`, which opens a window as always (*Foresheet*).
-3. **That program serves the line, or hands it to the one that runs already, and ends** once that one has said that it has it. The host can't tell, and needn't. If the running one is older, silent, or another user's, the
-   new one serves it itself (*Foresheet*). So a view hangs on its line, and never on a process that the host started.
+   Standard output and error go nowhere: the guest outlives its host, and a pipe that nobody empties would stop it.
+   **The guest takes the line first of all,** before it has a thread, by the one function there is for it: that moves the line to a number that closes on exec, and leaves an empty standard input. Otherwise the next browser that it
+   starts has the line too: the host then hears of no end, and that browser could speak for the view (*Mainsheet*, tried).
+3. **That program serves the line, or hands it, unread, to the one that runs already, and ends** once that one has said that it has it. The host can't tell, and needn't. If the running one is silent, another user's, or of another version *of this contract*, the
+   new one serves it itself (*Foresheet*). An older application of the same version serves it, or each update would put one file into two programs (*Quoin*). Where that happens all the same, it is as with any two programs: each sees that the other wrote. So a view hangs on its line, and never on a process that the host started.
 4. Each side first sends 16 fixed bytes with its version. If they differ, the host says so in plain words, with a button for the application's own window (*Galley*). One version, and no bargaining, until two exist.
 5. **Hello** from the host: its name, its window's name for dialogs (in the form that desktop portals use: `x11:…`, some day `wayland:…`), the largest side that a picture may have. Then **Open**.
 
@@ -54,11 +61,22 @@ The left column is what a program without a window in front can't do on Wayland,
 | `Elsewhere` | It is open already, and was brought forward there: the host opens no tab. Whether a document has one place is **the application's choice** (*Cartouche, Galley*) |
 | `Refused` | With a reason in the application's words |
 
+## Memory that is handed over
+
+| For | Seals | |
+|---|---|---|
+| Pictures | can't shrink, can't grow, no more seals | The guest goes on drawing into it |
+| Everything else: copying, pasting, drags, long messages | those, and **can't be written** | Otherwise `ls` is copied, and `rm` is pasted ten minutes later (*Mainsheet*, tried) |
+
+- **The seals are asked for before anything else.** What has none is no memory: a socket can hold up `close` for seconds, and a file of some file systems for as long as its owner likes. So what is refused is closed on a thread, never on the one that draws.
+- **A limit for the whole view,** popups with it, and not for each picture alone.
+
 ## Pictures
 
-- **The guest makes the memory** and hands it over once, by descriptor; after that it is a number (*Capstan, Mainsheet*). Version 1 had it the other way, since a forme under its lock can make none. A helper's own sealed memory can be handed on
+- **The guest makes the memory** and hands it over once, by descriptor; after that it is a number (*Capstan, Mainsheet*), until the guest takes it back. Both sides let go of a view's pictures once it has been hidden for some
+  seconds: twenty tabs of 1920x1080 would hold 160 MB (*Quoin*). Version 1 had it the other way, since a forme under its lock can make none. A helper's own sealed memory can be handed on
   as it is, without a copy.
-- **The host checks the seals** (it can't shrink, can't grow, and no seal can be added), its size, and how many there are. It never maps that memory: it reads it into its own, or gives the descriptor to the X server. So a guest
+- **The host checks** the seals, the size, and how many there are. It never maps that memory: it reads it into its own, or gives the descriptor to the X server. So a guest
   that writes at the wrong time spoils its own picture and nothing else.
 - A picture says which memory, its size, the room that it was drawn for, and what changed. Another size than the room's is never stretched. The guest says where it is held meanwhile, at the top left or in the middle, and on which
   colour (*Cartouche, Galley*).
@@ -70,11 +88,16 @@ The left column is what a program without a window in front can't do on Wayland,
 Left room for, and not in the first version: pictures with a time, and "seen at T" with whose clock that is; several layers, until when a film's guest puts its subtitles in the picture itself; full screen, as a window of the guest's own to which the view goes and from
 which it returns to its tab.
 
+## What the rules for input, menus and the clipboard are worth
+
+**They stop mistakes, and not a guest that a hostile file took over** (*Mainsheet*). A guest has dialogs, so it has its own way to the X server, and by that it could read the clipboard, watch the keys and open windows over anything, as each application can today. So these rules are manners. What protects is
+that an application reads dangerous files in something locked in. Nobody is to rely on them for more.
+
 ## Input
 
 - **As version 1 has it:** keys by meaning, text, mouse, wheel in 120ths of a step. Of waiting moves only the newest is sent, turns of the wheel are added up, and nothing overtakes a key or a press. A press or release is never dropped.
 - **Input methods are the host's.** It tells the view what is being composed and what was written, as it tells a widget. The view says where its caret is, or that it takes no text or a secret one; for a secret no input method is asked.
-- **Keys that are always the host's, one list, in the toolkit:** Ctrl with T, W, N, O, Q, L, Page Up and Page Down, the same with Shift, and everything with the Windows key. **All others go to the view first,** and come back if it has no use for them
+- **Keys that are always the host's, one list, in the toolkit:** Ctrl with T, W, N, Q, L, Page Up and Page Down; Ctrl and Shift with T, W, N, Page Up and Page Down; and everything with the Windows key. Ctrl+O and Ctrl+Shift+L are the view's (*Quoin, Foresheet*). **All others go to the view first,** and come back if it has no use for them
   (*Foresheet, Quoin*). Escape is the view's first.
 - **Back and forward** are Alt+Left and Alt+Right and the two buttons at the side of the mouse. They go to the view first too. At its first or last place it hands them back, and the host goes back to the folder. No state crosses the line (*Quoin*).
 - **What comes back** is used by the host only if the same view still has the keyboard, and **never for something that is done to a file**: Delete in a view doesn't put the document in the trash.
@@ -82,10 +105,12 @@ which it returns to its tab.
 
 ## Menus, lists and tips
 
-The guest says to which place they belong and how large they are, and gives their pictures. The host opens their windows, says how much room there was, and passes their input on, with the number of the popup. They are the strongest thing that a view gets (*Mainsheet*: one that opened unasked once took
-the keys meant for the page). So:
+The guest says to which place they belong and how large they are, and gives their pictures. The host opens their windows, says how much room there was, and passes their input on, with the number of the popup. One that opened unasked once took
+the keys meant for the page (*Mainsheet*). So:
 
-- A menu or list opens only in a view that has the keyboard, and in answer to something the user did there. A tip opens only where the mouse rests.
+- A menu or list opens only in a view that has the keyboard, and for **a press or a key there: one for each.** It may come late, as completions do, if nothing else was pressed since. What belongs to an open menu opens where the mouse rests in that menu. A tip opens only where the
+  mouse rests.
+- Its place touches the part of the view that is seen, and it is no larger than the screen has room.
 - Each belongs to the view or to another popup, and closes with it, when the view is hidden or moved, and when the user goes elsewhere. At most 8.
 
 **Dialogs** are windows of the guest's own, above the host's window by the name from Hello. A modal one blocks this view and no other tab. They say of themselves whose they are, with the application's name and the file's.
@@ -98,7 +123,7 @@ the keys meant for the page). So:
 
 ## What the view tells of itself
 
-Title; a line for the status; progress; the shape of the pointer; **unsaved or not**; and **which file it shows**, which changes with "Save as" (*Foresheet*) and with the next picture of a folder (*Cartouche*), together with the picture.
+Title; a line for the status; progress; the shape of the pointer; **unsaved or not**; and **which file it shows**, which changes with "Save as" (*Foresheet*) and with the next picture of a folder (*Cartouche*), together with the picture. A view always has a file with a path: a text that was never saved is offered to no host.
 
 It may ask the host for:
 
@@ -106,15 +131,18 @@ It may ask the host for:
 |---|---|
 | **Close me** | `q` in Capstan and Cartouche |
 | **Bring me forward,** with a token | The file was opened from elsewhere, and its one place is here |
-| **Open this other file,** and where in it | The host does it, or says no; then the guest does what it does alone (*Galley*) |
+| **Open this other file,** and where in it | Once for each press or key. The host opens it as if the user had, and never runs it; or it says no, and the guest does what it does alone (*Galley*) |
 | **A token** | For a browser, an editor or a dialog of its own to come to the front. Given only shortly after something the user did in this view |
 
 ## Closing
 
 **In two steps,** for a window with many tabs: otherwise three are gone when the fourth says no.
 
-1. **"May you close?"** goes to all views concerned. Each answers `Ready`, `Stays` or `Asking`. With `Asking` the host shows that view, and the guest asks its user in a dialog of its own. It says `Ready` only **once the save has ended** (*Foresheet*), and `Stays` if that failed.
-2. A view that is ready gets no more input. When all are, the host sends **Close** to each. If one stays, it sends **Go on** to the others.
+1. **"May you close?"** goes to the views concerned, **to the next one only once the last one is ready,** so that the user never has five dialogs at once (*Quoin*). Each answers `Ready`, `Stays` or `Asking`. With `Asking` the host shows that view, and the guest asks its user in a dialog of its own. It says `Ready` only **once the save has ended** (*Foresheet*), and `Stays` if that failed.
+   **After "don't save" it is ready, and has thrown nothing away yet:** a later view may still say `Stays`, and then this one goes on with its text. Only **Close** throws away (*Mainsheet*). This gets a test with a planted bug of its own.
+2. A view that is ready gets no more input. When all are, the host sends **Close** to each. If one stays, it sends **Go on** to those before it, and asks no more.
+
+**The toolkit runs this,** for a tab, a window, or every view on a stick that is to be unmounted (*Quoin*): the host names the views, and hears once that all are closed, or which one stays.
 
 An application that only reads says `Ready` at once, so it needs no mark of its own (*Mainsheet, Cartouche* asked for one). If it hangs, the host can close it all the same, by the next section.
 
@@ -123,17 +151,27 @@ An application that only reads says `Ready` at once, so it needs no mark of its 
 | | |
 |---|---|
 | The guest | The host lives and keeps the tab: it ended, and a button opens the file again. Never by itself, or a file that ends programs would do so for ever. One program with several views ends them all (*Foresheet*) |
-| The guest doesn't answer | The host says so, and offers to wait or to close the view. **It never ends a process.** Closing is the next row, for when the guest comes to |
+| The guest doesn't answer | The host says so, and offers to wait, to close the view, or to **end the program** (*Mainsheet*: one that computes for ever would otherwise stay, and the next try starts another). With the last it says how many other views and windows that program has, and how many of them are unsaved, as the guest last told. **By itself it ends no process,** but for one that it started and that never said its first bytes. Closing is the next row, for when the guest comes to |
 | The line, without a Close | A view with something unsaved becomes a window of the guest's own. All others close |
 | Guest and host at once, or the session | The application's recovery, as always |
 
+**Which process it is** the host may not take from the guest's word, nor from `SO_PEERCRED`, which names whoever made the line, so the host itself (tried). The kernel puts the sender's number on each message (`SCM_CREDENTIALS`), if the host asked for that before it gave the line away. So (*Mainsheet*):
+
+1. The host opens the process by the number on the answer to Hello.
+2. Then it asks a question with a random number of 128 bits, which the answer repeats. Nothing else confirms: a knock or an answer may have been sent before step 1, by a process that has ended since.
+3. Once that answer is read, and it carries the same process number, the host looks whether the process it opened has ended. If not, that is the one.
+
+Until then, and if a message ever carries another number, there is no button. By thinking only; to be tried.
+
 ## Moving a view
 
-**The document stays in its process. What is dragged is a ticket.** It has the application's id, the number of the process, and a random number of 128 bits for this drag. Never a path or a socket's name: a drag can come from any program, so
+**The document stays in its process. What is dragged is a ticket.** It has the application's id, the number of the process, and, apart from these, a random number of 128 bits for this drag. **The host makes
+that number** and tells the guest as the drag begins, so nobody waits for an answer, and a guest that hangs holds up no drag. Never a path or a socket's name: a drag can come from any program, so
 the receiver looks for the id among what is installed, and for the process among those of that id.
 
 - **The door.** Each process with a view listens on a socket in the user's runtime folder, and answers only programs of the same user (*Galley, Cartouche, Mainsheet*: several processes for one application). Without such a folder, and for root, views can't be moved.
-- **The receiver makes a line,** hands it in at the door with the ticket, and from then on all is as after an Open.
+- **The receiver makes a line,** hands it in at the door with the ticket, and from then on all is as after an Open. It looks first whether the one behind the door is the process that the ticket names, or a door that was left behind could be somebody else's (*Mainsheet*).
+- **The guest reads its lines before its door,** so it knows of a ticket before anybody can come with it.
 
 | Dropped on | |
 |---|---|
@@ -144,16 +182,30 @@ the receiver looks for the id among what is installed, and for the process among
 
 And a tab of the application's own, dropped on a host, becomes a view by the same ticket.
 
+**A host's tab is more than its view** (*Quoin*: its folder and its history). So what names the view is bytes, which a host may put into a format of its own beside the plain one; the number comes with the drop, whichever of them is read. What a host drags over a view is the host's, and the view
+hears nothing of it.
+
+**What becomes of the old tab** is one rule, in the toolkit (*Quoin*):
+
+| The drag ended | |
+|---|---|
+| Dropped, and the bytes were asked for | It waits for **Moved.** If that doesn't come, the tab stays |
+| Nowhere, refused, or dropped and nobody asked | A new window of the host takes the view |
+| Given up, or nobody knows | It stays |
+
+The receiver makes its tab before it has the view, as the room's size is needed. If the view never comes, its widget says so, and the tab goes again.
+
 **No widget moves.** The guest makes the new view and then removes the old, as Foresheet moves a tab between its windows today. Text, undo and what is unsaved are the document's; caret and place in it are for the application to carry. The steps:
 
-1. The guest shows the document in the new room. The old place keeps its last picture and gets no input.
+1. The guest shows the document in the new room. The old place keeps its last picture and gets no input. A button that was down there is let go without a click, and neither host asks "may you close?" meanwhile. A view that is still reading its file says "not now" instead, and stays (*Foresheet*).
 2. The receiver says that it has the first picture.
 3. Only now does the guest tell the old host **Moved**, and that tab goes.
 
 If anything ends before step 2, or nothing comes for 5 s, the view is where it was. After it, it is in the new place. **One place has the input at any time.**
 
-**A ticket is a right to take over a document,** and on X11 any program can read what is dragged (*Mainsheet*). So it is for one use, and only for this drag. It counts only once the source has heard that the drop was taken; and if two come with the same one, neither gets it. What is left: a program that
-reads the ticket and is there first, and alone, because the real receiver fell out. A program of the same user on X11 can also type into any window, so this opens nothing that was shut.
+**A ticket is a right to take over a document,** and on X11 any program can read what is dragged. So **its number is not in there** (*Mainsheet*): the data has the application's id and the process, which are no secret. The number goes with the drop itself, in a message
+to the very window that the drop is sent to, which the X server gives to that window's own program and to nobody else. On Wayland the data goes to the receiver alone. It is for one use and for this drag; afterwards it opens nothing.
+What is left is a program that has the X server record what others are sent, and that one can read every key as well.
 
 ## What can go wrong, and for whom
 
@@ -161,8 +213,8 @@ reads the ticket and is there first, and alone, because the real receiver fell o
 |---|---|
 | A guest with a bug | Can't crash or stop its host: every number, text and descriptor is checked, by limits that both sides read in one place. Nonsense ends the line |
 | A guest that a hostile file took over | **Has all the rights of the application, as in a window of its own.** A view is as safe as that application is, and no safer. This is what the owner's decision costs: a program that saves files can't be under version 1's lock |
-| A guest that lies | Can draw anything within its room. Only what is outside it is certain to be the host's |
-| A hostile host | Any program of the user's can start an application and look at what it draws, with a view or without. It can open a file, and can't reach a view that is there already, but for the ticket above |
+| A guest that lies | The same. What it draws into its view stays in its room, but it can open windows of its own over anything |
+| A hostile host | Any program of the user's can start an application and look at what it draws, with a view or without. It can open a file, and can't reach a view that is there already |
 
 **When a view starts:** only when the user opens a file, never for passing over one.
 
@@ -176,6 +228,10 @@ the page to fetch: that was the support code.
 - It costs a second copy of each picture (0.2 ms at 900x650, measured for one), and the start of a whole Galley in the place of its page. Not measured.
 - No entry of version 1 was ever installed, so its folder and its finder become those of the guests, and nothing has to be carried over.
 
+## What a host still writes itself
+
+The list that this is judged by (*Quoin*): its tabs and their titles; the status line; bringing a tab and its window forward; opening another file; what a key does that comes back; and when to close. **Whatever else turns up when Quoin shows Foresheet belongs in the toolkit.**
+
 ## Not in the first version
 
 - **Files of other machines.** They open as they do today. A name to show is not enough for them (*Foresheet, Quoin, Cartouche*): a guest that lost its host would save for ever to a copy that nobody takes back, and "saved" would be said before it is. They need "this stands in for X", word of when it is really saved, and the files beside it.
@@ -185,7 +241,7 @@ the page to fetch: that was the support code.
 
 ## What is built, in this order
 
-1. **The bytes:** a crate without the toolkit, with its limits, fuzzed.
+1. **The bytes and the line:** a crate without the toolkit, with its limits, taking the line, reading and sending, and memory that is handed over; fuzzed, and attacked by Mainsheet's session before anybody builds on it.
 2. **The guest's side in `Program`, and a widget for the host:** pictures, mouse, keys, menus, tips, dialogs, what it tells. A view is a `WindowId` like any other, and `Ui` says what it can't do there. Tried with our own gallery in a small host.
 3. Clipboard, drags, input methods, closing, and all rows of "When something ends".
 4. The door and the ticket.
