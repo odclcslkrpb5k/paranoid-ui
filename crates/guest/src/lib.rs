@@ -15,11 +15,12 @@ mod host;
 pub mod limits;
 mod line;
 pub mod memory;
+mod open;
 mod process;
 mod question;
 
 pub use answer::{Said, Shape};
-pub use guest::{Asked, Guest, take_line};
+pub use guest::{Asked, Guest, NotSaid, take_line};
 pub use host::{Answer, Busy, Heard, Host};
 pub use line::Why;
 pub use paranoid_ui_bytes::{

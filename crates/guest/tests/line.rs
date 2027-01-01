@@ -10,8 +10,8 @@ use std::time::{Duration, Instant};
 
 use paranoid_ui_guest::memory::{Drawn, NotGood, seal, unseal};
 use paranoid_ui_guest::{
-    Address, Answer, Asked, Busy, Button, Bytes, Color, Guest, Heard, Held, Host, Key, Place,
-    Question, Rectangle, Said, Shape, Side, Spot, Text, Why, limits, take_line,
+    Address, Answer, Asked, Busy, Button, Bytes, Color, Guest, Heard, Held, Host, Key, NotSaid,
+    Place, Question, Rectangle, Said, Shape, Side, Spot, Text, Why, limits, take_line,
 };
 use proptest::prelude::*;
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
@@ -199,7 +199,7 @@ proptest! {
         prop_assert!(!host.can_ask());
         prop_assert_eq!(guest.hear(), Asked::Question(asked));
         for one in &all {
-            prop_assert!(guest.say(one, None));
+            prop_assert!(guest.say(one, None).is_ok());
         }
         prop_assert!(matches!(host.hear(), Heard::Nothing), "it counts only at its end");
         guest.done(used);
@@ -266,7 +266,7 @@ fn the_last_word_of_a_guest_that_ends_is_heard() {
     let (mut host, mut guest) = both().unwrap();
     host.ask(&Question::Speak {}).unwrap();
     assert_eq!(guest.hear(), Asked::Question(Question::Speak {}));
-    assert!(guest.say(&Said::CloseMe {}, None));
+    assert!(guest.say(&Said::CloseMe {}, None).is_ok());
     guest.done(false);
     assert_eq!(host.ask(&Question::MayClose { ask: 1 }), Err(Busy));
     // It is asked again before its answer was read, as by a host that is a stranger.
@@ -305,7 +305,7 @@ fn a_knock_is_heard_once_and_an_answer_is_for_a_question() {
     let (mut host, mut guest) = both().unwrap();
     guest.knock();
     guest.knock();
-    assert!(!guest.say(&Said::CloseMe {}, None), "nobody asked");
+    assert!(guest.say(&Said::CloseMe {}, None).is_err(), "nobody asked");
     assert!(matches!(host.hear(), Heard::Knock));
     assert!(matches!(host.hear(), Heard::Nothing));
     // One that crosses with a question is answered by it, and the next counts anew.
@@ -336,7 +336,7 @@ fn a_guest_cannot_talk_for_ever_and_an_honest_one_does_not() {
     let (mut host, mut guest) = both().unwrap();
     host.ask(&Question::Speak {}).unwrap();
     assert_eq!(guest.hear(), Asked::Question(Question::Speak {}));
-    let said = (0..1000).filter(|_| guest.say(&Said::CloseMe {}, None)).count();
+    let said = (0..1000).filter(|_| guest.say(&Said::CloseMe {}, None).is_ok()).count();
     assert_eq!(said, limits::MESSAGES - 1, "one is left for the end");
     guest.done(false);
     let Heard::Answer(answer) = hear_all(&mut host, &mut guest) else { panic!("no answer") };
@@ -369,9 +369,9 @@ fn nobody_waits_for_an_end_that_does_not_read() {
     host.ask(&Question::Speak {}).unwrap();
     assert_eq!(guest.hear(), Asked::Question(Question::Speak {}));
     let status = Said::Status { status: Text::cut(&"…".repeat(200)) };
-    let said = (0..limits::MESSAGES).filter(|_| guest.say(&status, None)).count();
+    let said = (0..limits::MESSAGES).filter(|_| guest.say(&status, None).is_ok()).count();
     let path = Said::File { path: Bytes::new(vec![b'x'; 4096]).unwrap() };
-    assert!(!guest.say(&path, None));
+    assert!(guest.say(&path, None).is_err());
     guest.done(true);
     let Heard::Answer(answer) = hear_all(&mut host, &mut guest) else { panic!("no answer") };
     assert_eq!((answer.said.len(), answer.used), (said, true));
@@ -384,12 +384,65 @@ fn takes(host: &mut Host, guest: &mut Guest, said: Vec<(Said, Option<OwnedFd>)>)
     host.ask(&Question::Speak {}).unwrap();
     assert!(matches!(guest.hear(), Asked::Question(_)));
     for (one, handed) in said {
-        assert!(guest.say(&one, handed));
+        assert!(guest.say(&one, handed).is_ok());
     }
     guest.done(false);
     let heard = host.hear();
     assert!(matches!(heard, Heard::Answer(_)) || is_nonsense(&heard));
     matches!(heard, Heard::Answer(_))
+}
+
+/// The bytes of what an honest guest would not say.
+#[expect(
+    clippy::panic,
+    clippy::wildcard_enum_match_arm,
+    reason = "a test helper, for what the tests here say"
+)]
+fn raw(said: &Said) -> Vec<u8> {
+    let (kind, numbers, rest): (u8, Vec<u32>, Vec<u8>) = match said {
+        Said::Memory { number, bytes } => (20, vec![*number], bytes.to_le_bytes().to_vec()),
+        Said::Forget { number } => (21, vec![*number], Vec::new()),
+        Said::Picture { on, memory, width, height, .. } => {
+            (22, vec![*on, *memory, width.pixels(), height.pixels(), 0, 0, 0, 0], Vec::new())
+        }
+        Said::Popup { number, on, .. } => {
+            (30, vec![*number, *on, 0, 0, 0, 0], [&[0, 0][..], &[1, 0, 0, 0, 1, 0, 0, 0]].concat())
+        }
+        Said::ClosePopup { number } => (31, vec![*number], Vec::new()),
+        other => panic!("{other:?}"),
+    };
+    let numbers: Vec<u8> = numbers.into_iter().flat_map(u32::to_le_bytes).collect();
+    [&[kind], &numbers[..], &rest].concat()
+}
+
+/// Says each list to one question, with an honest guest and as a stranger does. An honest one leaves the last thing unsaid if it makes no sense, and a
+/// host ends a stranger for it. Gives whether it made sense, for both.
+#[expect(clippy::unwrap_used, reason = "a test helper: a panic is the failure")]
+fn make_sense(lists: Vec<Vec<(Said, Option<OwnedFd>)>>) -> bool {
+    let (mut host, mut guest) = both().unwrap();
+    let (mut other, line) = stranger().unwrap();
+    let count = lists.iter().map(Vec::len).sum::<usize>();
+    let (mut at, mut is_honest, mut is_taken) = (0_usize, true, true);
+    for list in lists {
+        host.ask(&Question::Speak {}).unwrap();
+        assert!(matches!(guest.hear(), Asked::Question(_)));
+        other.ask(&Question::Speak {}).unwrap();
+        for (one, handed) in list {
+            at = at.saturating_add(1);
+            let fds: Vec<_> = handed.iter().map(OwnedFd::as_fd).collect();
+            send(&line, &raw(&one), &fds).unwrap();
+            let again = handed.as_ref().map(|fd| fd.try_clone().unwrap());
+            let said = guest.say(&one, again);
+            assert!(said.is_ok() || at == count, "{one:?} comes too early");
+            is_honest = said.is_ok();
+        }
+        guest.done(false);
+        assert!(matches!(host.hear(), Heard::Answer(_)), "an honest guest is never ended");
+        send(&line, &[254, 0], &[]).unwrap();
+        is_taken = !is_nonsense(&other.hear());
+    }
+    assert_eq!(is_honest, is_taken, "both sides keep the same account");
+    is_taken
 }
 
 fn picture(on: u32, memory: u32, width: Side) -> (Said, Option<OwnedFd>) {
@@ -405,7 +458,7 @@ fn a_picture_goes_over_once_and_then_by_its_number() {
     let (mut host, mut guest) = both().unwrap();
     let drawn = Drawn::new(64).unwrap();
     let wide = Side::new(16).unwrap();
-    assert!(!guest.say(&handed(7, &drawn).0, None), "without the memory it means nothing");
+    assert!(guest.say(&handed(7, &drawn).0, None).is_err(), "without the memory it means nothing");
     assert!(takes(&mut host, &mut guest, vec![handed(7, &drawn), picture(0, 7, wide)]));
     for word in [*b"one", *b"two"] {
         drawn.write(61, &word).unwrap();
@@ -437,14 +490,13 @@ fn a_picture_is_in_a_memory_that_is_there_and_large_enough() {
         vec![handed(1, &small()), handed(1, &small())],
         vec![handed(1, &small()), picture(0, 1, Side::ONE), forget()],
         vec![forget()],
-        vec![
-            handed(1, &Drawn::new(MOST / 2).unwrap()),
-            handed(2, &Drawn::new(MOST / 2 + 1).unwrap()),
-        ],
     ] {
-        let (mut host, mut guest) = both().unwrap();
-        assert!(!takes(&mut host, &mut guest, bad));
+        assert!(!make_sense(vec![bad]));
     }
+    // All together have a limit, which only the host of this test sets so low.
+    let (mut host, mut guest) = both().unwrap();
+    let (half, more) = (Drawn::new(MOST / 2).unwrap(), Drawn::new(MOST / 2 + 1).unwrap());
+    assert!(!takes(&mut host, &mut guest, vec![handed(1, &half), handed(2, &more)]));
     // So many, and no more. What was given back does not count.
     let (mut host, mut guest) = both().unwrap();
     for number in 0..60 {
@@ -460,10 +512,8 @@ fn a_picture_is_in_a_memory_that_is_there_and_large_enough() {
         ));
     }
     let most = u32::try_from(limits::MEMORIES).unwrap();
-    for number in 0..most {
-        assert!(takes(&mut host, &mut guest, vec![handed(number, &small())]));
-    }
-    assert!(!takes(&mut host, &mut guest, vec![handed(most, &small())]));
+    let all = |count| (0..count).map(|number| vec![handed(number, &small())]).collect();
+    assert!(make_sense(all(most)) && !make_sense(all(most + 1)));
 }
 
 fn popup(number: u32, on: u32) -> (Said, Option<OwnedFd>) {
@@ -476,16 +526,11 @@ fn popup(number: u32, on: u32) -> (Said, Option<OwnedFd>) {
 fn a_popup_is_on_what_is_open_and_closes_with_it() {
     let small = Drawn::new(64).unwrap();
     let open = || {
-        let (mut host, mut guest) = both().unwrap();
-        let all = vec![
-            handed(1, &small),
-            popup(3, 0),
-            popup(4, 3),
-            popup(9, 4),
-            picture(9, 1, Side::ONE),
-        ];
-        assert!(takes(&mut host, &mut guest, all));
-        (host, guest)
+        let popups = [popup(3, 0), popup(4, 3), popup(9, 4)];
+        let mut all = vec![handed(1, &small)];
+        all.extend(popups);
+        all.push(picture(9, 1, Side::ONE));
+        all
     };
     let close = || (Said::ClosePopup { number: 3 }, None);
     for (good, said) in [
@@ -498,16 +543,24 @@ fn a_popup_is_on_what_is_open_and_closes_with_it() {
         (true, vec![close(), popup(10, 0), close()]),
         (false, (10..16).map(|number| popup(number, 0)).collect()),
     ] {
-        let (mut host, mut guest) = open();
-        assert_eq!(takes(&mut host, &mut guest, said), good);
+        assert_eq!(make_sense(vec![open(), said]), good);
     }
-    // Or the host closes it.
-    let (mut host, mut guest) = open();
+}
+
+/// The host has closed a menu, and what the guest had drawn for it, or for one that was on it, is not worth a view.
+#[test]
+fn a_picture_for_a_menu_that_has_closed_is_not_said() {
+    let small = Drawn::new(64).unwrap();
+    let (mut host, mut guest) = both().unwrap();
+    assert!(takes(&mut host, &mut guest, vec![handed(1, &small), popup(3, 0), popup(4, 3)]));
     host.ask(&Question::PopupGone { number: 3 }).unwrap();
     assert_eq!(guest.hear(), Asked::Question(Question::PopupGone { number: 3 }));
+    for on in [3, 4] {
+        assert!(matches!(guest.say(&picture(on, 1, Side::ONE).0, None), Err(NotSaid::NoSense)));
+    }
+    assert!(guest.say(&picture(0, 1, Side::ONE).0, None).is_ok());
     guest.done(false);
     assert!(matches!(host.hear(), Heard::Answer(_)));
-    assert!(!takes(&mut host, &mut guest, vec![picture(9, 1, Side::ONE)]));
 }
 
 /// A save ends while the guest answers a question, and the view rests: nobody would ask it again.
@@ -541,13 +594,13 @@ fn every_end_is_told_in_one_place() {
     let (_host, mut guest) = strange(&[99]);
     assert_eq!(guest.hear(), Asked::End(Why::Nonsense));
     guest.knock();
-    assert!(!guest.say(&Said::CloseMe {}, None));
+    assert!(guest.say(&Said::CloseMe {}, None).is_err());
     assert_eq!(guest.hear(), Asked::End(Why::Nonsense), "and it stays so");
     // The host goes in the middle of an answer.
     let (host, mut guest) = strange(&[5]);
     assert_eq!(guest.hear(), Asked::Question(Question::Speak {}));
     drop(host);
-    assert!(guest.say(&Said::CloseMe {}, None));
+    assert!(guest.say(&Said::CloseMe {}, None).is_ok());
     guest.done(false);
     guest.knock();
     assert_eq!(guest.hear(), Asked::End(Why::Closed));
@@ -559,7 +612,7 @@ fn every_end_is_told_in_one_place() {
 /// Whoever closes a memory last gives it back to the system, which takes its time, and a guest can see to it that it is the host.
 #[test]
 fn a_large_memory_does_not_hold_up_the_host() {
-    const LARGE: u64 = 512 << 20;
+    const LARGE: u64 = limits::PICTURES;
     let filled = || {
         let drawn = Drawn::new(LARGE).unwrap();
         let some = vec![1; 1 << 24];
@@ -750,7 +803,7 @@ fn a_guest_of_its_own() {
             Asked::Nothing => {}
             Asked::Question(question) => {
                 if let Question::Who { number } = question {
-                    assert!(guest.say(&Said::Me { number }, None));
+                    assert!(guest.say(&Said::Me { number }, None).is_ok());
                 }
                 guest.done(false);
             }

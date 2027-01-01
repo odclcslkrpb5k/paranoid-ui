@@ -1,6 +1,6 @@
 //! The host's end of the line.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::VecDeque;
 use std::fmt;
 use std::io;
 use std::os::fd::{BorrowedFd, OwnedFd};
@@ -11,6 +11,7 @@ use rustix::net::{AddressFamily, SocketFlags, SocketType, socketpair};
 use crate::answer::{Said, Word};
 use crate::line::{Came, First, Line, Message, Why, first, read_first};
 use crate::memory::Memories;
+use crate::open::Open;
 use crate::process::Process;
 use crate::question::Question;
 use crate::{aside, limits};
@@ -79,16 +80,14 @@ pub struct Host {
     was_knocked: bool,
     begun: Begun,
     memories: Memories,
-    /// The popups that are open, each with what it is on.
-    popups: BTreeMap<u32, u32>,
-    last_popup: u32,
+    open: Open,
     process: Process,
     over: Option<Why>,
 }
 
 impl Host {
     /// A new line, and the end of it that the guest gets: as the standard input of the program that is started. All its pictures together may have
-    /// `most` bytes.
+    /// `most` bytes: `limits::PICTURES`, or a guest may hand over more than that.
     ///
     /// # Errors
     /// When there is none to be had.
@@ -105,9 +104,8 @@ impl Host {
             has_asked: false,
             was_knocked: false,
             begun: Begun::default(),
-            memories: Memories::new(most),
-            popups: BTreeMap::new(),
-            last_popup: 0,
+            memories: Memories::default(),
+            open: Open::new(most),
             process: Process::default(),
             over: None,
         };
@@ -127,7 +125,7 @@ impl Host {
             return Err(Busy);
         }
         if let Question::PopupGone { number } = question {
-            self.close_popup(*number);
+            self.open.close(*number);
         }
         self.has_asked = true;
         self.line.send(question.to_bytes(), None);
@@ -216,83 +214,22 @@ impl Host {
     /// Does what an answer says of memories and popups, and looks whether all that it names is there.
     fn settle(&mut self, mut begun: Begun) -> Result<Vec<Said>, Nonsense> {
         let mut said = Vec::new();
+        self.open.begin();
         // What is left of them when this returns is closed with `begun`.
         for one in std::mem::take(&mut begun.said) {
-            let is_good = match &one {
-                Said::Memory { number, bytes } => {
-                    let strange = begun.handed.pop_front().ok_or(Nonsense)?;
-                    if self.memories.add(*number, *bytes, strange).is_err() {
-                        return Err(Nonsense);
-                    }
-                    continue;
-                }
-                Said::Forget { number } => {
-                    let has_picture = said.iter().any(|one| matches!(one, Said::Picture { .. }));
-                    if has_picture || !self.memories.forget(*number) {
-                        return Err(Nonsense);
-                    }
-                    continue;
-                }
-                Said::Picture { on, memory, width, height, .. } => {
-                    self.is_open(*on)
-                        && self.memories.holds(*memory, width.pixels(), height.pixels())
-                }
-                Said::Popup { number, on, .. } => {
-                    let is_good = *number > self.last_popup
-                        && self.is_open(*on)
-                        && self.popups.len() < limits::POPUPS;
-                    self.last_popup = *number;
-                    self.popups.insert(*number, *on);
-                    is_good
-                }
-                Said::ClosePopup { number } => {
-                    self.close_popup(*number);
-                    true
-                }
-                Said::Here {}
-                | Said::Elsewhere {}
-                | Said::Refused { .. }
-                | Said::Title { .. }
-                | Said::Status { .. }
-                | Said::Progress { .. }
-                | Said::Unsaved { .. }
-                | Said::File { .. }
-                | Said::Pointer { .. }
-                | Said::Least { .. }
-                | Said::Around { .. }
-                | Said::CloseMe {}
-                | Said::BringForward { .. }
-                | Said::OpenOther { .. }
-                | Said::WantToken { .. }
-                | Said::Ready { .. }
-                | Said::Stays { .. }
-                | Said::Asking { .. }
-                | Said::Others { .. }
-                | Said::Me { .. } => true,
-            };
-            if !is_good {
+            if !self.open.take(&one) {
                 return Err(Nonsense);
             }
-            said.push(one);
+            if let Said::Memory { number, bytes } = one {
+                let strange = begun.handed.pop_front().ok_or(Nonsense)?;
+                self.memories.add(number, bytes, strange).map_err(|_bad| Nonsense)?;
+            } else if let Said::Forget { number } = one {
+                self.memories.forget(number);
+            } else {
+                said.push(one);
+            }
         }
         Ok(said)
-    }
-
-    /// Whether this is the view, or a popup that is open.
-    fn is_open(&self, on: u32) -> bool {
-        on == 0 || self.popups.contains_key(&on)
-    }
-
-    /// Closes it, and all that are on it. Each has a higher number than what it is on, so one pass finds them all.
-    fn close_popup(&mut self, number: u32) {
-        let mut gone = vec![number];
-        self.popups.retain(|&popup, on| {
-            let stays = popup != number && !gone.contains(on);
-            if !stays {
-                gone.push(popup);
-            }
-            stays
-        });
     }
 
     /// Fills `into` with what is in this memory now, from there on. The guest may be writing at the same time, if it is not honest: then it is a

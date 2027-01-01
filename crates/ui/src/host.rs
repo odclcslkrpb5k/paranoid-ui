@@ -28,6 +28,8 @@ const REPEAT_EVERY: Duration = Duration::from_millis(50);
 /// A view in the tree.
 pub struct Host<M> {
     view: Box<dyn View<M>>,
+    /// What is shown in it has one of its own, if any.
+    pub(crate) has_no_edge: bool,
     /// The least room it asks for.
     min: Size,
     /// The least that it said it needs.
@@ -206,7 +208,9 @@ impl<M: 'static> Host<M> {
         attention: Attention,
         enabled: bool,
     ) {
-        canvas.thick_bevel(rect, theme.sunken(), theme.bevel);
+        if !self.has_no_edge {
+            canvas.thick_bevel(rect, theme.sunken(), theme.bevel);
+        }
         canvas.clipped(self.inside, |canvas| {
             canvas.fill(self.inside, theme.view);
             let cx = attention.context(theme, self.inside);
@@ -263,6 +267,7 @@ impl<M: Clone + 'static> Ui<M> {
         self.touch();
         let host = Host {
             view: Box::new(view),
+            has_no_edge: false,
             min,
             needs: Size::new(0, 0),
             inside: Rect::default(),
@@ -302,6 +307,14 @@ impl<M: Clone + 'static> Ui<M> {
             view.downcast_mut().map_or_else(Response::none, change)
         });
         Ok(())
+    }
+
+    /// What a view has, without its edge and scrollbars, in the window.
+    pub(crate) fn view_room(&self, raw: Raw) -> Option<Rect> {
+        match self.tree.get(raw).map(|node| &node.kind) {
+            Some(Kind::View(host)) => Some(host.inside),
+            _ => None,
+        }
     }
 
     pub(crate) fn attention(&self, raw: Raw) -> Attention {
@@ -443,7 +456,11 @@ impl<M: Clone + 'static> Ui<M> {
     }
 
     fn lay_out_view(&mut self, raw: Raw, wanted: (Rect, u64)) {
-        let all = wanted.0.inset(self.theme.bevel.into());
+        let has_no_edge = match self.tree.get(raw).map(|node| &node.kind) {
+            Some(Kind::View(host)) => host.has_no_edge,
+            _ => return,
+        };
+        let all = if has_no_edge { wanted.0 } else { wanted.0.inset(self.theme.bevel.into()) };
         let bars_now = match self.tree.get(raw) {
             Some(Node { kind: Kind::View(host), .. }) => {
                 (host.bars.main.is_some(), host.bars.aside.is_some())

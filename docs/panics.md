@@ -88,6 +88,9 @@ are old ones whose parts moved to `crates/bytes`. None is a line of ours. The st
 and that the name of the sender's socket has a length that can be. That last one the other side has a say in, as it may give its socket any name: the kernel keeps to 3 to 110 bytes, and a test tries the longest. Starting a thread may end the
 process where the standard library says so. Offsets into lists are those of `read_exact_at` and `write_all_at`.
 
+A view of another application, and a window in another program's (`embed.rs` and `served.rs` in `crates/ui`, the same day), brought 501, as each is generic over its program's messages and counted for every program. No new kind: the standard
+library's maps, queues, clocks and threads checking themselves, the fonts' `RefCell` as in every view, and x11rb as in every window. A picture is as large as the memory that it is in, which has a limit before anything is asked for.
+
 The editor's text in shared pieces (2026-12-30) brought 109. The new ones by kind are the text's `RefCell`: it is borrowed only within the methods of `EditorText`, none of which calls anything of the
 application's, so no borrow meets another. `Heights::follow` takes parts out of a list at places that it has bounded by its length. The rest is searching for `\r\n`, and what was there under other names.
 

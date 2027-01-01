@@ -203,6 +203,13 @@ pub struct Ui<M> {
     pub(crate) menu_at: Option<Point>,
     /// A bar whose selected tab the next layout brings in sight.
     pub(crate) reveal: Option<Raw>,
+    /// The views that show other applications, and the name of this window for those.
+    pub(crate) embeds: Vec<Raw>,
+    pub(crate) window_name: String,
+    /// It is shown in another program's window, where the keyboard goes on once it was at the last widget.
+    pub(crate) is_served: bool,
+    /// Nothing here had a use for the last key, or the last button at the side of the mouse.
+    pub(crate) was_unused: bool,
 }
 
 impl<M> fmt::Debug for Ui<M> {
@@ -294,6 +301,10 @@ impl<M: Clone + 'static> Ui<M> {
             may_drag: false,
             menu_at: None,
             reveal: None,
+            embeds: Vec::new(),
+            window_name: String::new(),
+            is_served: false,
+            was_unused: false,
         })
     }
 
@@ -914,11 +925,20 @@ impl<M: Clone + 'static> Ui<M> {
                 self.tip_left();
                 self.hover();
             }
-            Event::Pressed(_, button @ (MouseButton::Back | MouseButton::Forward), ..) => {
-                let message = self.on_button.as_ref().and_then(|on_button| on_button(button));
-                self.messages.extend(message);
+            Event::Pressed(at, button @ (MouseButton::Back | MouseButton::Forward), held, _) => {
+                match self.embed_under(at) {
+                    Some((raw, at)) => self.press_side(raw, at, button, held),
+                    None => self.tell_button(button),
+                }
             }
-            Event::Pressed(at, button, held, time) => self.press(at, button, held, time),
+            Event::Pressed(at, button, held, time) => {
+                if let Some((raw, _)) = self.embed_under(at)
+                    && let Some(embed) = self.embed_mut(raw)
+                {
+                    embed.pressed_at = time;
+                }
+                self.press(at, button, held, time);
+            }
             Event::Released(at, button) => {
                 self.release(at, button);
                 self.hover();
@@ -951,6 +971,12 @@ impl<M: Clone + 'static> Ui<M> {
             }
             Event::CloseRequested => self.close_requested(),
         }
+    }
+
+    pub(crate) fn tell_button(&mut self, button: MouseButton) {
+        let message = self.on_button.as_ref().and_then(|on_button| on_button(button));
+        self.was_unused |= message.is_none();
+        self.messages.extend(message);
     }
 
     pub(crate) fn close_requested(&mut self) {
@@ -1002,14 +1028,16 @@ impl<M: Clone + 'static> Ui<M> {
     }
 
     /// A menu or a list of choices has the mouse and keyboard.
-    pub(crate) const fn has_popup(&self) -> bool {
-        self.menu.is_some() || self.list.is_some()
+    pub(crate) fn has_popup(&self) -> bool {
+        self.menu.is_some() || self.list.is_some() || self.has_embed_menu()
     }
 
     /// Takes an event in the window while one of those is open. False when the window needs it too.
     pub(crate) fn event_beside_popup(&mut self, event: Event) -> bool {
         if self.list.is_some() {
             self.event_beside_list(event)
+        } else if self.menu.is_none() && self.has_embed_menu() {
+            self.event_beside_embed_menu(event)
         } else {
             self.event_beside_menu(event)
         }
@@ -1040,6 +1068,11 @@ impl<M: Clone + 'static> Ui<M> {
             }
         }
         true
+    }
+
+    /// This has to be drawn again, as nobody has it any more.
+    pub(crate) fn expose(&mut self, part: Rect) {
+        self.damage = self.damage.union(part);
     }
 
     /// Ends whatever is held down in the window.
@@ -1264,6 +1297,12 @@ impl<M: Clone + 'static> Ui<M> {
     }
 
     fn wheel(&mut self, at: Point, amount: i32, held: Modifiers, aside: bool) {
+        if let Some((raw, at)) = self.embed_under(at) {
+            // What Shift does to the wheel is for the application to say.
+            let is_across = aside && !held.shift;
+            self.turn_embed(raw, at, if is_across { (amount, 0) } else { (0, amount) }, held);
+            return;
+        }
         if let Some(raw) = self.turned_over(at) {
             if self.is_tabs(raw) {
                 self.scroll_tabs(raw, amount.signum());
@@ -1305,12 +1344,15 @@ impl<M: Clone + 'static> Ui<M> {
             self.messages.push(message);
         } else if held != Modifiers::default() {
             // A shortcut nobody has.
-        } else if key == Key::Enter {
-            if let Some(default) = self.default.filter(|&raw| self.tree.usable(raw)) {
-                self.activate(default);
-            }
+            self.was_unused = true;
+        } else if key == Key::Enter
+            && let Some(default) = self.default.filter(|&raw| self.tree.usable(raw))
+        {
+            self.activate(default);
         } else if key == Key::Escape && self.escape_closes {
             self.close_requested();
+        } else {
+            self.was_unused = true;
         }
     }
 
@@ -1609,7 +1651,7 @@ impl<M: Clone + 'static> Ui<M> {
         self.redraw(raw);
     }
 
-    fn step_focus(&mut self, back: bool) {
+    pub(crate) fn step_focus(&mut self, back: bool) {
         let mut all = self.tree.walk(self.root);
         if back {
             all.reverse();
@@ -1620,8 +1662,11 @@ impl<M: Clone + 'static> Ui<M> {
                 && !self.tree.has_no_keyboard(raw)
         };
         // The keyboard may be at a label, which is no stop but has its place among them.
-        let after = all.iter().skip_while(|&&raw| Some(raw) != self.focus).skip(1);
-        let next = after.chain(&all).find(is_stop).copied();
+        let mut after = all.iter().skip_while(|&&raw| Some(raw) != self.focus).skip(1);
+        let next = after.find(is_stop).copied();
+        // In another program's window the next is there.
+        self.was_unused |= self.is_served && next.is_none();
+        let next = next.or_else(|| all.iter().find(is_stop).copied());
         self.move_focus(next);
     }
 

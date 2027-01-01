@@ -1,0 +1,121 @@
+//! Shows another application in a window of its own: `embed FILE PROGRAM [ARGUMENT...]`. All of the window is the application's, and the title is what it says,
+//! so that an application's tests of its own window can be run in a view as well. It is also all that a host has to write.
+
+use std::path::PathBuf;
+use std::process::ExitCode;
+
+use paranoid_ui::{
+    App, Application, Embed, EmbedFile, EmbedNews, Id, Options, Program, Size, UiError, Window,
+    WindowId, run,
+};
+
+#[derive(Clone, Debug)]
+enum Message {
+    Embed(EmbedNews),
+    /// The user wants to close the window.
+    Close,
+}
+
+struct Host {
+    window: WindowId,
+    embed: Id<Embed<Message>>,
+    title: String,
+}
+
+impl App for Host {
+    type Message = Message;
+
+    fn update(
+        &mut self,
+        program: &mut Program<Message>,
+        _from: Option<WindowId>,
+        message: Message,
+    ) -> Result<(), UiError> {
+        let Some(ui) = program.window(self.window) else { return Ok(()) };
+        match message {
+            Message::Close if ui.view(self.embed)?.is_open() => {
+                ui.update_view(self.embed, Embed::may_close)
+            }
+            Message::Embed(EmbedNews::Title(title)) => {
+                ui.set_title(title.as_str());
+                self.title = title;
+                Ok(())
+            }
+            Message::Embed(EmbedNews::Hangs(hangs)) => {
+                ui.set_title(if hangs { "It does not answer" } else { &self.title });
+                Ok(())
+            }
+            Message::Embed(EmbedNews::Ready | EmbedNews::CloseMe) => {
+                ui.update_view(self.embed, Embed::close)?;
+                program.close(self.window);
+                Ok(())
+            }
+            Message::Close | Message::Embed(EmbedNews::Elsewhere | EmbedNews::Refused(_)) => {
+                program.close(self.window);
+                Ok(())
+            }
+            Message::Embed(EmbedNews::BringForward | EmbedNews::Asking) => {
+                program.raise(self.window);
+                Ok(())
+            }
+            Message::Embed(EmbedNews::Ended(_)) => {
+                ui.set_title("It has ended");
+                Ok(())
+            }
+            Message::Embed(EmbedNews::OpenOther { ask, .. }) => {
+                ui.update_view(self.embed, |embed| embed.opened(ask, false))
+            }
+            Message::Embed(
+                EmbedNews::Status(_)
+                | EmbedNews::Progress { .. }
+                | EmbedNews::Unsaved(_)
+                | EmbedNews::File(_)
+                | EmbedNews::Stays
+                | EmbedNews::Unused(..),
+            ) => Ok(()),
+        }
+    }
+}
+
+fn start(
+    program: &mut Program<Message>,
+    file: PathBuf,
+    application: &Application,
+) -> Result<Host, UiError> {
+    let window = Window::new("Host").size(Size::new(460, 0)).on_close(Message::Close);
+    let opened = program.open(window, |ui| {
+        ui.set_margin(0);
+        let root = ui.root();
+        let embed = ui.add_embed(root, Size::new(100, 100), Message::Embed)?;
+        ui.show_in(embed, application, EmbedFile::new(file, "text/plain"))?;
+        ui.focus(embed)?;
+        Ok(embed)
+    })?;
+    let (window, embed) = opened.ok_or(UiError::Gone)?;
+    Ok(Host { window, embed, title: String::new() })
+}
+
+fn main() -> ExitCode {
+    let mut arguments = std::env::args_os().skip(1);
+    let (Some(file), Some(program)) = (arguments.next(), arguments.next()) else {
+        return say("usage: embed FILE PROGRAM [ARGUMENT...]");
+    };
+    // An application is started by its whole path.
+    let paths =
+        std::path::absolute(file).and_then(|file| Ok((file, std::path::absolute(program)?)));
+    let (file, program) = match paths {
+        Ok(paths) => paths,
+        Err(why) => return say(&why.to_string()),
+    };
+    let application = arguments.fold(Application::new(program), Application::argument);
+    match run(Options::new("embed"), |program| start(program, file, &application)) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(why) => say(&why.to_string()),
+    }
+}
+
+#[expect(clippy::print_stderr, reason = "a program says why it ends")]
+fn say(why: &str) -> ExitCode {
+    eprintln!("embed: {why}");
+    ExitCode::FAILURE
+}

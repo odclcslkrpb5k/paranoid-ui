@@ -401,6 +401,7 @@ impl<M: Clone + 'static> Ui<M> {
         if let Some(open) = self.menu.take() {
             self.messages.extend(open.menu.on_dismiss);
         }
+        self.dismiss_embed_popups();
         self.close_list();
     }
 
@@ -409,11 +410,12 @@ impl<M: Clone + 'static> Ui<M> {
     pub fn popups(&self) -> Vec<PopupPlan> {
         let menus = self.menu.iter().flat_map(|open| &open.levels).map(|level| level.plan);
         let list = self.list.as_ref().map(OpenList::plan);
-        menus.chain(list).chain(self.tip_plan()).collect()
+        menus.chain(list).chain(self.embed_plans()).chain(self.tip_plan()).collect()
     }
 
     /// Tells how large a popup came out.
     pub fn popup_resized(&mut self, id: PopupId, size: Size) {
+        self.embed_popup_resized(id, size);
         self.list_resized(id, size);
         let Some(open) = &mut self.menu else {
             return;
@@ -433,7 +435,7 @@ impl<M: Clone + 'static> Ui<M> {
         {
             return;
         }
-        if self.list_event(id, event) {
+        if self.embed_popup_event(id, event) || self.list_event(id, event) {
             return;
         }
         let Some(open) = &mut self.menu else {
@@ -689,6 +691,9 @@ impl<M: Clone + 'static> Ui<M> {
     /// Draws what changed in a popup since the last time, and returns the rectangle it lies in.
     pub fn paint_popup(&mut self, id: PopupId, canvas: &mut Canvas) -> Rect {
         if let Some(damage) = self.paint_tip(id, canvas) {
+            return damage;
+        }
+        if let Some(damage) = self.paint_embed_popup(id, canvas) {
             return damage;
         }
         if let Some(damage) = self.paint_list(id, canvas) {

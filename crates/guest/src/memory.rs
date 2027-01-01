@@ -18,7 +18,6 @@ use rustix::fs::{MemfdFlags, SealFlags, fcntl_add_seals, fcntl_get_seals, fstat,
 use rustix::io::{Errno, pread};
 
 use crate::aside::Strange;
-use crate::limits;
 
 /// It can't be cut short or made longer, and nobody can change that.
 const FIXED: SealFlags = SealFlags::SHRINK.union(SealFlags::GROW).union(SealFlags::SEAL);
@@ -76,8 +75,6 @@ pub enum NotGood {
     Unsealed,
     /// It is not as long as was said, or longer than may be.
     Length,
-    /// It has a number that is given already, or there are too many.
-    Number,
 }
 
 impl fmt::Display for NotGood {
@@ -85,7 +82,6 @@ impl fmt::Display for NotGood {
         f.write_str(match self {
             Self::Unsealed => "what was handed over is no sealed memory",
             Self::Length => "what was handed over has the wrong length",
-            Self::Number => "more was handed over than may be, or twice under one number",
         })
     }
 }
@@ -123,47 +119,27 @@ fn read_all(from: BorrowedFd<'_>, mut at: u64, mut into: &mut [u8]) -> io::Resul
     Ok(())
 }
 
-/// The memories of one guest, in the host: by their numbers, never too many, and never too large together.
-#[derive(Debug)]
-pub(crate) struct Memories {
-    all: BTreeMap<u32, (Strange, u64)>,
-    /// Bytes that are left.
-    left: u64,
-}
+/// The memories of one guest, in the host. `Open` keeps account of which there may be.
+#[derive(Debug, Default)]
+pub(crate) struct Memories(BTreeMap<u32, Strange>);
 
 impl Memories {
-    pub(crate) const fn new(most: u64) -> Self {
-        Self { all: BTreeMap::new(), left: most }
-    }
-
+    /// Looks at one that is to have so many bytes.
     pub(crate) fn add(&mut self, number: u32, bytes: u64, strange: OwnedFd) -> Result<(), NotGood> {
-        let (strange, found) = checked(strange, FIXED, self.left)?;
+        let (strange, found) = checked(strange, FIXED, bytes)?;
         if found != bytes {
             return Err(NotGood::Length);
         }
-        if self.all.len() >= limits::MEMORIES || self.all.contains_key(&number) {
-            return Err(NotGood::Number);
-        }
-        self.left = self.left.saturating_sub(bytes);
-        self.all.insert(number, (strange, bytes));
+        self.0.insert(number, strange);
         Ok(())
     }
 
-    /// False if there is none.
-    pub(crate) fn forget(&mut self, number: u32) -> bool {
-        let gone = self.all.remove(&number);
-        self.left = self.left.saturating_add(gone.as_ref().map_or(0, |gone| gone.1));
-        gone.is_some()
-    }
-
-    /// Whether a picture of this size is in there.
-    pub(crate) fn holds(&self, number: u32, width: u32, height: u32) -> bool {
-        let bytes = u64::from(width).saturating_mul(u64::from(height)).saturating_mul(4);
-        self.all.get(&number).is_some_and(|memory| bytes <= memory.1)
+    pub(crate) fn forget(&mut self, number: u32) {
+        self.0.remove(&number);
     }
 
     pub(crate) fn get(&self, number: u32) -> Option<BorrowedFd<'_>> {
-        self.all.get(&number)?.0.get().ok()
+        self.0.get(&number)?.get().ok()
     }
 
     pub(crate) fn read(&self, number: u32, at: u64, into: &mut [u8]) -> io::Result<()> {

@@ -6,7 +6,10 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
-use paranoid_ui_base::{Canvas, CanvasError, Desktop, DragEnd, Event, Got, Image, Rect, Size};
+use paranoid_ui_base::{
+    Canvas, CanvasError, Desktop, DragEnd, Event, Got, Image, Point, Rect, Size,
+};
+use paranoid_ui_guest::{Place, Question, Said, Text};
 use paranoid_ui_x11::{
     Asked, Display, DragNews, Error as WindowError, Incoming, Options as WindowOptions, Popup,
     Side, TrayLook, WindowId as Shown,
@@ -14,11 +17,13 @@ use paranoid_ui_x11::{
 
 use crate::clipboard::ClipboardAsk;
 use crate::drag::DragPlan;
+use crate::embed::{button_from, held_from, key_from, size_of};
 use crate::fonts::{FontChoice, Fonts, FontsError};
 use crate::input_method::typing::{Next, Typing};
 use crate::launch::{Launch, given_token};
 use crate::menu::PopupId;
 use crate::program::{App, Moment, Opening, Order, Program, WindowId};
+use crate::served::{Input, Served, Work};
 use crate::surface::Showing;
 use crate::theme::{CLASSIC, Theme};
 use crate::tray::TrayPlan;
@@ -130,6 +135,8 @@ struct Screen {
     fonts_changed: Arc<AtomicBool>,
     tokens: Vec<(u64, String)>,
     typing: Typing,
+    /// The hosts that show windows of ours.
+    served: BTreeMap<u64, Served>,
 }
 
 impl Screen {
@@ -137,11 +144,25 @@ impl Screen {
         self.frames.get(&id).map(|frame| frame.shown)
     }
 
+    /// The host that shows this window.
+    fn host_of(&mut self, id: WindowId) -> Option<&mut Served> {
+        self.served.values_mut().find(|served| served.window == Some(id))
+    }
+
+    /// What a dialog of this window is above: the window, or that of its host.
+    fn above(&self, id: WindowId) -> Option<Shown> {
+        let host = || self.served.values().find(|served| served.window == Some(id));
+        self.shown(id).or_else(|| Shown::named(host()?.above()))
+    }
+
     /// Does what the program ordered.
     fn obey(&mut self, order: Order) -> Result<(), RunError> {
         match order {
             Order::Open(id, opening) => self.open(id, opening)?,
             Order::Close(id) => {
+                if let Some(served) = self.host_of(id) {
+                    served.closed();
+                }
                 if let Some(frame) = self.frames.remove(&id) {
                     frame.popups.close(&mut self.display)?;
                     self.display.close(frame.shown)?;
@@ -153,6 +174,9 @@ impl Screen {
                 }
             }
             Order::Raise(id, moment) => {
+                if let Some(served) = self.host_of(id) {
+                    served.say(Said::BringForward { token: Text::default() });
+                }
                 if let Some(shown) = self.shown(id) {
                     self.display.raise(shown, self.time(moment)?)?;
                 }
@@ -160,6 +184,22 @@ impl Screen {
             Order::Attention(id) => {
                 if let Some(shown) = self.shown(id) {
                     self.display.demand_attention(shown)?;
+                }
+            }
+            Order::Serve(number, line) => {
+                self.served.insert(number, Served::new(line));
+            }
+            Order::Refuse(number, why) => {
+                if let Some(served) = self.served.get_mut(&number) {
+                    served.say(match why {
+                        Some(why) => Said::Refused { why: Text::cut(&why) },
+                        None => Said::Elsewhere {},
+                    });
+                }
+            }
+            Order::Tell(id, news) => {
+                if let Some(served) = self.host_of(id) {
+                    served.tell(news);
                 }
             }
             Order::Clipboard(_, ClipboardAsk::Offer(selection, offer)) => {
@@ -341,6 +381,12 @@ impl Screen {
 
     fn open(&mut self, id: WindowId, opening: Opening) -> Result<(), RunError> {
         let Opening { title, mut size, min_size, resizable, parent, modal, popup, .. } = opening;
+        if let Some(number) = opening.host {
+            if let Some(served) = self.served.get_mut(&number) {
+                served.open(id, title);
+            }
+            return Ok(());
+        }
         if opening.fits {
             size = self.display.fitting(size)?;
         }
@@ -351,7 +397,7 @@ impl Screen {
             min_size,
             icon: self.icon.clone(),
             resizable,
-            parent: parent.and_then(|parent| self.shown(parent)),
+            parent: parent.and_then(|parent| self.above(parent)),
             modal,
             popup,
             asked: match self.time(opening.moment)? {
@@ -379,6 +425,9 @@ impl Screen {
         let (display, Some(frame)) = (&mut self.display, self.frames.get_mut(&id)) else {
             return Ok(());
         };
+        if ui.window_name.is_empty() {
+            ui.window_name = frame.shown.name();
+        }
         if let Some(title) = ui.take_title() {
             display.set_title(frame.shown, &title)?;
         }
@@ -573,6 +622,7 @@ pub fn run<A: App>(
         fonts_changed: Arc::default(),
         tokens: Vec::new(),
         typing: Typing::new(&desktop, program.waker()),
+        served: BTreeMap::new(),
     };
     let mut app = start(&mut program)?;
     program.settle(&mut app, None)?;
@@ -587,8 +637,11 @@ pub fn run<A: App>(
         program.advance(&mut app, now.saturating_duration_since(last))?;
         last = now;
         take_events(&mut screen, &mut app, &mut program)?;
+        program.hear_embeds(&mut app)?;
+        hear_hosts(&mut screen, &mut app, &mut program)?;
         let messages_left = program.take_inbox(&mut app)?;
         if program.quitting() {
+            screen.served.values_mut().for_each(Served::farewell);
             return Ok(());
         }
         for order in program.take_orders() {
@@ -607,6 +660,7 @@ pub fn run<A: App>(
                 screen.draw(id, ui)?;
             }
         }
+        answer_hosts(&mut screen, &mut program);
         screen.draw_tray(program.tray())?;
         screen.draw_dragged()?;
         // A layout may have sent messages, and a frame. What they change is still to be drawn.
@@ -618,7 +672,9 @@ pub fn run<A: App>(
         let is_done = !was_told && !screen.was_read() && !messages_left && !program.has_orders();
         if came == 0 && is_done && program.is_held() && !program.quitting() {
             let due = program.next_due().into_iter().chain(screen.typing.due(Instant::now()));
-            screen.display.wait(program.woken(), due.min())?;
+            let lines = program.lines().into_iter();
+            let lines = lines.chain(screen.served.values().filter_map(Served::line));
+            screen.display.wait(program.woken(), &lines.collect::<Vec<_>>(), due.min())?;
         }
     }
 }
@@ -706,4 +762,156 @@ fn take_events<A: App>(
         }
     }
     Ok(EVENTS_PER_FRAME)
+}
+
+/// Hears one question of each host, and does what it is about. The answer is given once all is drawn.
+fn hear_hosts<A: App>(
+    screen: &mut Screen,
+    app: &mut A,
+    program: &mut Program<A::Message>,
+) -> Result<(), RunError> {
+    for number in screen.served.keys().copied().collect::<Vec<_>>() {
+        if program.quitting() {
+            return Ok(());
+        }
+        let Some(served) = screen.served.get_mut(&number) else { continue };
+        let (work, window) = (served.hear(number), served.window);
+        match work {
+            Work::Nothing => {}
+            Work::Show(asked) => program.view_asked(app, asked)?,
+            Work::Input(input) => {
+                let Some(id) = window else { continue };
+                let used = hear_input(app, program, id, input)?;
+                if let Some(served) = screen.served.get_mut(&number) {
+                    served.used = used;
+                }
+            }
+            Work::Close | Work::Lost => {
+                let Some(served) = screen.served.remove(&number) else { continue };
+                program.host_gone(number);
+                let Some(id) = window else { continue };
+                if matches!(work, Work::Lost) && served.is_unsaved {
+                    // Nothing of it may be lost: it is a window of our own from now on.
+                    if let Some(ui) = program.window(id) {
+                        ui.is_served = false;
+                        let opening = Opening {
+                            title: served.title().to_owned(),
+                            size: served.size(),
+                            min_size: ui.natural_size(),
+                            resizable: true,
+                            parent: None,
+                            modal: false,
+                            popup: false,
+                            fits: true,
+                            host: None,
+                            moment: None,
+                            at_start: false,
+                        };
+                        ui.dismiss_menu();
+                        ui.end_presses();
+                        ui.expose(Rect::of(served.size()));
+                        screen.open(id, opening)?;
+                    }
+                } else {
+                    program.close(id);
+                    program.settle(app, None)?;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Gives a window what a host says of the user. False if it had no use for a key or a button at the side of the mouse.
+fn hear_input<A: App>(
+    app: &mut A,
+    program: &mut Program<A::Message>,
+    id: WindowId,
+    input: Input,
+) -> Result<bool, RunError> {
+    let now = Some(Moment::JUST_NOW);
+    let point = |place: Place| Point::new(place.x, place.y);
+    let (popup, question) = match input {
+        Input::Question(question) => (None, question),
+        Input::Popup(popup, question) => (Some(popup), question),
+    };
+    if let Some(ui) = program.window(id) {
+        ui.was_unused = false;
+    }
+    let mut events = Vec::new();
+    match question {
+        Question::Key { key, held, repeats } => {
+            events.push(Event::KeyDown(None));
+            events.extend(repeats.then_some(Event::KeyRepeats));
+            events.push(Event::Key(key_from(key), held_from(held)));
+        }
+        Question::Press { place, button, held, time, .. } => {
+            events.push(Event::Pressed(point(place), button_from(button), held_from(held), time));
+        }
+        Question::Release { place, button, .. } => {
+            events.push(Event::Released(point(place), button_from(button)));
+        }
+        Question::Move { place, .. } => events.push(Event::PointerMoved(point(place))),
+        Question::Leave { .. } => events.push(Event::PointerLeft),
+        Question::Wheel { place, across, down, held, fingers, .. } => {
+            let (at, held) = (point(place), held_from(held));
+            events.push(Event::Fingers(fingers));
+            events.extend((down != 0).then_some(Event::Wheel(at, down, held)));
+            events.extend((across != 0).then_some(Event::WheelAside(at, across, held)));
+        }
+        Question::Focus { has_keyboard, is_window_active } => {
+            events.push(Event::Active(has_keyboard && is_window_active));
+        }
+        Question::Cancel {} => {
+            if let Some(ui) = program.window(id) {
+                ui.end_presses();
+            }
+        }
+        Question::Popup { width, height, .. } => {
+            if let Some((ui, popup)) = program.window(id).zip(popup) {
+                ui.popup_resized(popup, size_of(width, height));
+            }
+        }
+        Question::PopupGone { .. } => {
+            if let Some(ui) = program.window(id) {
+                ui.dismiss_menu();
+                ui.hide_tip();
+            }
+        }
+        // `Served` has seen to these.
+        Question::Hello { .. }
+        | Question::Open { .. }
+        | Question::Room { .. }
+        | Question::Seen { .. }
+        | Question::Speak {}
+        | Question::Opened { .. }
+        | Question::Token { .. }
+        | Question::MayClose { .. }
+        | Question::GoOn {}
+        | Question::Close {}
+        | Question::Who { .. } => {}
+    }
+    for event in events {
+        match popup {
+            Some(popup) => program.popup_event(app, id, popup, event, now)?,
+            None => program.event(app, id, event, now)?,
+        }
+    }
+    program.settle(app, None)?;
+    Ok(!program.window(id).is_some_and(|ui| ui.was_unused))
+}
+
+/// Draws the windows that hosts show, and answers what they asked.
+fn answer_hosts<M: Clone + 'static>(screen: &mut Screen, program: &mut Program<M>) {
+    let count = |count: usize| u32::try_from(count).unwrap_or(u32::MAX);
+    let all = program.windows().len();
+    let unsaved = screen.served.values().filter(|served| served.is_unsaved).count();
+    for served in screen.served.values_mut() {
+        let others = (
+            count(all.saturating_sub(usize::from(served.window.is_some()))),
+            count(unsaved.saturating_sub(usize::from(served.is_unsaved))),
+        );
+        let ui = served.window.and_then(|id| program.window(id));
+        served.show(ui, others);
+    }
 }

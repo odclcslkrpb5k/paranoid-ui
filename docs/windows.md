@@ -37,6 +37,11 @@ closes and finds windows; each window's widgets are a `Ui`, as before.
   default button, unless the widget with the keyboard uses it. Escape does what closing does, in
   windows that have a parent.
 
+## In another program's window
+
+A window can be shown in that of another program, such as a file manager's: [embedding.md](embedding.md). To the application it is a window like any other. What only a window of its own can do, such as having all of the
+monitor, does nothing there.
+
 ## An icon in the tray
 
 ```rust,ignore

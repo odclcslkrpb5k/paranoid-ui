@@ -184,6 +184,7 @@ version = "0.1.0"
 dependencies = [
  "paranoid-dbus",
  "paranoid-ui-base",
+ "paranoid-ui-guest",
  "paranoid-ui-image",
  "paranoid-ui-text",
  "paranoid-ui-x11",
@@ -249,6 +250,7 @@ dependencies = [
  "paranoid-ui",
  "paranoid-ui-chase",
  "paranoid-ui-document",
+ "rustix",
  "x11rb",
 ]
 

@@ -1,0 +1,296 @@
+use paranoid_ui_base::Event;
+use paranoid_ui_guest::memory::Drawn;
+use paranoid_ui_guest::{Asked, Guest, Rectangle, Side, Spot};
+use paranoid_ui_text::TextSize;
+
+use super::*;
+use crate::fonts::{FontFiles, Fonts};
+use crate::widget::Button as PushButton;
+use std::os::fd::{AsFd as _, OwnedFd};
+
+const FILES: FontFiles<'_> = FontFiles {
+    regular: include_bytes!("../../../../fixtures/fonts/LiberationSans-Regular.ttf"),
+    bold: include_bytes!("../../../../fixtures/fonts/LiberationSans-Bold.ttf"),
+    italic: include_bytes!("../../../../fixtures/fonts/LiberationSans-Italic.ttf"),
+    bold_italic: include_bytes!("../../../../fixtures/fonts/LiberationSans-Bold.ttf"),
+};
+const HELD: Modifiers = Modifiers { shift: false, ctrl: false, alt: false, logo: false };
+const CTRL: Modifiers = Modifiers { ctrl: true, ..HELD };
+
+/// What a guest says, with what it hands over.
+type Saying = Vec<(Said, Option<OwnedFd>)>;
+
+/// A window of 100x100 with an embedded application over a button, and the other end of its line.
+struct Window {
+    ui: Ui<EmbedNews>,
+    embed: Id<Embed<EmbedNews>>,
+    button: Id<PushButton<EmbedNews>>,
+    guest: Guest,
+    /// The same end of the line, to say what an honest guest doesn't.
+    line: OwnedFd,
+}
+
+fn pixels(pixels: u32) -> Side {
+    Side::new(pixels).unwrap()
+}
+
+impl Window {
+    fn new() -> Self {
+        let mut ui = Ui::new(Fonts::from_files(FILES, TextSize::pixels(13)).unwrap()).unwrap();
+        ui.set_margin(0);
+        let root = ui.root();
+        let embed = ui.add_embed(root, Size::new(20, 20), |news| news).unwrap();
+        let button = ui.add(root, PushButton::new("Below", EmbedNews::CloseMe)).unwrap();
+        ui.focus(embed).unwrap();
+        ui.layout(Size::new(100, 100));
+        let (host, line) = Host::new(limits::PICTURES).unwrap();
+        ui.update_view(embed, |embed| {
+            embed.host = Some(host);
+            embed.file = Some(EmbedFile::new("/a/file", "text/plain"));
+            embed.ask_for_file();
+            Response::none()
+        })
+        .unwrap();
+        let again = line.try_clone().unwrap();
+        let mut window = Self { ui, embed, button, guest: Guest::new(line), line: again };
+        // Hello, the file, the keyboard.
+        let first = window.answer_all();
+        assert!(matches!(first[0], Question::Hello { .. }), "{first:?}");
+        assert!(first.iter().any(|q| matches!(q, Question::Open { spot: Spot::Anywhere, .. })));
+        window
+    }
+
+    /// Answers with this, and then with nothing until no more is asked. Gives all that was asked.
+    fn answer(&mut self, mut said: Saying, used: bool) -> Vec<Question> {
+        let mut all = Vec::new();
+        // The host asks no more often than the screen changes.
+        for _ in 0..30 {
+            self.ui.hear_embeds();
+            self.ui.advance(Duration::from_millis(20));
+            while let Asked::Question(question) = self.guest.hear() {
+                for (one, handed) in said.drain(..) {
+                    assert!(self.guest.say(&one, handed).is_ok());
+                }
+                self.guest.done(used);
+                all.push(question);
+                self.ui.hear_embeds();
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        self.ui.layout(Size::new(100, 100));
+        all
+    }
+
+    fn answer_all(&mut self) -> Vec<Question> {
+        self.answer(Vec::new(), true)
+    }
+
+    /// Says this of its own accord.
+    fn say(&mut self, said: Saying) -> Vec<Question> {
+        self.guest.knock();
+        self.answer(said, true)
+    }
+
+    fn key(&mut self, key: Key, held: Modifiers, used: bool) -> Vec<Question> {
+        self.ui.event(Event::KeyDown(None));
+        self.ui.event(Event::Key(key, held));
+        self.answer(Vec::new(), used)
+    }
+
+    fn click(&mut self, button: Button) -> Vec<Question> {
+        let at = Point::new(10, 10);
+        self.ui.event(Event::PointerMoved(at));
+        self.ui.event(Event::Pressed(at, button, HELD, 7));
+        self.ui.event(Event::Released(at, button));
+        self.answer_all()
+    }
+
+    fn colors(&mut self, at: [(i32, i32); 3]) -> [Option<Color>; 3] {
+        let mut canvas = Canvas::new(Size::new(100, 100)).unwrap();
+        self.ui.expose(Rect::of(canvas.size()));
+        self.ui.paint(&mut canvas);
+        at.map(|(x, y)| canvas.pixel(x, y))
+    }
+}
+
+/// A memory with a picture in one colour, as it is handed over.
+fn picture(width: u32, height: u32, color: [u8; 4]) -> Saying {
+    let count = usize::try_from(width.saturating_mul(height)).unwrap();
+    let bytes = color.repeat(count);
+    let drawn = Drawn::new(u64::try_from(bytes.len()).unwrap()).unwrap();
+    drawn.write(0, &bytes).unwrap();
+    let (width, height) = (pixels(width), pixels(height));
+    let changed = Rectangle { x: 0, y: 0, width: 1000, height: 1000 };
+    vec![
+        (Said::Memory { number: 1, bytes: drawn.bytes() }, Some(drawn.to_hand().unwrap())),
+        (Said::Picture { on: 0, memory: 1, width, height, changed }, None),
+    ]
+}
+
+fn popup(number: u32, on: u32, is_tip: bool) -> Saying {
+    let at = Rectangle { x: 5, y: 6, width: 7, height: 8 };
+    let (width, height) = (pixels(30), pixels(40));
+    vec![(Said::Popup { number, on, at, is_beside: false, is_tip, width, height }, None)]
+}
+
+const BLUE: [u8; 4] = [200, 10, 20, 0];
+
+#[test]
+fn a_picture_of_another_size_is_held_at_the_top_left_or_in_the_middle() {
+    let mut window = Window::new();
+    let blue = Some(Color::rgb(20, 10, 200));
+    let face = Some(window.ui.theme().face);
+    window.say(picture(10, 10, BLUE));
+    let places = [(0, 0), (9, 9), (10, 10)];
+    assert_eq!(window.colors(places), [blue, blue, face]);
+    let around = paranoid_ui_guest::Color { red: 1, green: 2, blue: 3, opacity: 255 };
+    window.say(vec![(Said::Around { is_centred: true, color: around }, None)]);
+    let color = Some(Color::rgb(1, 2, 3));
+    let room = window.ui.rect(window.embed).unwrap();
+    let middle = (room.w() / 2, room.h() / 2);
+    assert_eq!(window.colors([(0, 0), middle, (middle.0 + 6, middle.1)]), [color, blue, color]);
+}
+
+#[test]
+fn a_menu_needs_a_press_or_a_key_and_each_allows_one() {
+    let mut window = Window::new();
+    let gone = |asked: &[Question], number| asked.contains(&Question::PopupGone { number });
+    let asked = window.say(popup(1, 0, false));
+    assert!(gone(&asked, 1) && window.ui.popups().is_empty(), "nobody has done anything");
+    window.click(Button::Right);
+    let asked = window.say(popup(2, 0, false));
+    assert!(!gone(&asked, 2));
+    let plan = window.ui.popups()[0];
+    assert_eq!((plan.anchor, plan.size), (Rect::new(5, 6, 7, 8), Size::new(30, 40)));
+    // One that belongs to it needs nothing. A second menu does.
+    assert!(!gone(&window.say(popup(3, 2, false)), 3));
+    assert_eq!(window.ui.popups()[1].parent, Some(plan.id));
+    assert!(gone(&window.say(popup(4, 0, false)), 4));
+    assert!(window.ui.has_popup());
+    // A press beside them closes all, and does nothing else.
+    window.ui.event(Event::Pressed(Point::new(50, 50), Button::Left, HELD, 9));
+    let asked = window.answer_all();
+    assert!(gone(&asked, 2) && window.ui.popups().is_empty());
+    assert!(!asked.iter().any(|question| matches!(question, Question::Press { .. })));
+}
+
+#[test]
+fn a_tip_needs_the_pointer_and_goes_with_the_view() {
+    let mut window = Window::new();
+    let asked = window.say(popup(1, 0, true));
+    assert!(asked.contains(&Question::PopupGone { number: 1 }), "the pointer is elsewhere");
+    window.ui.event(Event::PointerMoved(Point::new(10, 10)));
+    window.answer_all();
+    window.say(popup(2, 0, true));
+    assert_eq!(window.ui.popups().len(), 1);
+    assert!(!window.ui.has_popup(), "it has neither mouse nor keyboard");
+    window.ui.set_visible(window.embed, false).unwrap();
+    let asked = window.answer_all();
+    assert!(asked.contains(&Question::Seen { is_seen: false }), "{asked:?}");
+    assert!(asked.contains(&Question::PopupGone { number: 2 }) && window.ui.popups().is_empty());
+}
+
+#[test]
+fn a_menu_is_used_by_mouse_and_keyboard() {
+    let mut window = Window::new();
+    window.click(Button::Right);
+    window.say(popup(1, 0, false));
+    let id = window.ui.popups()[0].id;
+    window.ui.popup_resized(id, Size::new(30, 35));
+    let asked = window.answer_all();
+    let size = Question::Popup { number: 1, width: pixels(30), height: pixels(35) };
+    assert!(asked.contains(&size), "{asked:?}");
+    window.ui.popup_event(id, Event::Pressed(Point::new(3, 4), Button::Left, HELD, 9));
+    window.ui.popup_event(id, Event::Key(Key::Down, HELD));
+    let asked = window.answer_all();
+    assert!(matches!(asked[..], [Question::Press { on: 1, time: 9, .. }, Question::Key { .. }]));
+}
+
+#[test]
+fn keys_of_the_host_are_never_heard_and_others_come_back_unused() {
+    let mut window = Window::new();
+    window.ui.on_key(|_, _| Some(EmbedNews::Stays));
+    for (key, held) in [
+        (Key::Char('w'), CTRL),
+        (Key::Char('T'), Modifiers { shift: true, ..CTRL }),
+        (Key::PageDown, CTRL),
+        (Key::Left, Modifiers { logo: true, ..HELD }),
+    ] {
+        assert_eq!(window.key(key, held, true), [], "{key:?}");
+        assert_eq!(window.ui.take_messages(), [EmbedNews::Stays]);
+    }
+    let shift = Modifiers { shift: true, ..CTRL };
+    for (key, held) in [(Key::Char('o'), CTRL), (Key::Char('L'), shift), (Key::Delete, HELD)] {
+        assert!(matches!(window.key(key, held, true)[..], [Question::Key { .. }]), "{key:?}");
+        assert_eq!(window.ui.take_messages(), []);
+        window.key(key, held, false);
+        // Not as a key of the window: it must not do something to a file there.
+        assert_eq!(window.ui.take_messages(), [EmbedNews::Unused(key, held)]);
+    }
+    // Tab that it has no use for leaves it, and what comes back later is nobody's.
+    window.key(Key::Tab, HELD, true);
+    assert_eq!(window.ui.focus, Some(window.embed.raw));
+    window.ui.event(Event::Key(Key::Delete, HELD));
+    window.ui.focus(window.button).unwrap();
+    window.answer(Vec::new(), false);
+    assert_eq!(window.ui.take_messages(), []);
+    window.ui.focus(window.embed).unwrap();
+    window.answer_all();
+    window.key(Key::Tab, HELD, false);
+    assert_eq!(window.ui.focus, Some(window.button.raw));
+}
+
+#[test]
+fn the_buttons_at_the_side_go_to_the_view_first() {
+    let mut window = Window::new();
+    window.ui.on_button(|_| Some(EmbedNews::BringForward));
+    let back = |window: &mut Window, used| {
+        window.ui.event(Event::Pressed(Point::new(10, 10), Button::Back, HELD, 7));
+        let asked = window.answer(Vec::new(), used);
+        assert!(asked.iter().any(|question| matches!(question, Question::Press { .. })));
+        window.ui.take_messages()
+    };
+    assert_eq!(back(&mut window, true), []);
+    assert_eq!(back(&mut window, false), [EmbedNews::BringForward]);
+}
+
+/// The user said something in the dialog of an earlier question, which the host has taken back since.
+#[test]
+fn an_answer_to_an_earlier_question_closes_nothing() {
+    let mut window = Window::new();
+    let ask = |window: &mut Window| {
+        window.ui.update_view(window.embed, Embed::may_close).unwrap();
+        let asked = window.answer_all();
+        let Some(Question::MayClose { ask }) = asked.last().cloned() else { panic!("{asked:?}") };
+        ask
+    };
+    let first = ask(&mut window);
+    window.ui.update_view(window.embed, Embed::go_on).unwrap();
+    let second = ask(&mut window);
+    window.say(vec![(Said::Ready { ask: first }, None)]);
+    assert_eq!(window.ui.take_messages(), []);
+    window.say(vec![(Said::Asking { ask: second }, None)]);
+    window.say(vec![(Said::Ready { ask: second }, None)]);
+    window.say(vec![(Said::Ready { ask: second }, None)]);
+    assert_eq!(window.ui.take_messages(), [EmbedNews::Asking, EmbedNews::Ready]);
+}
+
+#[test]
+fn a_guest_that_ends_or_lies_leaves_a_sentence() {
+    for is_lying in [false, true] {
+        let mut window = Window::new();
+        if is_lying {
+            // A message of a kind that there is not.
+            rustix::net::send(window.line.as_fd(), &[99], rustix::net::SendFlags::empty()).unwrap();
+            window.answer_all();
+        } else {
+            window.guest = Guest::new(std::fs::File::open("/dev/null").unwrap().into());
+            window.line = std::fs::File::open("/dev/null").unwrap().into();
+            window.answer_all();
+        }
+        let messages = window.ui.take_messages();
+        assert!(matches!(messages[..], [EmbedNews::Ended(_)]), "{messages:?}");
+        assert!(!window.ui.view(window.embed).unwrap().is_open());
+        assert!(window.ui.lines().is_empty());
+    }
+}

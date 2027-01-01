@@ -124,6 +124,21 @@ pub struct Popup {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Default)]
 pub struct WindowId(pub(crate) u32);
 
+impl WindowId {
+    /// Its name for other programs, in the form that desktop portals use.
+    #[must_use]
+    pub fn name(self) -> String {
+        format!("x11:{:x}", self.0)
+    }
+
+    /// The window of this name, which another program has. It may be gone, or never have been: only for what a window of ours is to be above.
+    #[must_use]
+    pub fn named(name: &str) -> Option<Self> {
+        let number = name.strip_prefix("x11:")?;
+        u32::from_str_radix(number, 16).ok().filter(|&number| number != 0).map(Self)
+    }
+}
+
 /// What arrives.
 #[derive(Debug)]
 pub enum Incoming {
@@ -1286,12 +1301,17 @@ impl Display {
         }
     }
 
-    /// Sleeps until the server sends something, `wake` can be read or `limit` has passed. Call it
+    /// Sleeps until the server sends something, `wake` or one of `lines` can be read, one of those that are marked can be written to, or `limit` has passed. Call it
     /// only once `next_incoming` has returned `None`.
     ///
     /// # Errors
     /// When the system refuses to wait.
-    pub fn wait(&self, wake: BorrowedFd<'_>, limit: Option<Duration>) -> Result<(), Error> {
+    pub fn wait(
+        &self,
+        wake: BorrowedFd<'_>,
+        lines: &[(BorrowedFd<'_>, bool)],
+        limit: Option<Duration>,
+    ) -> Result<(), Error> {
         self.connection.flush()?;
         let rests = self.windows.values().filter_map(|surface| surface.rests);
         let due = rests.chain(self.selections.deadline()).chain(self.drags.due());
@@ -1305,8 +1325,11 @@ impl Display {
             tv_nsec: limit.subsec_nanos().into(),
         });
         let server = self.connection.stream().as_fd();
-        let mut both = [PollFd::new(&server, PollFlags::IN), PollFd::new(&wake, PollFlags::IN)];
-        match poll(&mut both, limit.as_ref()) {
+        let mut all = vec![PollFd::new(&server, PollFlags::IN), PollFd::new(&wake, PollFlags::IN)];
+        all.extend(lines.iter().map(|(line, writes)| {
+            PollFd::new(line, if *writes { PollFlags::IN | PollFlags::OUT } else { PollFlags::IN })
+        }));
+        match poll(&mut all, limit.as_ref()) {
             Ok(_) | Err(Errno::INTR) => Ok(()),
             Err(why) => Err(Error::Wait(why.into())),
         }

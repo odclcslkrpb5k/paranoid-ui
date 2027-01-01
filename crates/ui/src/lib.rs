@@ -8,6 +8,7 @@ mod dialog;
 mod drag;
 mod drawings;
 mod editor;
+mod embed;
 mod entry;
 mod files;
 mod fonts;
@@ -28,6 +29,7 @@ mod remembered;
 mod rest;
 mod scrollbar;
 mod secret;
+mod served;
 mod shuttle;
 mod split;
 mod store;
@@ -56,6 +58,7 @@ pub use editor::{
     Edit, Editor, EditorPlace, EditorText, Edits, Find, FindBar, Finding, Indent, LineEnds,
     LineMark, LinePart, LinePoint, MOST_CARETS, NotInOrder, Selected, TextBlock, TextCopy, Version,
 };
+pub use embed::{Application, Embed, EmbedFile, EmbedNews};
 pub use files::{FileAnswer, FileDialog, FileEvent, FileRequest};
 pub use fonts::{FontChoice, FontFiles, Fonts, FontsError, GivenFont, Typefaces, Typesetter};
 pub use icons::{ButtonIcon, Icon};
@@ -68,6 +71,7 @@ pub use paranoid_ui_base::{
     Got, Hotkey, Image, Key, Modifiers, NoHotkey, Offer, Point, Pointer, Rect, Selection, Size,
     TEXT, Want,
 };
+pub use paranoid_ui_guest::take_line;
 pub use paranoid_ui_image::{
     Format as ImageFormat, ImageError, ImageFile, NoFonts, ReadImage, from_png,
 };
@@ -77,6 +81,7 @@ pub use path_bar::PathBar;
 pub use program::{
     App, Ended, KeepAlive, Moment, Opening, Order, Program, Proxy, Window, WindowId,
 };
+pub use served::{HostNews, ViewAsked};
 pub use shuttle::{Shuttle, Shuttling, Stills};
 pub use split::{Panes, Split};
 pub use subtitle_pictures::SubtitlePicture;

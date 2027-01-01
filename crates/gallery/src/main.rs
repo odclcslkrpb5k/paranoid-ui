@@ -12,10 +12,11 @@ use std::process::{Command, ExitCode};
 
 use paranoid_ui::{
     Accept, Action, App, Button, ChoiceQuery, Column, Dialog, DragEnd, Dropdown, Editor, Entry,
-    FileAnswer, FileDialog, FileEvent, FileRequest, Got, Grid, Icon, Id, Image, KeepAlive, Key,
-    Label, Launch, LaunchToken, List, ListRow, Menu, MenuItem, Offer, Options, Pager, Panel,
-    Program, Progress, Rect, Row, SheetEdit, Shuttle, Shuttling, Size, Split, Stills, TEXT, TabBar,
-    TabId, Toggle, Tray, Ui, UiError, Want, Window, WindowId, run,
+    FileAnswer, FileDialog, FileEvent, FileRequest, Got, Grid, HostNews, Icon, Id, Image,
+    KeepAlive, Key, Label, Launch, LaunchToken, List, ListRow, Menu, MenuItem, Offer, Options,
+    Pager, Panel, Program, Progress, Rect, Row, SheetEdit, Shuttle, Shuttling, Size, Split, Stills,
+    TEXT, TabBar, TabId, Toggle, Tray, Ui, UiError, ViewAsked, Want, Window, WindowId, run,
+    take_line,
 };
 
 use choices::{add_choices, answer};
@@ -78,6 +79,8 @@ enum Message {
     Want(ChoiceQuery),
     /// The tree wants what is below this row.
     Below(u64),
+    /// Another program wants a gallery in its window.
+    Show(ViewAsked),
     /// A button that only closes its window.
     Nothing,
 }
@@ -124,10 +127,22 @@ struct Gallery {
 }
 
 impl Gallery {
-    fn open(&mut self, program: &mut Program<Message>) -> Result<(), UiError> {
+    /// A window of its own, or one in that of the program that asked.
+    fn open(
+        &mut self,
+        program: &mut Program<Message>,
+        asked: Option<&ViewAsked>,
+    ) -> Result<(), UiError> {
         let window = Window::new("Gallery").size(Size::new(460, 0)).on_closed(Message::Closed);
+        let window = match asked {
+            Some(asked) => window.in_host(asked),
+            None => window,
+        };
         if let Some((id, handles)) = program.open(window, build)? {
             self.windows.insert(id, handles);
+            // For the tests: a file of this name is one with changes.
+            let is_unsaved = asked.is_some_and(|asked| asked.path.ends_with("unsaved"));
+            program.tell_host(id, HostNews::Unsaved(is_unsaved));
         }
         Ok(())
     }
@@ -226,13 +241,13 @@ impl App for Gallery {
         } else if let Message::Files(event) = message {
             return self.chosen(program, event);
         } else if matches!(message, Message::NewWindow) {
-            return self.open(program);
+            return self.open(program, None);
+        } else if let Message::Show(asked) = &message {
+            return self.open(program, Some(asked));
         } else if matches!(message, Message::Renamed) {
             return self.renamed(program);
         }
-        let Some(id) = from else {
-            return Ok(());
-        };
+        let Some(id) = from else { return Ok(()) };
         let Some(&handles) = self.windows.get(&id) else {
             return Ok(());
         };
@@ -307,6 +322,7 @@ impl App for Gallery {
             | Message::Start(_)
             | Message::Files(_)
             | Message::NewWindow
+            | Message::Show(_)
             | Message::Renamed
             | Message::Closed
             | Message::Nothing => Ok(()),
@@ -610,9 +626,15 @@ fn sky(time: i64, size: Size) -> Image {
 }
 
 fn main() -> ExitCode {
+    // First of all, before there is a thread: what this program starts must not have it.
+    let line = take_line().ok().flatten();
     let start = |program: &mut Program<Message>| {
         let mut gallery = Gallery::default();
-        gallery.open(program)?;
+        if let Some(line) = line {
+            program.serve(line, Message::Show);
+            return Ok(gallery);
+        }
+        gallery.open(program, None)?;
         if std::env::args().any(|arg| arg == "--tray") {
             // The icon is there without a window too.
             gallery.keep = Some(program.keep_alive());

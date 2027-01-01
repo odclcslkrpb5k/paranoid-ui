@@ -5,8 +5,9 @@
 use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
 use std::io::{ErrorKind, Read, Write};
-use std::os::fd::{AsFd, BorrowedFd};
+use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::os::unix::net::UnixStream;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -19,6 +20,7 @@ use crate::drag::{Drag, DragPlan, Source, Wanted};
 use crate::fonts::{Fonts, SharedFonts, Typefaces};
 use crate::launch::{Launch, LaunchToken};
 use crate::menu::PopupId;
+use crate::served::{HostNews, ViewAsked};
 use crate::theme::Theme;
 use crate::tray::{Hung, Tray, TrayPlan};
 use crate::tree::UiError;
@@ -108,6 +110,7 @@ pub struct Window<M> {
     on_focused: Option<M>,
     on_no_hold: Option<M>,
     moment: Option<Moment>,
+    host: Option<u64>,
 }
 
 impl<M> Window<M> {
@@ -126,6 +129,7 @@ impl<M> Window<M> {
             on_focused: None,
             on_no_hold: None,
             moment: None,
+            host: None,
         }
     }
 
@@ -186,6 +190,14 @@ impl<M> Window<M> {
         self
     }
 
+    /// Shows it in the window of the program that asked, and not as one of its own. It has no frame, and no size that it could choose. What only a window
+    /// of its own can do, such as having all of the monitor, does nothing there. If that program is gone, `open` returns `None`.
+    #[must_use]
+    pub const fn in_host(mut self, asked: &ViewAsked) -> Self {
+        self.host = Some(asked.number);
+        self
+    }
+
     /// The message when the user asks to close it. Without one, it closes.
     #[must_use]
     pub fn on_close(mut self, message: M) -> Self {
@@ -241,6 +253,12 @@ pub enum Order {
     Clipboard(WindowId, ClipboardAsk),
     /// Drag something out of a window, under this number.
     Drag(WindowId, u64, DragPlan),
+    /// Listen to a host on this line, under this number.
+    Serve(u64, OwnedFd),
+    /// The file that was asked for there is shown elsewhere, or for this reason not at all.
+    Refuse(u64, Option<String>),
+    /// Tell this to the program that the window is shown in, if it is in one.
+    Tell(WindowId, HostNews),
     /// Answer a request for data of a drag.
     Give(u64, Option<Vec<u8>>),
     /// Show an icon in the panel's tray in place of any before, or take it away.
@@ -268,6 +286,8 @@ pub struct Opening {
     pub popup: bool,
     /// It is to be made smaller, in its shape, if there is no room for it.
     pub fits: bool,
+    /// It is shown in the window of the host with this number, and is none of the window system's.
+    pub host: Option<u64>,
     /// What the user did that it answers.
     pub moment: Option<Moment>,
     /// It is one of the first windows of a program just started: those that it opens at once, or else the first, within a
@@ -408,6 +428,9 @@ struct Entry<M> {
 /// Keeps the program running until the token is there.
 type OnToken<M> = (KeepAlive, Box<dyn FnOnce(LaunchToken) -> M>);
 
+/// The same for as long as a host is there, and what is made of its question.
+type OnAsked<M> = (KeepAlive, Rc<dyn Fn(ViewAsked) -> M>);
+
 /// The windows of a program, and what it has of its own. `update` is given it.
 pub struct Program<M> {
     /// Oldest first.
@@ -428,6 +451,9 @@ pub struct Program<M> {
     /// Who waits for a token, and why.
     launches: BTreeMap<u64, OnToken<M>>,
     last_launch: u64,
+    /// The hosts that are listened to.
+    served: BTreeMap<u64, OnAsked<M>>,
+    last_served: u64,
     answers: Answers,
     answered: Receiver<Answer>,
     /// Messages of no widget: of windows that have closed or got the keyboard, of drags and of launches.
@@ -481,8 +507,13 @@ impl<M: Clone + 'static> Program<M> {
             on_focused,
             on_no_hold,
             moment,
+            host,
         } = window;
-        let bond = bond.filter(|_| !popup);
+        if host.is_some_and(|host| !self.served.contains_key(&host)) {
+            // The host has gone meanwhile.
+            return Ok(None);
+        }
+        let bond = bond.filter(|_| !popup && host.is_none());
         let bond = match bond {
             Some((parent, Bond::Follows)) if !self.is_open(parent) => return Ok(None),
             Some((parent, Bond::Belongs)) if !self.is_open(parent) => None,
@@ -496,6 +527,7 @@ impl<M: Clone + 'static> Program<M> {
         ui.is_popup = popup;
         ui.on_no_hold = on_no_hold;
         ui.habits = self.habits;
+        ui.is_served = host.is_some();
         let made = build(&mut ui)?;
         let min_size = ui.natural_size();
         // It would lie over this one, and keep the keyboard from it.
@@ -519,6 +551,7 @@ impl<M: Clone + 'static> Program<M> {
             modal,
             popup,
             fits,
+            host,
             moment,
             at_start,
         };
@@ -526,6 +559,38 @@ impl<M: Clone + 'static> Program<M> {
         self.windows.push(Entry { id, ui, bond, modal, on_closed, on_focused });
         self.used.push(id);
         Ok(Some((id, made)))
+    }
+
+    /// Listens to another program that shows windows of this one in its own (docs/embedding.md). `line` is what `take_line` gave, here or in a process
+    /// that handed it on. Each file that it wants to see comes as a message, which has no window as its source. The program runs at least as long
+    /// as the host does.
+    pub fn serve(&mut self, line: OwnedFd, message: impl Fn(ViewAsked) -> M + 'static) {
+        self.last_served = self.last_served.saturating_add(1);
+        self.served.insert(self.last_served, (KeepAlive::new(&self.held), Rc::new(message)));
+        self.orders.push(Order::Serve(self.last_served, line));
+    }
+
+    /// Answers a host that the file cannot be shown, and why.
+    pub fn refuse(&mut self, asked: &ViewAsked, why: impl Into<String>) {
+        self.orders.push(Order::Refuse(asked.number, Some(why.into())));
+    }
+
+    /// Answers a host that the file is open already, and was brought forward there. Raise that window yourself, after `asked_by`.
+    pub fn shown_elsewhere(&mut self, asked: &ViewAsked) {
+        self.orders.push(Order::Refuse(asked.number, None));
+    }
+
+    /// Tells the program that a window is shown in what it should know. For a window of its own this does nothing.
+    pub fn tell_host(&mut self, id: WindowId, news: HostNews) {
+        if self.window(id).is_some_and(|ui| ui.is_served) {
+            self.orders.push(Order::Tell(id, news));
+        }
+    }
+
+    /// Whether a window is shown in another program's.
+    #[must_use]
+    pub fn is_in_host(&self, id: WindowId) -> bool {
+        self.windows.iter().any(|entry| entry.id == id && entry.ui.is_served)
     }
 
     /// Shows an icon in the panel's tray, or changes or takes away the one there is. Its messages have
@@ -785,6 +850,8 @@ impl<M: Clone + 'static> Program<M> {
             last_drag: 0,
             launches: BTreeMap::new(),
             last_launch: 0,
+            served: BTreeMap::new(),
+            last_served: 0,
             answers,
             answered,
             closed: VecDeque::new(),
@@ -985,6 +1052,37 @@ impl<M: Clone + 'static> Program<M> {
     /// What keeps the menu and the tip of the icon in the tray.
     pub fn tray(&mut self) -> Option<&mut Ui<M>> {
         self.tray.as_mut().map(|tray| &mut tray.ui)
+    }
+
+    /// A host wants to see a file.
+    pub(crate) fn view_asked<A: App<Message = M>>(
+        &mut self,
+        app: &mut A,
+        asked: ViewAsked,
+    ) -> Result<(), UiError> {
+        if let Some((_, message)) = self.served.get(&asked.number) {
+            let message = message(asked);
+            self.closed.push_back((None, message));
+        }
+        self.settle(app, Some(Moment::JUST_NOW))
+    }
+
+    /// A host is gone.
+    pub(crate) fn host_gone(&mut self, number: u64) {
+        self.served.remove(&number);
+    }
+
+    /// The lines to applications in windows of this program, and which of them wait for room.
+    pub(crate) fn lines(&self) -> Vec<(BorrowedFd<'_>, bool)> {
+        self.windows.iter().flat_map(|entry| entry.ui.lines()).collect()
+    }
+
+    /// Hears what the applications in its windows say.
+    pub(crate) fn hear_embeds<A: App<Message = M>>(&mut self, app: &mut A) -> Result<(), UiError> {
+        for entry in &mut self.windows {
+            entry.ui.hear_embeds();
+        }
+        self.settle(app, None)
     }
 
     /// What became of a picture of a film in a window.

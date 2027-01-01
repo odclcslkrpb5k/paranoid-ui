@@ -1,0 +1,527 @@
+//! A window of ours in another program's (docs/embedding.md): the guest's side. Its widgets are a `Ui` like any other. Only where its pictures go,
+//! and where its input comes from, is another: a line in the place of the X server.
+
+use std::collections::VecDeque;
+use std::os::fd::{BorrowedFd, OwnedFd};
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+use paranoid_ui_base::{Canvas, Color, Pointer, Rect, Size};
+use paranoid_ui_guest::memory::Drawn;
+use paranoid_ui_guest::{
+    self as line, Asked, Bytes, Guest, NotSaid, Question, Rectangle, Said, Spot, Text,
+};
+
+use rustix::event::{PollFd, PollFlags, Timespec, poll};
+
+use crate::embed::{shape_of, side};
+use crate::menu::PopupId;
+use crate::program::WindowId;
+use crate::ui::{FrameNews, Ui};
+
+/// Memory is made in steps of so many bytes, so that a window that is being made larger doesn't need a new one each time.
+const STEP: u64 = 1 << 20;
+
+/// A host wants a file to be shown in its window. Answer with a window, `Window::in_host`, or with `Program::refuse` or `Program::shown_elsewhere`; now
+/// or later.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ViewAsked {
+    pub(crate) number: u64,
+    /// The program that asks, by its own word.
+    pub host: String,
+    pub path: PathBuf,
+    /// Its type, as the host sees it.
+    pub media: String,
+    /// A heading to begin at.
+    pub heading: Option<String>,
+    /// A line and a column to begin at. Both count from 1.
+    pub line: Option<(u32, u32)>,
+    /// Of the user's click, for `Program::asked_by`.
+    pub token: Option<String>,
+}
+
+/// What a window tells the program that it is shown in. For a window of its own all of this means nothing.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum HostNews {
+    /// For the host's status line.
+    Status(String),
+    /// How far a long work is. `of` is 0 when nobody knows, and both are 0 at its end.
+    Progress { done: u64, of: u64 },
+    /// Whether something would be lost. Say it at each change.
+    Unsaved(bool),
+    /// Another file is shown from now on: after "Save as", say.
+    File(PathBuf),
+    /// Pictures of another size than the room are held in the middle, and this is around them.
+    Around(Color),
+}
+
+/// What is drawn: the view, or a popup on it.
+#[derive(Debug, Default)]
+struct Surface {
+    /// None while nothing changes. What was drawn is in the memory.
+    canvas: Option<Canvas>,
+    /// All of it was drawn since it was made. Otherwise there is nothing in it beside what changed.
+    is_whole: bool,
+    /// Of what is in the memory.
+    size: Size,
+    memory: Option<(u32, Drawn)>,
+}
+
+#[derive(Debug)]
+struct Popup {
+    number: u32,
+    id: PopupId,
+    /// What the host had room for, once it has said so.
+    size: Option<Size>,
+    surface: Surface,
+}
+
+/// One line, and the window that is shown there.
+#[derive(Debug)]
+#[expect(clippy::struct_excessive_bools, reason = "independent facts, not one state")]
+pub(crate) struct Served {
+    guest: Guest,
+    pub(crate) window: Option<WindowId>,
+    /// The name of the host's window.
+    above: String,
+    host: String,
+    size: Size,
+    is_seen: bool,
+    view: Surface,
+    popups: Vec<Popup>,
+    last_popup: u32,
+    last_memory: u32,
+    to_say: VecDeque<(Said, Option<OwnedFd>)>,
+    title: String,
+    pointer: Pointer,
+    least: Size,
+    others: (u32, u32),
+    pub(crate) is_unsaved: bool,
+    /// The host has not read the last picture yet, as far as is known.
+    is_unread: bool,
+    /// There was a use for what the last question brought.
+    pub(crate) used: bool,
+}
+
+/// What a question is for.
+#[derive(Debug)]
+pub(crate) enum Work {
+    Nothing,
+    /// The application is to show this.
+    Show(ViewAsked),
+    /// This window gets it.
+    Input(Input),
+    /// It is closed by the host.
+    Close,
+    /// The host is gone without a word.
+    Lost,
+}
+
+#[derive(Debug)]
+pub(crate) enum Input {
+    Question(Question),
+    /// The popup of this number, as the window knows it.
+    Popup(PopupId, Question),
+}
+
+impl Served {
+    pub(crate) fn new(line: OwnedFd) -> Self {
+        Self {
+            guest: Guest::new(line),
+            window: None,
+            above: String::new(),
+            host: String::new(),
+            size: Size::default(),
+            is_seen: true,
+            view: Surface::default(),
+            popups: Vec::new(),
+            last_popup: 0,
+            last_memory: 0,
+            to_say: VecDeque::new(),
+            title: String::new(),
+            pointer: Pointer::Arrow,
+            least: Size::default(),
+            others: (0, 0),
+            is_unsaved: false,
+            is_unread: false,
+            used: true,
+        }
+    }
+
+    /// The name of the host's window, for dialogs.
+    pub(crate) fn above(&self) -> &str {
+        &self.above
+    }
+
+    pub(crate) fn title(&self) -> &str {
+        &self.title
+    }
+
+    pub(crate) const fn size(&self) -> Size {
+        self.size
+    }
+
+    /// The line to wait for, and whether something waits for room in it.
+    pub(crate) fn line(&self) -> Option<(BorrowedFd<'_>, bool)> {
+        Some((self.guest.socket().ok()?, self.guest.has_unsent()))
+    }
+
+    pub(crate) fn say(&mut self, said: Said) {
+        self.to_say.push_back((said, None));
+    }
+
+    pub(crate) fn tell(&mut self, news: HostNews) {
+        use std::os::unix::ffi::OsStrExt as _;
+        let said = match news {
+            HostNews::Status(status) => Said::Status { status: Text::cut(&status) },
+            HostNews::Progress { done, of } => Said::Progress { done, of },
+            HostNews::Unsaved(is_unsaved) => {
+                self.is_unsaved = is_unsaved;
+                Said::Unsaved { is_unsaved }
+            }
+            HostNews::File(path) => match Bytes::new(path.as_os_str().as_bytes()) {
+                Some(path) => Said::File { path },
+                None => return,
+            },
+            HostNews::Around(color) => {
+                let (red, green, blue) = color.parts();
+                let color = line::Color { red, green, blue, opacity: u8::MAX };
+                Said::Around { is_centred: true, color }
+            }
+        };
+        self.say(said);
+    }
+
+    /// The window is there, or will be.
+    pub(crate) fn open(&mut self, window: WindowId, title: String) {
+        self.window = Some(window);
+        self.say(Said::Here {});
+        self.say(Said::Title { title: Text::cut(&title) });
+        self.title = title;
+    }
+
+    /// The application has closed its window.
+    pub(crate) fn closed(&mut self) {
+        if self.window.take().is_some() {
+            self.say(Said::CloseMe {});
+        }
+        (self.view, self.popups) = (Surface::default(), Vec::new());
+    }
+
+    /// The program ends by its own will, and not by accident: the host is told, so that it doesn't say that the program has died. It has a moment to ask.
+    pub(crate) fn farewell(&mut self) {
+        /// Long for a program that answers, and short for the user.
+        const MOMENT: Duration = Duration::from_millis(200);
+        let begun = Instant::now();
+        self.guest.knock();
+        while !self.guest.is_asked() {
+            let Some(left) = MOMENT.checked_sub(begun.elapsed()) else { return };
+            let Ok(socket) = self.guest.socket() else { return };
+            let mut wait = [PollFd::new(&socket, PollFlags::IN)];
+            let left = Timespec { tv_sec: 0, tv_nsec: left.subsec_nanos().into() };
+            if poll(&mut wait, Some(&left)).is_err() || matches!(self.guest.hear(), Asked::End(_)) {
+                return;
+            }
+        }
+        if self.guest.say(&Said::CloseMe {}, None).is_ok() {
+            self.guest.done(true);
+        }
+    }
+
+    /// The next question, if the last one was answered.
+    pub(crate) fn hear(&mut self, number: u64) -> Work {
+        if self.guest.has_unsent() {
+            self.guest.flush();
+        }
+        if self.guest.is_asked() {
+            return Work::Nothing;
+        }
+        let question = match self.guest.hear() {
+            Asked::Nothing => return Work::Nothing,
+            Asked::End(_) => return Work::Lost,
+            Asked::Question(question) => question,
+        };
+        self.used = true;
+        match question {
+            Question::Hello { host, above, .. } => {
+                (self.host, self.above) = (host.as_str().to_owned(), above.as_str().to_owned());
+                Work::Nothing
+            }
+            Question::Open { path, media, spot, token, width, height } => {
+                self.size = crate::embed::size_of(width, height);
+                let (heading, line) = match spot {
+                    Spot::Anywhere => (None, None),
+                    Spot::Heading(heading) => (Some(heading.as_str().to_owned()), None),
+                    Spot::Line { line, column } => (None, Some((line, column))),
+                };
+                let token = Some(token.as_str().to_owned()).filter(|token| !token.is_empty());
+                let host = self.host.clone();
+                let (path, media) = (path_from(path.as_slice()), media.as_str().to_owned());
+                Work::Show(ViewAsked { number, host, path, media, heading, line, token })
+            }
+            Question::Room { width, height } => {
+                self.size = crate::embed::size_of(width, height);
+                Work::Nothing
+            }
+            Question::Seen { is_seen } => {
+                self.is_seen = is_seen;
+                if !is_seen {
+                    // A whole picture is some megabytes, and nobody looks at it.
+                    self.give_back();
+                }
+                Work::Nothing
+            }
+            Question::Who { number } => {
+                self.say(Said::Me { number });
+                Work::Nothing
+            }
+            Question::MayClose { ask } => {
+                // The application is not asked yet: what is unsaved stays open.
+                let stays = self.is_unsaved;
+                self.say(if stays { Said::Stays { ask } } else { Said::Ready { ask } });
+                Work::Nothing
+            }
+            Question::Close {} => Work::Close,
+            Question::Speak {}
+            | Question::GoOn {}
+            | Question::Opened { .. }
+            | Question::Token { .. } => Work::Nothing,
+            Question::Key { .. } | Question::Focus { .. } | Question::Cancel {} => {
+                Work::Input(Input::Question(question))
+            }
+            Question::Press { on, .. }
+            | Question::Release { on, .. }
+            | Question::Move { on, .. }
+            | Question::Leave { on }
+            | Question::Wheel { on, .. } => self.input(on, question),
+            Question::Popup { number, width, height } => {
+                let size = crate::embed::size_of(width, height);
+                if let Some(popup) = self.popups.iter_mut().find(|popup| popup.number == number) {
+                    popup.size = Some(size);
+                }
+                self.input(number, question)
+            }
+            Question::PopupGone { number } => {
+                let input = self.input(number, question);
+                // The host's end of the line has forgotten it, and so there is nothing to close.
+                self.forget_popups(|popup| popup.number >= number);
+                input
+            }
+        }
+    }
+
+    /// What happened on the view, or on a popup that is still there.
+    fn input(&self, on: u32, question: Question) -> Work {
+        if on == 0 {
+            return Work::Input(Input::Question(question));
+        }
+        let popup = self.popups.iter().find(|popup| popup.number == on);
+        popup.map_or(Work::Nothing, |popup| Work::Input(Input::Popup(popup.id, question)))
+    }
+
+    /// The view's memory, when nobody looks at it. All of it is drawn again afterwards.
+    fn give_back(&mut self) {
+        let old = std::mem::take(&mut self.view);
+        if let Some((number, _)) = old.memory {
+            self.say(Said::Forget { number });
+        }
+    }
+
+    fn forget_popups(&mut self, is_gone: impl Fn(&Popup) -> bool) {
+        let (gone, stay) = std::mem::take(&mut self.popups).into_iter().partition(is_gone);
+        self.popups = stay;
+        let gone: Vec<Popup> = gone;
+        let memories = gone.into_iter().filter_map(|popup| popup.surface.memory);
+        for (number, _) in memories.collect::<Vec<_>>() {
+            self.say(Said::Forget { number });
+        }
+    }
+
+    /// Answers the question that waits, with all that there is to say. If none does, and there is something, it knocks.
+    pub(crate) fn show<M: Clone + 'static>(&mut self, ui: Option<&mut Ui<M>>, others: (u32, u32)) {
+        if self.others != others {
+            self.others = others;
+            self.say(Said::Others { all: others.0, unsaved: others.1 });
+        }
+        if let Some(ui) = ui.filter(|_| self.size != Size::default()) {
+            // It asks the next question only once it has copied what was in the last answer.
+            if self.guest.is_asked() && std::mem::replace(&mut self.is_unread, false) {
+                ui.framed(FrameNews::Read { at: Instant::now() });
+            }
+            ui.layout(self.size);
+            self.look(ui);
+            // What is left from the last answer goes first: a memory must not be given back behind a picture.
+            let is_due =
+                self.guest.is_asked() && self.to_say.iter().all(|(said, _)| !is_heavy(said));
+            if is_due {
+                self.draw(ui);
+            } else if self.is_seen && !ui.damage(self.size).is_empty() {
+                self.guest.knock();
+            }
+        }
+        while self.guest.is_asked()
+            && let Some((said, handed)) = self.to_say.pop_front()
+        {
+            match self.guest.say(&said, handed) {
+                // What makes no sense any more is about a popup that the host has closed meanwhile.
+                Ok(()) | Err(NotSaid::NoSense) => {}
+                // No room is left in this answer. There is always some in the next.
+                Err(NotSaid::NotNow(handed)) => {
+                    self.to_say.push_front((said, handed));
+                    break;
+                }
+            }
+        }
+        if !self.to_say.is_empty() {
+            self.guest.knock();
+        }
+        self.guest.done(self.used);
+    }
+
+    /// What is not a picture.
+    fn look<M: Clone + 'static>(&mut self, ui: &mut Ui<M>) {
+        if let Some(title) = ui.take_title() {
+            self.say(Said::Title { title: Text::cut(&title) });
+            self.title = title;
+        }
+        // A view has no frame to be taken away, and the bell is the display's.
+        let _unused = (ui.take_fullscreen(), ui.take_bell());
+        let pointer = ui.pointer_shape();
+        if self.pointer != pointer {
+            self.pointer = pointer;
+            self.say(Said::Pointer { shape: shape_of(pointer) });
+        }
+        let least = ui.natural_size();
+        if self.least != least
+            && let Some((width, height)) = side(least.w()).zip(side(least.h()))
+        {
+            self.least = least;
+            self.say(Said::Least { width, height });
+        }
+        let plans = ui.popups();
+        let closed = |popup: &Popup| !plans.iter().any(|plan| plan.id == popup.id);
+        for number in self
+            .popups
+            .iter()
+            .filter(|popup| closed(popup))
+            .map(|popup| popup.number)
+            .collect::<Vec<_>>()
+        {
+            self.say(Said::ClosePopup { number });
+        }
+        self.forget_popups(closed);
+        for plan in plans {
+            if self.popups.iter().any(|popup| popup.id == plan.id) {
+                continue;
+            }
+            let on = plan.parent.and_then(|id| self.popups.iter().find(|popup| popup.id == id));
+            let on = on.map_or(0, |popup| popup.number);
+            let Some((width, height)) = side(plan.size.w()).zip(side(plan.size.h())) else {
+                continue;
+            };
+            self.last_popup = self.last_popup.saturating_add(1);
+            let number = self.last_popup;
+            let (is_beside, is_tip) = (plan.beside, plan.is_tip);
+            let at = rectangle(plan.anchor);
+            self.say(Said::Popup { number, on, at, is_beside, is_tip, width, height });
+            self.popups.push(Popup {
+                number,
+                id: plan.id,
+                size: None,
+                surface: Surface::default(),
+            });
+        }
+    }
+
+    /// Paints what changed, and hands it over.
+    fn draw<M: Clone + 'static>(&mut self, ui: &mut Ui<M>) {
+        let mut pictures = Vec::new();
+        let (last, to_say) = (&mut self.last_memory, &mut self.to_say);
+        if self.is_seen {
+            let size = self.size;
+            if self.view.size != size {
+                ui.expose(Rect::of(size));
+            }
+            let damage = ui.damage(size);
+            if damage.is_empty() {
+                // It rests, and a canvas is as large as the window.
+                self.view.canvas = None;
+            } else {
+                if self.view.canvas.is_none() {
+                    self.view.is_whole = damage == Rect::of(size);
+                }
+                if !self.view.is_whole {
+                    // Whole rows are copied.
+                    ui.expose(Rect::new(0, damage.y(), size.w(), damage.h()));
+                }
+                let begun = Instant::now();
+                pictures
+                    .extend(hand(&mut self.view, 0, size, last, to_say, |canvas| ui.paint(canvas)));
+                let at = Instant::now();
+                let spent = at.saturating_duration_since(begun);
+                ui.framed(FrameNews::Sent { at, spent });
+                self.is_unread = true;
+            }
+        }
+        for popup in &mut self.popups {
+            // Before the host has said how much room there is, nothing would fit.
+            let Some(size) = popup.size else { continue };
+            let paint = |canvas: &mut Canvas| ui.paint_popup(popup.id, canvas);
+            pictures.extend(hand(&mut popup.surface, popup.number, size, last, to_say, paint));
+        }
+        // Behind everything that is said of memories.
+        self.to_say.extend(pictures.into_iter().map(|said| (said, None)));
+    }
+}
+
+/// What has to be in the same answer as what it is about.
+const fn is_heavy(said: &Said) -> bool {
+    matches!(said, Said::Picture { .. } | Said::Memory { .. } | Said::Forget { .. })
+}
+
+/// Draws what changed, copies it into a memory that the host has, or gets now, and says which picture there is. None if nothing changed, or there is
+/// no memory to be had.
+fn hand(
+    surface: &mut Surface,
+    on: u32,
+    size: Size,
+    last: &mut u32,
+    to_say: &mut VecDeque<(Said, Option<OwnedFd>)>,
+    paint: impl FnOnce(&mut Canvas) -> Rect,
+) -> Option<Said> {
+    let (width, height) = side(size.w()).zip(side(size.h()))?;
+    let old = surface.canvas.take().filter(|canvas| canvas.size() == size);
+    let mut canvas = old.map_or_else(|| Canvas::new(size), Ok).ok()?;
+    let changed = paint(&mut canvas).intersect(Rect::of(size));
+    let canvas = surface.canvas.insert(canvas);
+    if changed.is_empty() {
+        return None;
+    }
+    let row = u64::from(width.pixels()).checked_mul(4)?;
+    let needed = row.checked_mul(height.pixels().into())?;
+    if surface.memory.as_ref().is_none_or(|memory| memory.1.bytes() < needed) {
+        let drawn = Drawn::new(needed.checked_next_multiple_of(STEP)?).ok()?;
+        let handed = drawn.to_hand().ok()?;
+        if let Some((number, _)) = surface.memory.take() {
+            to_say.push_back((Said::Forget { number }, None));
+        }
+        *last = last.saturating_add(1);
+        to_say.push_back((Said::Memory { number: *last, bytes: drawn.bytes() }, Some(handed)));
+        surface.memory = Some((*last, drawn));
+    }
+    let (number, drawn) = surface.memory.as_ref()?;
+    let rows = Rect::new(0, changed.y(), size.w(), changed.h());
+    let at = u64::try_from(changed.y()).ok()?.checked_mul(row)?;
+    drawn.write(at, canvas.rows(rows)).ok()?;
+    surface.size = size;
+    Some(Said::Picture { on, memory: *number, width, height, changed: rectangle(changed) })
+}
+
+const fn rectangle(rect: Rect) -> Rectangle {
+    Rectangle { x: rect.x(), y: rect.y(), width: rect.w(), height: rect.h() }
+}
+
+fn path_from(bytes: &[u8]) -> PathBuf {
+    use std::os::unix::ffi::OsStrExt as _;
+    PathBuf::from(std::ffi::OsStr::from_bytes(bytes))
+}

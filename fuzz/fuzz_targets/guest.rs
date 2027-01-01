@@ -47,7 +47,7 @@ fuzz_target!(|data: &[u8]| {
                 // A popup is on those that were opened before, and there are none here.
                 let has_popup = |said: &Said| matches!(said, Said::Popup { .. });
                 for said in answer.said.iter().filter(|said| !has_popup(said)) {
-                    assert!(guest.say(said, None));
+                    assert!(guest.say(said, None).is_ok());
                 }
                 guest.done(answer.used);
                 let Heard::Answer(same) = again.hear() else { panic!("it is refused") };

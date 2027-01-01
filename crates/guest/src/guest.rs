@@ -8,6 +8,7 @@ use rustix::net::SocketType;
 
 use crate::answer::{Said, Word};
 use crate::line::{Came, First, Line, Why, first, read_first};
+use crate::open::Open;
 use crate::question::Question;
 use crate::{aside, limits};
 
@@ -54,7 +55,17 @@ pub struct Guest {
     messages: usize,
     bytes: usize,
     handed: usize,
+    open: Open,
     over: Option<Why>,
+}
+
+/// Why something was not said.
+#[derive(Debug)]
+pub enum NotSaid {
+    /// Nobody asked, or there was no room for it in this answer. Knock, and say it then. This is what was to go with it.
+    NotNow(Option<OwnedFd>),
+    /// The host would end the view for it: a picture on a popup that has closed meanwhile, say. Leave it.
+    NoSense,
 }
 
 impl Guest {
@@ -71,6 +82,7 @@ impl Guest {
             messages: 0,
             bytes: 0,
             handed: 0,
+            open: Open::new(limits::PICTURES),
             over: None,
         }
     }
@@ -106,6 +118,10 @@ impl Guest {
                 return self.end(Why::Nonsense);
             }
             (self.messages, self.bytes, self.handed) = (0, 0, 0);
+            self.open.begin();
+            if let Question::PopupGone { number } = question {
+                self.open.close(number);
+            }
             return Asked::Question(question);
         }
     }
@@ -121,9 +137,11 @@ impl Guest {
         self.is_asked
     }
 
-    /// Says something to the question. `false` if nobody asked, or there was no room for it in this answer: knock, and say it then.
-    #[must_use]
-    pub fn say(&mut self, said: &Said, handed: Option<OwnedFd>) -> bool {
+    /// Says something to the question.
+    ///
+    /// # Errors
+    /// See [`NotSaid`]. The view goes on in any case.
+    pub fn say(&mut self, said: &Said, handed: Option<OwnedFd>) -> Result<(), NotSaid> {
         let bytes = said.to_bytes();
         let has = usize::from(handed.is_some());
         let all = (
@@ -134,14 +152,16 @@ impl Guest {
         // A message and two bytes are for the end.
         let has_room = all.0 < limits::MESSAGES
             && all.1 <= limits::ANSWER.saturating_sub(2)
-            && all.2 <= limits::HANDED
-            && bytes.len() <= limits::MESSAGE;
-        if !self.is_asked || !has_room || has != said.handed() {
-            return false;
+            && all.2 <= limits::HANDED;
+        if !self.is_asked || !has_room {
+            return Err(NotSaid::NotNow(handed));
+        }
+        if has != said.handed() || bytes.len() > limits::MESSAGE || !self.open.take(said) {
+            return Err(NotSaid::NoSense);
         }
         (self.messages, self.bytes, self.handed) = all;
         self.line.send(bytes, handed);
-        true
+        Ok(())
     }
 
     /// That was all. `used` says whether there was a use for the key, press or wheel; the host may do something with the others.

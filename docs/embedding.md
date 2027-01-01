@@ -1,6 +1,6 @@
 # Whole applications in another's window
 
-**2027-01-01, read by the sessions of Quoin, Foresheet and Mainsheet, and corrected. Built: the first of the steps below.** What was tried says so. It answers
+**2027-01-01, read by the sessions of Quoin, Foresheet and Mainsheet, and corrected. Built: the first two of the steps below.** What was tried says so. It answers
 [Quoin's proposal](https://github.com/odclcslkrpb5k/quoin/blob/main/docs/embedding.md) and what the five applications said to it. *Their names* mark their points.
 
 **Decided by the owner (2027-01-01):** what is embedded can do real work, so the read-only rule goes; the host implements no support code for what it shows; the toolkit is improved for
@@ -73,7 +73,8 @@ start reads recovery copies before anything else (*Foresheet*).
 | Everything else: copying, pasting, drags, long messages | those, and **can't be written** | Otherwise `ls` is copied, and `rm` is pasted ten minutes later (*Mainsheet*, tried) |
 
 - **The seals are asked for before anything else.** What has none is no memory: a socket can hold up `close` for seconds, and a file of some file systems for as long as its owner likes. So what is refused is closed on a thread, never on the one that draws.
-- **A limit for the whole view,** popups with it, and not for each picture alone. `Host` keeps count of all of it, and looks whether each picture is in a memory that is there and large enough (*Mainsheet*).
+- **A limit for the whole view,** popups with it, and not for each picture alone. `Host` keeps count of all of it, and looks whether each picture is in a memory that is there and large enough (*Mainsheet*). `Guest` keeps the same account, and leaves unsaid what makes no sense any more, such as a picture for a
+  menu that the host has closed meanwhile: a mistake costs a picture, and not the view.
 - **Whoever closes a memory last gives it back to the system,** which took 0.3 s for 3 GiB, and a guest can see to it that it is the host (*Mainsheet*, tried). So that is done aside too.
 
 ## Pictures
@@ -228,6 +229,35 @@ What is left is a program that has the X server record what others are sent, and
 
 **When a view starts:** only when the user opens a file, never for passing over one.
 
+## How it is used
+
+**An application that can be embedded** takes the line before all else, and answers what comes with a window. The rest of it stays as it is.
+
+```rust,ignore
+fn main() {
+    let line = take_line().ok().flatten();                       // Before there is a thread.
+    run(Options::new("viewer"), |program| {
+        match line {
+            Some(line) => program.serve(line, Message::Show),    // Message::Show(ViewAsked): which file, and where in it.
+            None => open_my_own_window(program)?,
+        }
+        ...
+    });
+}
+// And when that message comes, in the place of a window of one's own:
+program.open(Window::new(title).in_host(&asked), |ui| ...)?;     // Or program.refuse(&asked, "It is no text"), or program.shown_elsewhere(&asked).
+program.tell_host(id, HostNews::Unsaved(true));                  // At each change. For a window of its own this does nothing.
+```
+
+If the host is gone without a goodbye and something is unsaved, the same window, with the same `WindowId` and the same widgets, is one of the application's own. It has nothing to do for that.
+
+**A host** has a widget, and what it hears there is the list below.
+
+```rust,ignore
+let embed = ui.add_embed(root, Size::new(200, 100), Message::Embed)?;      // Message::Embed(EmbedNews)
+ui.show_in(embed, &Application::new("/usr/bin/viewer").argument("--embedded"), EmbedFile::new(path, "text/plain"))?;
+```
+
 ## What becomes of version 1
 
 **The forme is no longer something a host looks for,** but what an application uses for its own dangerous page. Galley embedded in Quoin is all of Galley, which shows its page in a forme, in a view as in a window of its own. Quoin has no links to judge and no files beside
@@ -253,12 +283,14 @@ The list that this is judged by (*Quoin*): its tabs and their titles; the status
 
 1. **The bytes and the line:** built (2027-01-01), `crates/guest`, without the toolkit: `Host` and `Guest`, the limits, taking the line, reading and sending, memory that is handed over, and which process a guest is. Fuzzed, and attacked by Mainsheet's session, whose findings are in.
    What belongs to the steps 3 and 4, such as copying, dragging and composing, has no messages yet. The numbers of messages are in `question.rs` and `answer.rs`; what both contracts are made of is in `crates/bytes`.
-2. **The guest's side in `Program`, and a widget for the host:** pictures, mouse, keys, menus, tips, dialogs, what it tells. A view is a `WindowId` like any other, and `Ui` says what it can't do there. Tried with our own gallery in a small host.
+2. **The guest's side in `Program`, and a widget for the host:** built (2027-01-01): pictures, mouse, keys, menus, tips, dialogs, what it tells, and what comes of it when either side ends or hangs. See "How it is used". A view is a `WindowId` like any other. Tried with our own gallery in a small host,
+   `crates/gallery/src/bin/embed.rs`: fourteen of the gallery's tests of its own window run in a view as well, and both look the same, pixel by pixel. A key takes 1.4 ms more there (medians of 200 in turns on a busy machine, not built for release: 1.7 and 3.1).
+   Not yet: with "May you close?" a guest answers by itself, by what it last said of `Unsaved`. Tokens are refused, and the clipboard is still the guest's own, by its own way to the X server.
 3. Clipboard, drags, input methods, closing, and all rows of "When something ends".
 4. The door and the ticket. The door is made from Foresheet's crate `instance`, which its user has given for all our applications (2027-01-01); Foresheet then uses ours.
 5. **Foresheet in a tab of Quoin,** by their sessions. Then the first version is done, and not before.
 
-**Nobody builds on names of messages or functions before step 2 is pushed.**
+**What may change yet:** everything that the steps 3 and 4 touch. What step 2 has is there to be built on.
 
 **How it is judged** (*Quoin, Capstan, Foresheet*)
 

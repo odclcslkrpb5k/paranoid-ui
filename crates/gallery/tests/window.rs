@@ -11,6 +11,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
+use rustix::process::{Pid, Signal, kill_process};
 use x11rb::connection::Connection;
 use x11rb::protocol::xfixes::ConnectionExt as _;
 use x11rb::protocol::xproto::{
@@ -33,6 +34,8 @@ const RULES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/Compose
 
 const FACE: [u8; 3] = [0xa8, 0xb2, 0xc6];
 const AMBER: [u8; 3] = [0x00, 0xcb, 0xfe];
+/// Of what stays down.
+const SLATE: [u8; 3] = [0x82, 0x6f, 0x68];
 
 /// A folder for what the gallery remembers, removed at its end.
 struct Cache(PathBuf);
@@ -83,6 +86,9 @@ fn server(extra: &[&str]) -> (Child, String) {
     (server, display)
 }
 
+/// Set while the tests are run with an embedded gallery.
+const EMBEDDED: &str = "PARANOID_UI_EMBEDDED";
+
 struct Screen {
     /// Its own, so that no test leaves anything with whoever runs it.
     cache: Cache,
@@ -126,11 +132,25 @@ impl Screen {
     }
 
     fn start_with(extra: &[&str], variables: &[(&str, &OsStr)]) -> Self {
+        let file = std::env::var_os(EMBEDDED).is_some().then_some(FONTS);
+        Self::start_as(extra, variables, file)
+    }
+
+    /// With a file, the gallery is in the window of another program that shows it.
+    fn start_as(extra: &[&str], variables: &[(&str, &OsStr)], file: Option<&str>) -> Self {
         let cache = Cache::new("own");
         let (server, display) = server(extra);
         let (x, screen) = wait_for("the server", || RustConnection::connect(Some(&display)).ok());
         let root = x.setup().roots[screen].root;
-        let gallery = Command::new(env!("CARGO_BIN_EXE_paranoid-ui-gallery"))
+        let gallery = env!("CARGO_BIN_EXE_paranoid-ui-gallery");
+        let mut command = if let Some(file) = file {
+            let mut command = Command::new(env!("CARGO_BIN_EXE_embed"));
+            command.args([file, gallery]);
+            command
+        } else {
+            Command::new(gallery)
+        };
+        let gallery = command
             .env("DISPLAY", &display)
             .env("FONTCONFIG_FILE", FONTS)
             .env("XCOMPOSEFILE", RULES)
@@ -150,7 +170,11 @@ impl Screen {
             children.into_iter().find(|&w| !title(&x, w).is_empty())
         });
         let screen = Self { cache, server, gallery, x, root, window };
-        wait_for("the first frame", || (screen.pixel(3, 3) == FACE).then_some(()));
+        // A host's window is there before its guest is, and grows once it knows how much room that needs. The button that stays down is far down.
+        wait_for("the first frame", || {
+            let is_there = title(&screen.x, window) == "Gallery" && screen.pixel(3, 3) == FACE;
+            (is_there && screen.pixel(400, 305) == SLATE).then_some(())
+        });
         // No window manager runs here to do it.
         screen.x.set_input_focus(InputFocus::PARENT, window, 0_u32).unwrap();
         screen.x.sync().unwrap();
@@ -342,6 +366,25 @@ fn popups(screen: &Screen) -> Vec<(u32, i16, i16, i16, i16)> {
     popups
 }
 
+/// The first popup, once it has the mouse. It is on the screen a moment before that, and a click in between would go elsewhere.
+#[expect(clippy::unwrap_used, reason = "a test helper: a panic is the failure")]
+fn open_menu(screen: &Screen) -> Option<(u32, i16, i16, i16, i16)> {
+    let popup = popups(screen).first().copied()?;
+    let (how, none) = (x11rb::protocol::xproto::GrabMode::ASYNC, 0_u32);
+    let nothing = EventMask::NO_EVENT;
+    // Nobody else is served meanwhile, or this might be what keeps the program from it.
+    screen.x.grab_server().unwrap();
+    let grab = screen.x.grab_pointer(false, screen.root, nothing, how, how, none, none, none);
+    let status = grab.unwrap().reply().unwrap().status;
+    let is_free = status == x11rb::protocol::xproto::GrabStatus::SUCCESS;
+    if is_free {
+        screen.x.ungrab_pointer(none).unwrap();
+    }
+    screen.x.ungrab_server().unwrap();
+    screen.x.sync().unwrap();
+    (!is_free).then_some(popup)
+}
+
 #[test]
 fn menus_open_in_windows_of_their_own_and_hold_the_mouse() {
     let mut screen = Screen::start(&[]);
@@ -351,7 +394,7 @@ fn menus_open_in_windows_of_their_own_and_hold_the_mouse() {
         screen.fake(5, 3, 0, 0);
     };
     right_click(80, 420);
-    let menu = wait_for("a menu", || popups(&screen).first().copied());
+    let menu = wait_for("a menu", || open_menu(&screen));
     assert_eq!((menu.1, menu.2), (81, 421));
     // "Sort By" is the sixth of thirteen items, after the first of two lines of 10 pixels; the menu's
     // edge is one more. How tall an item is depends on the font.
@@ -382,7 +425,7 @@ fn menus_open_in_windows_of_their_own_and_hold_the_mouse() {
     screen.x.ungrab_pointer(0_u32).unwrap();
     // The last item quits, by the keyboard.
     right_click(80, 420);
-    wait_for("a menu", || popups(&screen).first().copied());
+    wait_for("a menu", || open_menu(&screen));
     screen.key(0xff52);
     screen.key(0xff0d);
     assert!(screen.ended().success());
@@ -409,7 +452,7 @@ fn a_dialog_says_whose_it_is_and_closes_with_the_keyboard() {
     screen.fake(MOTION_NOTIFY_EVENT, 0, 80, 420);
     screen.fake(4, 3, 0, 0);
     screen.fake(5, 3, 0, 0);
-    wait_for("a menu", || popups(&screen).first().copied());
+    wait_for("a menu", || open_menu(&screen));
     // "a" is the first letter of "About...".
     screen.key(0x61);
     screen.key(0xff0d);
@@ -419,7 +462,8 @@ fn a_dialog_says_whose_it_is_and_closes_with_the_keyboard() {
     assert_ne!(numbers(&screen.x, dialog, "_NET_WM_USER_TIME"), [0], "the user asked for it");
     let first = numbers(&screen.x, screen.window, "_NET_WM_USER_TIME");
     assert_ne!(first, [0], "nor may the first window be kept from the keyboard");
-    assert_eq!(numbers(&screen.x, dialog, "_NET_WM_PID"), [screen.gallery.id()]);
+    let is_ours = numbers(&screen.x, dialog, "_NET_WM_PID") == [screen.gallery.id()];
+    assert_eq!(is_ours, std::env::var_os(EMBEDDED).is_none(), "it is the gallery's own");
     let hints = numbers(&screen.x, dialog, "WM_NORMAL_HINTS");
     assert_eq!(hints.get(5..7), hints.get(7..9), "one size: {hints:?}");
     let size = screen.x.get_geometry(dialog).unwrap().reply().unwrap();
@@ -566,7 +610,7 @@ fn every_right_click_brings_a_menu() {
         screen.fake(MOTION_NOTIFY_EVENT, 0, 80 + click, 420);
         screen.fake(4, 3, 0, 0);
         screen.fake(5, 3, 0, 0);
-        wait_for("a menu", || popups(&screen).first().copied());
+        wait_for("a menu", || open_menu(&screen));
         screen.fake(MOTION_NOTIFY_EVENT, 0, 690, 590);
         screen.fake(4, 1, 0, 0);
         screen.fake(5, 1, 0, 0);
@@ -581,18 +625,24 @@ fn a_menu_stays_on_the_screen() {
     screen.x.configure_window(screen.window, &change).unwrap();
     screen.fake(MOTION_NOTIFY_EVENT, 0, 690, 700);
     screen.fake(4, 3, 0, 0);
-    let (_, x, y, w, h) = wait_for("a menu", || popups(&screen).first().copied());
+    let (_, x, y, w, h) = wait_for("a menu", || open_menu(&screen));
     assert!(x + w <= 700 && y + h <= 700, "{x} {y} {w} {h}");
 }
 
-#[test]
-fn the_window_managers_close_ends_the_program() {
-    let mut screen = Screen::start(&[]);
+/// As the button of a window manager does.
+#[expect(clippy::unwrap_used, reason = "a test helper: a panic is the failure")]
+fn close(screen: &Screen) {
     let atom = |name: &[u8]| screen.x.intern_atom(false, name).unwrap().reply().unwrap().atom;
     let data = [atom(b"WM_DELETE_WINDOW"), 0, 0, 0, 0];
     let message = ClientMessageEvent::new(32, screen.window, atom(b"WM_PROTOCOLS"), data);
     screen.x.send_event(false, screen.window, EventMask::NO_EVENT, message).unwrap();
     screen.x.sync().unwrap();
+}
+
+#[test]
+fn the_window_managers_close_ends_the_program() {
+    let mut screen = Screen::start(&[]);
+    close(&screen);
     assert!(screen.ended().success());
 }
 
@@ -637,7 +687,7 @@ fn a_popup_window_is_typed_in_and_closes_at_a_press_elsewhere() {
     screen.fake(MOTION_NOTIFY_EVENT, 0, 80, 420);
     screen.fake(4, 3, 0, 0);
     screen.fake(5, 3, 0, 0);
-    let menu = wait_for("a menu", || popups(&screen).first().copied());
+    let menu = wait_for("a menu", || open_menu(&screen));
     for _ in 0..3 {
         screen.key(0xff52);
     }
@@ -922,4 +972,186 @@ fn a_film_is_refused_where_no_memory_is_shared() {
     let said = String::from_utf8(output.stdout).unwrap();
     assert!(output.status.success() && said.starts_with("0 shown, "), "{said}");
     assert!(!said.contains(" 0 refused"), "{said}");
+}
+
+/// What an application counts on in a window of its own, it can count on in another program's: the same tests, where all of the window is an
+/// embedded gallery.
+#[test]
+fn the_gallery_works_in_another_programs_window_too() {
+    let tests = [
+        "keys_reach_the_widget_with_the_keyboard",
+        "the_window_follows_a_resize_without_shared_memory_too",
+        "the_mouse_clicks_and_quit_ends_the_program",
+        "menus_open_in_windows_of_their_own_and_hold_the_mouse",
+        "a_dialog_says_whose_it_is_and_closes_with_the_keyboard",
+        "every_right_click_brings_a_menu",
+        "a_menu_stays_on_the_screen",
+        "the_window_managers_close_ends_the_program",
+        "a_lost_server_ends_the_program_with_a_reason",
+        "a_tip_shows_and_lets_the_pointer_through",
+        "a_window_grows_when_its_widgets_need_more_room",
+        "text_dragged_over_is_offered_and_the_mouse_shows_that_it_can_be",
+        "emoji_are_shown_in_colour",
+        "accents_and_old_layouts_are_typed",
+    ];
+    let mut command = Command::new(std::env::current_exe().unwrap());
+    let output =
+        command.arg("--exact").args(tests).arg("--test-threads=1").env(EMBEDDED, "1").output();
+    let output = output.unwrap();
+    let said = String::from_utf8_lossy(&output.stdout);
+    assert!(said.contains(&format!("{} passed", tests.len())), "{said}");
+}
+
+/// The gallery that a host has started.
+#[expect(clippy::unwrap_used, reason = "a test helper: a panic is the failure")]
+fn guest_of(host: u32) -> Pid {
+    let children = std::fs::read_to_string(format!("/proc/{host}/task/{host}/children")).unwrap();
+    let child = children.split_whitespace().next().unwrap().parse().unwrap();
+    Pid::from_raw(child).unwrap()
+}
+
+fn is_running(process: Pid) -> bool {
+    let stat = std::fs::read_to_string(format!("/proc/{}/stat", process.as_raw_nonzero()));
+    stat.is_ok_and(|stat| !stat.contains(") Z "))
+}
+
+#[test]
+fn a_host_lives_on_when_its_guest_dies() {
+    let mut screen = Screen::start_as(&[], &[], Some(FONTS));
+    kill_process(guest_of(screen.gallery.id()), Signal::KILL).unwrap();
+    wait_for("the host to say so", || {
+        (title(&screen.x, screen.window) == "It has ended").then_some(())
+    });
+    assert!(screen.gallery.try_wait().unwrap().is_none());
+    // It can still be closed.
+    close(&screen);
+    assert!(screen.ended().success());
+}
+
+#[test]
+fn what_is_unsaved_gets_a_window_of_its_own_when_the_host_dies() {
+    let mut screen = Screen::start_as(&[], &[], Some("unsaved"));
+    let guest = guest_of(screen.gallery.id());
+    screen.gallery.kill().unwrap();
+    screen.gallery.wait().unwrap();
+    screen.window = wait_for("its own window", || titled(&screen.x, screen.root, "Gallery").pop());
+    assert_ne!(numbers(&screen.x, screen.window, "_NET_WM_PID"), [screen.gallery.id()]);
+    wait_for("its picture", || (screen.pixel(400, 305) == SLATE).then_some(()));
+    // It goes on as if nothing had been.
+    screen.fake(MOTION_NOTIFY_EVENT, 0, 80, 420);
+    screen.fake(4, 3, 0, 0);
+    screen.fake(5, 3, 0, 0);
+    wait_for("a menu", || open_menu(&screen));
+    kill_process(guest, Signal::KILL).unwrap();
+}
+
+#[test]
+fn a_guest_with_nothing_unsaved_ends_with_its_host() {
+    let mut screen = Screen::start_as(&[], &[], Some(FONTS));
+    let guest = guest_of(screen.gallery.id());
+    screen.gallery.kill().unwrap();
+    screen.gallery.wait().unwrap();
+    wait_for("the guest to end", || (!is_running(guest)).then_some(()));
+    assert_eq!(titled(&screen.x, screen.root, "Gallery"), [0_u32; 0]);
+}
+
+#[test]
+fn a_view_with_something_unsaved_is_not_closed() {
+    let mut screen = Screen::start_as(&[], &[], Some("unsaved"));
+    close(&screen);
+    sleep(Duration::from_millis(300));
+    assert!(screen.gallery.try_wait().unwrap().is_none());
+    assert_eq!(title(&screen.x, screen.window), "Gallery");
+}
+
+/// The host says so, and goes on when the guest does. It ends nobody by itself.
+#[test]
+fn a_host_says_that_its_guest_hangs() {
+    let screen = Screen::start_as(&[], &[], Some(FONTS));
+    let guest = guest_of(screen.gallery.id());
+    kill_process(guest, Signal::STOP).unwrap();
+    screen.key(0xff09);
+    let says = |what: &str| (title(&screen.x, screen.window) == what).then_some(());
+    wait_for("the host to say so", || says("It does not answer"));
+    kill_process(guest, Signal::CONT).unwrap();
+    wait_for("the guest to go on", || says("Gallery"));
+}
+
+/// Each pixel, after what changes a part of the window, and after it has rested so long that it has given its canvas back.
+#[test]
+fn a_view_looks_as_a_window_of_its_own_does() {
+    type Step<'a> = (&'a str, &'a dyn Fn(&Screen));
+    let screens = [None, Some(FONTS)].map(|file| Screen::start_as(&[], &[], file));
+    let click = |screen: &Screen, x, y| {
+        screen.fake(MOTION_NOTIFY_EVENT, 0, x, y);
+        screen.fake(BUTTON_PRESS_EVENT, 1, 0, 0);
+        screen.fake(BUTTON_RELEASE_EVENT, 1, 0, 0);
+    };
+    let steps: [Step<'_>; 5] = [
+        ("at first", &|_| {}),
+        ("a tab", &|screen| click(screen, 230, 382)),
+        ("text in an entry", &|screen| {
+            click(screen, 200, 50);
+            screen.key(0x61);
+        }),
+        ("a check box", &|screen| click(screen, 32, 215)),
+        ("a row after a rest", &|screen| {
+            sleep(Duration::from_millis(1200));
+            click(screen, 40, 372);
+            click(screen, 60, 450);
+        }),
+    ];
+    for (what, step) in steps {
+        screens.iter().for_each(step);
+        // The fourth byte of each pixel means nothing, and is what it happens to be.
+        let colors = |screen: &Screen| -> Vec<[u8; 3]> {
+            screen.pixels().chunks(4).map(|pixel| [pixel[0], pixel[1], pixel[2]]).collect()
+        };
+        let is_same = || (colors(&screens[0]) == colors(&screens[1])).then_some(());
+        wait_for(what, is_same);
+        // What lay over the window has gone, and all of it is drawn again.
+        for screen in &screens {
+            screen.x.clear_area(true, screen.window, 0, 0, 0, 0).unwrap();
+            screen.x.sync().unwrap();
+        }
+        sleep(Duration::from_millis(50));
+        wait_for(what, is_same);
+    }
+}
+
+/// Not a test, but a measure: from a key until the screen has changed, in a window of the gallery's own and in a view.
+///
+///     cargo test --release -p paranoid-ui-gallery --test window -- --ignored --nocapture how_long_a_key_takes
+#[test]
+#[ignore = "a measure, which means something only on a machine that is at nothing else"]
+#[expect(clippy::print_stdout, reason = "that is what it is for")]
+fn how_long_a_key_takes() {
+    let screens = [None, Some(FONTS)].map(|file| Screen::start_as(&[], &[], file));
+    let mut took = [Vec::new(), Vec::new()];
+    for screen in &screens {
+        screen.fake(MOTION_NOTIFY_EVENT, 0, 200, 50);
+        screen.fake(BUTTON_PRESS_EVENT, 1, 0, 0);
+        screen.fake(BUTTON_RELEASE_EVENT, 1, 0, 0);
+        sleep(Duration::from_millis(300));
+    }
+    // In turns, so that what else the machine does counts for both.
+    for round in 0..200 {
+        for (screen, took) in screens.iter().zip(&mut took) {
+            let field = || {
+                let image =
+                    screen.x.get_image(ImageFormat::Z_PIXMAP, screen.window, 65, 40, 350, 24, !0);
+                image.unwrap().reply().unwrap().data
+            };
+            let before = field();
+            let begun = Instant::now();
+            screen.key(if round % 2 == 0 { 0x61 } else { 0xff08 });
+            while field() == before {}
+            took.push(begun.elapsed());
+            sleep(Duration::from_millis(5));
+        }
+    }
+    for (name, mut took) in ["its own window", "a view"].into_iter().zip(took) {
+        took.sort();
+        println!("{name}: median {:?}, 90 of 100 under {:?}", took[100], took[180]);
+    }
 }

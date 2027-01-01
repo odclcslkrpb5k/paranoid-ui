@@ -132,6 +132,8 @@ fn main() -> Result<(), RunError> {
 - **Drag and drop:** a view answers `Moved` with `Response::drag`, and takes drops with `drag_over`
   and `dropped`. Other widgets take them by `ui.accept_drops`. See
   [drag.md](../../docs/drag.md).
+- **In another program's window,** or with another program in yours: `Program::serve` and
+  `Ui::add_embed`. See [embedding.md](../../docs/embedding.md).
 - **The font** is the desktop's, and changes with it, unless `Options::font` names another.
 - **Themes** are values: `Options::theme` at the start, `Ui::set_theme` while running. The default,
   and the only official one, is `theme::CLASSIC`; `Theme`'s documentation shows how to derive one.

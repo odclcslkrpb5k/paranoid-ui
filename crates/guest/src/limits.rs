@@ -8,6 +8,8 @@ pub const MESSAGES: usize = 256;
 pub const ANSWER: usize = 1 << 20;
 /// Descriptors in one answer.
 pub const HANDED: usize = 16;
+/// Bytes of all pictures' memories together: two of the largest screen there is, 7680x4320, with room for menus.
+pub const PICTURES: u64 = 320 << 20;
 /// Pictures' memories that a guest has at one time, those of its menus too.
 pub const MEMORIES: usize = 24;
 /// Menus, lists and tips that are open at one time.
