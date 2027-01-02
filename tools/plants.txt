@@ -417,6 +417,7 @@ goes_to_a_host_that_is_gone|tests|FAIL .*a_guest_goes_to_another_line
 old_host_hears_new_words|tests|FAIL .*a_host_of_before_hears_only_what_it_knows
 old_guest_is_greeted_at_length|tests|FAIL .*a_guest_of_before_is_asked_only_what_it_knows
 released_message_is_changed|tests|FAIL .*nothing_that_was_released_is_changed
+old_question_brings_the_view_forward|tests|FAIL .*an_answer_to_an_earlier_question_closes_nothing
 popup_keys_go_astray|tests|FAIL .*a_popup_window_is_typed_in
 window_stays_too_small|tests|FAIL .*a_window_grows_when_its_widgets_need
 number_past_its_range|tests|FAIL .*(arrows_and_keys_step_a_number|no_typing_leads_out)

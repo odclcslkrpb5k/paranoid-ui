@@ -387,7 +387,7 @@ plant_popup_outlives_what_it_is_on() { sed -i 's/popup != number \&\& !gone.cont
 plant_guest_hears_a_wrong_end() { sed -i 's/Came::End => return self.end(Why::Closed),/Came::End => return Asked::End(Why::Nonsense),/' crates/guest/src/guest.rs; }
 plant_guest_menu_opens_unasked() { sed -i 's/self.is_focused \&\& std::mem::replace(\&mut self.has_acted, false)/self.is_focused || std::mem::replace(\&mut self.has_acted, false)/' crates/ui/src/embed/popups.rs; }
 plant_guest_tip_opens_anywhere() { sed -i 's/^            self.is_under_pointer$/            self.is_under_pointer || popup.on == 0/' crates/ui/src/embed/popups.rs; }
-plant_old_answer_closes_a_view() { sed -i 's/if self.closing != Closing::Asked(ask) =>/if Closing::Asked(ask) == Closing::No =>/' crates/ui/src/embed.rs; }
+plant_old_answer_closes_a_view() { sed -i 's/^        if self.closing != Closing::Asked(ask) {/        if Closing::Asked(ask) == Closing::No {/' crates/ui/src/embed.rs; }
 plant_guest_hears_keys_of_the_host() { sed -i "s/^            't' | 'w' | 'n' => true,/            't' | 'n' => true,/" crates/ui/src/embed.rs; }
 plant_unused_key_comes_back_elsewhere() { sed -i 's/Returned::Key(..) if self.focus != Some(raw) => {}/Returned::Key(..) if self.focus.is_none() => {}/' crates/ui/src/embed.rs; }
 plant_release_is_dropped_for_keys() { sed -i 's/if self.0.len() < MOST || !is_input(\&question) {/if self.0.len() < MOST || is_input(\&question) {/' crates/ui/src/embed/queue.rs; }
@@ -423,6 +423,7 @@ plant_goes_to_a_host_that_is_gone() { sed -i 's/    is_ours \&\& poll(&mut wait,
 plant_old_host_hears_new_words() { sed -i 's/!said.is_known_to(self.knows)/!said.is_known_to(self.knows.max(KNOWS))/' crates/guest/src/guest.rs; }
 plant_old_guest_is_greeted_at_length() { sed -i 's/self.line.send(first_to(knows), None);/self.line.send(first_to(knows.max(1)), None);/' crates/guest/src/host.rs; }
 plant_released_message_is_changed() { sed -i 's/10 Least { width: Side, height: Side, }/10 Least { height: Side, width: Side, }/' crates/guest/src/answer.rs; }
+plant_old_question_brings_the_view_forward() { sed -i 's/Said::Asking { ask } if self.closing != Closing::Asked(ask) =>/Said::Asking { ask } if Closing::Asked(ask) == Closing::No =>/' crates/ui/src/embed.rs; }
 plant_popup_keys_go_astray() { sed -i 's/let is_held = self.grab(id, Shared { mouse: true, keys: false })?;/let is_held = self.grab(id, Shared { mouse: true, keys: true })?;/' "$window"; }
 plant_window_stays_too_small() { sed -i 's/fixed.unwrap_or_else(|| now.max(min))/fixed.unwrap_or_else(|| now.max(now))/' "$window"; }
 plant_number_past_its_range() { sed -i 's/number.value = to.clamp(number.least, number.most);/number.value = to.clamp(number.least, number.most.max(9999));/' crates/ui/src/number.rs; }

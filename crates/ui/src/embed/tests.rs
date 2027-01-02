@@ -298,7 +298,7 @@ fn an_answer_to_an_earlier_question_closes_nothing() {
     let first = window.may_close();
     window.change(Embed::go_on);
     let second = window.may_close();
-    window.say(vec![(Said::Ready { ask: first }, None)]);
+    window.say(vec![(Said::Asking { ask: first }, None), (Said::Ready { ask: first }, None)]);
     assert_eq!(window.closing(), Closing::Asked(second));
     window.say(vec![(Said::Asking { ask: second }, None)]);
     window.say(vec![(Said::Ready { ask: second }, None)]);
