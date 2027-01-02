@@ -130,6 +130,7 @@ fn open(display: &mut Display) {
         parent: None,
         modal: false,
         popup: false,
+        at_pointer: false,
         asked: Asked::Start,
     };
     display.open(&options).unwrap();

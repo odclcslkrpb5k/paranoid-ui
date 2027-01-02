@@ -4,7 +4,7 @@
 use std::os::fd::{BorrowedFd, OwnedFd};
 use std::time::{Duration, Instant};
 
-use paranoid_ui_guest::{Door, Host, Question, Ticket, limits};
+use paranoid_ui_guest::{Door, Host, Question, Text, Ticket, limits};
 
 use super::{Application, COMING, Embed, EmbedFile, EmbedNews, HANGS, NEVER_CAME, PATIENCE};
 use crate::program::WindowId;
@@ -51,26 +51,63 @@ impl<M: 'static> Embed<M> {
     pub(crate) fn go_to(&mut self, line: OwnedFd) -> Response<M> {
         // One that was built before views could move stays too.
         let can_move = self.host.as_ref().is_some_and(Host::can_move);
-        if !self.has_come()
-            || !can_move
-            || self.is_closing()
-            || self.goes_to.is_some()
-            || self.is_leaving
-        {
+        if !can_move || !self.is_free() {
             return Response::none();
         }
+        self.goes_to = Some(line);
+        self.go(Question::MoveTo {})
+    }
+
+    /// It is there, and at nothing that keeps it here.
+    fn is_free(&self) -> bool {
+        self.has_come() && !self.is_closing() && !self.is_leaving
+    }
+
+    fn go(&mut self, question: Question) -> Response<M> {
         self.dismiss();
         // A button that is down there is let go without a click.
         self.input(Question::Cancel {}, None);
-        (self.goes_to, self.is_leaving) = (Some(line), true);
-        self.queue.push(Question::MoveTo {}, None);
+        self.is_leaving = true;
+        self.queue.push(question, None);
         self.pump(Response::none())
+    }
+
+    /// Whether it could become a window of its own now. If not, this is to be said.
+    fn may_go_home(&self) -> Result<(), Option<EmbedNews>> {
+        if self.goes_home || self.host.is_none() {
+            // It has been told already, or there is nothing.
+            return Err(None);
+        }
+        let is_too_old = self.has_come() && !self.host.as_ref().is_some_and(Host::can_go_home);
+        if is_too_old || !self.is_free() {
+            return Err(Some(EmbedNews::Stays { is_too_old }));
+        }
+        Ok(())
+    }
+
+    fn say_why(&self, stays: Option<EmbedNews>) -> Response<M> {
+        stays.map_or_else(Response::none, |stays| Response::none().message((self.tell)(stays)))
+    }
+
+    /// Has the application make a window of its own of this.
+    pub(crate) fn go_home(&mut self, token: &str) -> Response<M> {
+        if let Err(stays) = self.may_go_home() {
+            return self.say_why(stays);
+        }
+        self.goes_home = true;
+        self.go(Question::GoHome { token: Text::cut(token) })
     }
 
     /// It is at the other line, or has not gone.
     pub(super) fn has_moved(&mut self, has: bool, response: Response<M>) -> Response<M> {
-        if !std::mem::replace(&mut self.is_leaving, false) || !has {
+        let goes_home = std::mem::replace(&mut self.goes_home, false);
+        if !std::mem::replace(&mut self.is_leaving, false) {
             return response;
+        }
+        if !has {
+            // Otherwise the view where it was to go says so.
+            let stays = || (self.tell)(EmbedNews::Stays { is_too_old: false });
+            return if goes_home { response.message(stays()) } else { response };
         }
         self.picture = None;
         self.part().message((self.tell)(EmbedNews::Moved))
@@ -118,6 +155,17 @@ impl<M: Clone + 'static> Ui<M> {
             embed.last = None;
             embed.end(String::from("It is no longer there to be moved."), Response::none())
         })
+    }
+
+    /// Whether the application there can become a window of its own now. If not, a message says why.
+    pub(crate) fn may_go_home(&mut self, id: Id<Embed<M>>) -> Result<bool, UiError> {
+        let mut may = false;
+        self.update_view(id, |embed| {
+            let stays = embed.may_go_home();
+            may = stays.is_ok();
+            embed.say_why(stays.err().flatten())
+        })?;
+        Ok(may)
     }
 
     /// Makes a view ready for the application of another one. Gives the line for that.

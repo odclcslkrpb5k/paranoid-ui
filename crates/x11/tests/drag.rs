@@ -76,6 +76,7 @@ impl Side {
             parent: None,
             modal: false,
             popup: false,
+            at_pointer: false,
             asked: Asked::Start,
         });
         Self {

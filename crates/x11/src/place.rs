@@ -2,6 +2,9 @@
 
 use paranoid_ui_base::{Point, Rect, Size};
 
+/// For a window's frame: what the usual ones take, and some more.
+pub(crate) const FRAME: Size = Size::new(16, 48);
+
 /// Which side of its anchor a popup opens on, if there is room.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Side {
@@ -40,6 +43,16 @@ pub(crate) fn near(at: Point, size: Size, area: Rect) -> Rect {
     Rect::new(x, y, w, h)
 }
 
+/// The place for the frame of a window of `size` that the user has put at a point: that is in its title bar, near the left, as where one holds a tab.
+pub(crate) fn held_at(at: Point, size: Size, area: Rect) -> Rect {
+    /// From the corner of the frame.
+    const HOLD: Point = Point::new(60, 12);
+    let corner = Point::new(at.x.saturating_sub(HOLD.x), at.y.saturating_sub(HOLD.y));
+    let (w, h) = (size.w().saturating_add(FRAME.w()), size.h().saturating_add(FRAME.h()));
+    let place = near(corner, Size::new(w, h), area);
+    Rect::new(place.x(), place.y(), size.w(), size.h())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -50,6 +63,19 @@ mod tests {
         let placed = place(Rect::new(x, y, 50, 20), Size::new(200, 300), side, AREA);
         assert_eq!(placed.size(), Size::new(200, 300));
         (placed.x(), placed.y())
+    }
+
+    #[test]
+    fn a_window_is_put_with_its_title_bar_at_the_pointer_and_all_of_it_on_the_screen() {
+        let size = Size::new(400, 300);
+        let at = |x, y| {
+            let place = held_at(Point::new(x, y), size, AREA);
+            assert_eq!(place.size(), size);
+            (place.x(), place.y())
+        };
+        assert_eq!(at(300, 100), (240, 88));
+        assert_eq!(at(1090, 790), (684, 452));
+        assert_eq!(at(105, 2), (100, 0));
     }
 
     #[test]

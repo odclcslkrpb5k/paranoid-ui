@@ -75,6 +75,7 @@ impl Desk {
             parent: None,
             modal: false,
             popup: false,
+            at_pointer: false,
             asked: Asked::Nobody,
         };
         let id = self.display.open(&options).unwrap();

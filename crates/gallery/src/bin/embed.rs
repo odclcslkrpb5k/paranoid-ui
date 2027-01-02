@@ -19,6 +19,8 @@ enum Message {
     Move,
     /// Ctrl+Shift+T: it may go to another `embed`, which is told how by what this prints.
     Ticket,
+    /// Ctrl+Shift+W: it becomes a window of its own.
+    Home,
 }
 
 /// One window, with what it shows.
@@ -46,6 +48,7 @@ impl Host {
                 match letter.to_ascii_lowercase() {
                     'n' if held.ctrl && held.shift => Some(Message::Move),
                     't' if held.ctrl && held.shift => Some(Message::Ticket),
+                    'w' if held.ctrl && held.shift => Some(Message::Home),
                     _ => None,
                 }
             });
@@ -91,6 +94,11 @@ impl App for Host {
             }
             Message::Ticket => {
                 show(&program.embed_ticket(here.0, here.1).unwrap_or_default());
+                Ok(())
+            }
+            Message::Home => program.send_home(here.0, here.1),
+            Message::Embed(EmbedNews::Stays { is_too_old }) => {
+                ui.set_title(if is_too_old { "It is too old" } else { "It stays" });
                 Ok(())
             }
             Message::Embed(EmbedNews::Title(title)) => {

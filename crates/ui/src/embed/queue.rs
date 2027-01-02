@@ -39,6 +39,7 @@ const fn newest(question: &Question) -> Option<u8> {
         | Question::GoOn {}
         | Question::Close {}
         | Question::MoveTo {}
+        | Question::GoHome { .. }
         | Question::Who { .. } => None,
     }
 }

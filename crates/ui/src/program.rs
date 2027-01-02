@@ -28,7 +28,7 @@ use crate::menu::PopupId;
 use crate::served::{HostNews, ViewAsked};
 use crate::theme::Theme;
 use crate::tray::{Hung, Tray, TrayPlan};
-use crate::tree::{Id, UiError};
+use crate::tree::{Id, Raw, UiError};
 use crate::ui::{Habits, Ui};
 use crate::writing::{WriteSpot, Written};
 use paranoid_ui_x11::FilmNews;
@@ -197,7 +197,7 @@ impl<M> Window<M> {
         self
     }
 
-    /// The message each time that the window has become one of the program's own, as the host that showed it is gone. Give it then what only such a window has: a
+    /// The message each time that the window has become one of the program's own, as the host that showed it is gone, or the user has taken it out of there. Give it then what only such a window has: a
     /// bar of tabs, say. `Program::is_in_host` says how it is now.
     #[must_use]
     pub fn on_moved(mut self, message: M) -> Self {
@@ -311,6 +311,8 @@ pub struct Opening {
     /// minute. Unless it is, or answers something,
     /// it is not to take the keyboard.
     pub at_start: bool,
+    /// The user has put it where the pointer is, with its title bar there.
+    pub at_pointer: bool,
 }
 
 /// Whether a program that runs for so long was started just now, as its user sees it: they still wait for its first window.
@@ -497,6 +499,8 @@ pub struct Program<M> {
     /// Who waits for a token, and why.
     launches: BTreeMap<u64, OnToken<M>>,
     last_launch: u64,
+    /// The views that wait for a token to go home with.
+    homeward: BTreeMap<u64, (WindowId, Raw)>,
     /// The hosts that are listened to.
     served: BTreeMap<u64, OnAsked<M>>,
     last_served: u64,
@@ -608,6 +612,7 @@ impl<M: Clone + 'static> Program<M> {
             host,
             moment,
             at_start,
+            at_pointer: false,
         };
         self.orders.push(Order::Open(id, opening));
         let leave = Leave::No;
@@ -994,6 +999,7 @@ impl<M: Clone + 'static> Program<M> {
             last_drag: 0,
             launches: BTreeMap::new(),
             last_launch: 0,
+            homeward: BTreeMap::new(),
             served: BTreeMap::new(),
             last_served: 0,
             doors: Vec::new(),
@@ -1264,6 +1270,13 @@ impl<M: Clone + 'static> Program<M> {
             self.settle(app, None)?;
             return Ok(false);
         }
+        self.becomes_own(id);
+        self.event(app, id, Event::CloseRequested, None)?;
+        Ok(self.is_open(id))
+    }
+
+    /// A window that a host showed is one of this program's from now on.
+    fn becomes_own(&mut self, id: WindowId) {
         self.set_leave(id, Leave::No);
         if let Some(ui) = self.window(id) {
             ui.is_served = false;
@@ -1272,8 +1285,30 @@ impl<M: Clone + 'static> Program<M> {
         let entry = self.windows.iter().find(|entry| entry.id == id);
         let moved = entry.and_then(|entry| entry.on_moved.clone());
         self.closed.extend(moved.map(|message| (Some(id), message)));
-        self.event(app, id, Event::CloseRequested, None)?;
-        Ok(self.is_open(id))
+    }
+
+    /// The user has taken a window out of its host's. Nothing is closed, and so nobody is asked. Gives what the user did, by the host's token.
+    pub(crate) fn comes_home<A: App<Message = M>>(
+        &mut self,
+        app: &mut A,
+        id: WindowId,
+        token: &str,
+    ) -> Result<Option<Moment>, UiError> {
+        self.forget_asks(id);
+        self.becomes_own(id);
+        if !token.is_empty() {
+            self.asked_by(Some(token));
+        }
+        let moment = self.now;
+        // It has the keyboard only once it is there.
+        self.event(app, id, Event::Active(false), moment)?;
+        Ok(moment)
+    }
+
+    /// The windows that stay above this one.
+    pub(crate) fn dialogs_of(&self, id: WindowId) -> Vec<WindowId> {
+        let is_its = |entry: &&Entry<M>| entry.bond.is_some_and(|(parent, _)| parent == id);
+        self.windows.iter().filter(is_its).map(|entry| entry.id).collect()
     }
 
     /// A host has answered whether it has opened another file.
@@ -1336,6 +1371,25 @@ impl<M: Clone + 'static> Program<M> {
         let line = self.window(to.0).ok_or(UiError::Gone)?.expect_embed(to.1, shown)?;
         let ui = self.window(from.0).ok_or(UiError::Gone)?;
         line.map_or(Ok(()), |line| ui.update_view(from.1, |embed| embed.go_to(line)))
+    }
+
+    /// Makes a window of its own application's of a view: the user has taken its tab out of this program, and dropped it where no window takes it. All that it has
+    /// goes along, as with `move_embed`, and nobody is asked about what is unsaved, as nothing is closed. The window opens at the pointer, as large as the view
+    /// was, and in front if this answers something that the user did. It stays when this program ends.
+    ///
+    /// `EmbedNews::Moved` tells when it has gone, and `EmbedNews::Stays` that it has not, and why.
+    ///
+    /// # Errors
+    /// When the view was removed.
+    pub fn send_home(&mut self, id: WindowId, view: Id<Embed<M>>) -> Result<(), UiError> {
+        if self.window(id).ok_or(UiError::Gone)?.may_go_home(view)? {
+            let mut launch = Launch::new("");
+            launch.moment = self.now;
+            self.last_launch = self.last_launch.saturating_add(1);
+            self.homeward.insert(self.last_launch, (id, view.raw));
+            self.orders.push(Order::Launch(self.last_launch, launch));
+        }
+        Ok(())
     }
 
     /// A ticket for a view that was dropped on a window of another program, which takes it over with `Ui::take_embed`. `EmbedNews::Moved` tells when it has
@@ -1538,6 +1592,12 @@ impl<M: Clone + 'static> Program<M> {
         token: String,
     ) -> Result<(), UiError> {
         let token = LaunchToken::new(token, self.answers.clone());
+        if let Some((id, raw)) = self.homeward.remove(&number) {
+            if let Some(ui) = self.window(id).filter(|ui| ui.embed(raw).is_some()) {
+                ui.with_embed(raw, |embed, _| embed.go_home(token.as_str()));
+            }
+            return self.settle(app, None);
+        }
         let Some((keep, message)) = self.launches.remove(&number) else {
             return Ok(());
         };
@@ -1799,6 +1859,26 @@ mod tests {
         assert!(program.is_open(id) && program.leave(id) == Leave::Allowed);
         assert!(!program.host_ended(&mut app, id, true).unwrap());
         assert_eq!(app.1, [Message::Close, Message::Closed]);
+    }
+
+    /// Nothing is closed, and so its application is not asked, as it is when a host has gone.
+    #[test]
+    fn a_window_that_is_taken_out_of_a_hosts_is_one_of_its_own_without_a_question() {
+        for (token, moment) in [("a_TIME7", Some(Moment::new(7))), ("", None)] {
+            let (mut program, mut app, id) = hosted();
+            let dialog = Window::new("Dialog").follows(id);
+            let (dialog, ()) = program.open(dialog, |_| Ok(())).unwrap().unwrap();
+            program.event(&mut app, id, Event::Active(true), None).unwrap();
+            assert_eq!(program.comes_home(&mut app, id, token).unwrap(), moment);
+            assert_eq!(app.1, [Message::Moved]);
+            assert!(program.is_open(id) && !program.is_in_host(id));
+            assert_eq!((program.focused(), program.dialogs_of(id)), (None, vec![dialog]));
+            // From now on it closes as any other.
+            program.event(&mut app, id, Event::CloseRequested, None).unwrap();
+            assert_eq!(app.1, [Message::Moved, Message::Close]);
+            program.allow_close(id);
+            assert!(!program.is_open(id));
+        }
     }
 
     #[test]

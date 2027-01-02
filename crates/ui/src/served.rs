@@ -130,6 +130,8 @@ pub(crate) enum Work {
     Opened(u32, bool),
     /// It goes to the host at the other end of this line.
     MoveTo(OwnedFd),
+    /// It becomes a window of our own. With this token of the user's, if there is one.
+    GoHome(String),
     /// It is closed by the host.
     Close,
     /// The host is gone without a word.
@@ -237,9 +239,15 @@ impl Served {
         for news in std::mem::take(&mut self.told) {
             new.tell(news);
         }
+        self.left();
+        new
+    }
+
+    /// The window is not shown here any more, and goes on elsewhere.
+    pub(crate) fn left(&mut self) {
+        self.window = None;
         (self.view, self.popups, self.spot) = (Surface::default(), Vec::new(), None);
         self.say(Said::Moved {});
-        new
     }
 
     /// The application has closed its window.
@@ -329,12 +337,10 @@ impl Served {
             Question::Close {} => Work::Close,
             Question::MoveTo {} => {
                 let line = self.guest.take_other_line();
-                // Before it has a window there is nothing to be moved, and while the user is asked about closing it stays.
-                if let Some(line) = line.filter(|_| self.window.is_some() && self.ask.is_none()) {
-                    return Work::MoveTo(line);
-                }
-                self.say(Said::NotMoved {});
-                Work::Nothing
+                self.leaves_for(line.map(Work::MoveTo))
+            }
+            Question::GoHome { token } => {
+                self.leaves_for(Some(Work::GoHome(token.as_str().to_owned())))
             }
             Question::Opened { ask, is_open } => Work::Opened(ask, is_open),
             Question::Speak {} | Question::Token { .. } => Work::Nothing,
@@ -374,6 +380,14 @@ impl Served {
                 input
             }
         }
+    }
+
+    /// Before it has a window there is nothing to be moved, and while the user is asked about closing it stays.
+    fn leaves_for(&mut self, work: Option<Work>) -> Work {
+        work.filter(|_| self.window.is_some() && self.ask.is_none()).unwrap_or_else(|| {
+            self.say(Said::NotMoved {});
+            Work::Nothing
+        })
     }
 
     /// What happened on the view, or on a popup that is still there.
@@ -696,6 +710,32 @@ mod tests {
         // Whatever the old one says now is about nothing (Mainsheet).
         old.ask(&Question::Close {}).unwrap();
         assert!(matches!(served.hear(1), Work::Close) && served.window.is_none());
+    }
+
+    /// Before it has a window there is none to go home with, and while the user is asked about closing it stays where that is asked.
+    #[test]
+    fn a_window_goes_home_unless_it_is_being_closed() {
+        let (mut host, line) = line::Host::new(line::limits::PICTURES).unwrap();
+        let mut served = Served::new(Guest::new(line));
+        assert!(matches!(host.hear(), line::Heard::There));
+        let mut ask = |served: &mut Served, question: Question| {
+            host.ask(&question).unwrap();
+            let work = served.hear(1);
+            if matches!(work, Work::GoHome(_)) {
+                served.left();
+            }
+            served.show::<()>(None, (0, 0));
+            let line::Heard::Answer(answer) = host.hear() else { panic!("no answer") };
+            (matches!(work, Work::GoHome(token) if token == "a"), answer.said)
+        };
+        let home = || Question::GoHome { token: Text::cut("a") };
+        assert_eq!(ask(&mut served, home()), (false, vec![Said::NotMoved {}]));
+        served.open(WindowId::for_tests(1), String::from("Notes"));
+        ask(&mut served, Question::MayClose { ask: 1 });
+        assert_eq!(ask(&mut served, home()), (false, vec![Said::NotMoved {}]));
+        ask(&mut served, Question::GoOn {});
+        assert_eq!(ask(&mut served, home()), (true, vec![Said::Moved {}]));
+        assert_eq!((served.window, served.title()), (None, "Notes"));
     }
 
     /// The host's input method hears where the user writes, and never of a password. What it made for a place that the user has left is nothing.

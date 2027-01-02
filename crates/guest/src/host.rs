@@ -158,6 +158,12 @@ impl Host {
         Question::MoveTo {}.is_known_to(self.knows)
     }
 
+    /// Whether the guest knows how to make a window of its own of the view. One that is older does not.
+    #[must_use]
+    pub const fn can_go_home(&self) -> bool {
+        Question::since(44) <= self.knows
+    }
+
     /// Asks the guest to go to the other end of this line: the one that `for_moving` gave another host, maybe of another program.
     ///
     /// # Errors

@@ -84,8 +84,14 @@ pub enum EmbedNews {
     Unused(Key, Modifiers),
     /// It has not answered for five seconds, or does so again. Meanwhile all keys are this window's, Tab too.
     Hangs(bool),
-    /// It is in another view now, of this program or another, as `Program::move_embed` or the ticket wanted: take this one away.
+    /// It is in another view now, of this program or another, as `Program::move_embed` or the ticket wanted, or in a window of its own, as `Program::send_home`
+    /// did: take this one away.
     Moved,
+    /// It does not become a window of its own, as `Program::send_home` wanted, and goes on here. **Don't open its file a second time.**
+    Stays {
+        /// It was built before that was possible, and has to be updated first. Otherwise it is busy: it reads its file, or asks the user whether it may be closed.
+        is_too_old: bool,
+    },
     /// It was started again, as the user wanted after `Ended`: what was known of it is known no longer.
     OpenedAgain,
     /// It is gone, for this reason. The view stays, and can show something anew. **Keys come to this window as its own now,** as nothing takes them: what
@@ -173,6 +179,8 @@ pub struct Embed<M> {
     goes_to: Option<OwnedFd>,
     /// It has been sent to another view. What the user does here meanwhile waits, in case it stays.
     is_leaving: bool,
+    /// Not to another view, but to a window of its own.
+    goes_home: bool,
     /// The user has asked for the program to be ended, and not yet said so after hearing what goes with it.
     wants_end: bool,
 }
@@ -367,6 +375,7 @@ impl<M: 'static> Embed<M> {
             is_expected: false,
             goes_to: None,
             is_leaving: false,
+            goes_home: false,
             wants_end: false,
         }
     }
@@ -378,7 +387,7 @@ impl<M: 'static> Embed<M> {
         (self.file, self.asked, self.spoke, self.started) = (None, None, None, None);
         self.closing = Closing::No;
         (self.coming, self.is_coming, self.is_expected) = (None, false, false);
-        (self.goes_to, self.is_leaving) = (None, false);
+        (self.goes_to, self.is_leaving, self.goes_home) = (None, false, false);
         (self.has_greeted, self.has_asked_who, self.has_knocked) = (false, false, false);
         (self.hangs, self.has_acted, self.has_said_close) = (false, false, false);
         self.wants_end = false;

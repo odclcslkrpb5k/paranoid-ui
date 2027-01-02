@@ -65,7 +65,8 @@ pub const VERSION: u16 = 1;
 ///
 /// 1. Input methods.
 /// 2. Moving a view.
-pub const KNOWS: u16 = 2;
+/// 3. Sending a view home.
+pub const KNOWS: u16 = 3;
 
 #[cfg(test)]
 mod tests {

@@ -982,7 +982,9 @@ fn a_guest_of_before_is_asked_only_what_it_knows() {
     send(&line, FIRST, &[]).unwrap();
     assert!(matches!(host.hear(), Heard::There));
     assert_eq!(receive(&line), FIRST);
-    assert!(!host.can_move());
+    assert!(!host.can_move() && !host.can_go_home());
+    let home = Question::GoHome { token: Text::cut("") };
+    assert_eq!(host.ask(&home), Err(Busy));
     assert_eq!(host.move_to(pair().0), Err(Busy));
     let written = Question::Written { field: 1, text: Text::cut("a") };
     assert_eq!(host.ask(&written), Err(Busy));
@@ -996,7 +998,7 @@ fn both_sides_of_later_get_along_with_this_one() {
     let later = [FIRST, &[99, 0, 1, 2, 3]].concat();
     let (mut host, line) = Host::new(MOST).unwrap();
     send(&line, &later, &[]).unwrap();
-    assert!(matches!(host.hear(), Heard::There) && host.can_move());
+    assert!(matches!(host.hear(), Heard::There) && host.can_move() && host.can_go_home());
     assert_eq!(receive(&line), [FIRST, &KNOWS.to_le_bytes()].concat());
     let (host, line) = pair();
     let mut guest = Guest::new(line);

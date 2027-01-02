@@ -388,13 +388,14 @@ impl Screen {
         &mut self,
         program: &mut Program<M>,
         id: WindowId,
-        served: &Served,
+        (title, size): (String, Size),
+        (moment, at_pointer): (Option<Moment>, bool),
     ) -> Result<(), RunError> {
         let Some(ui) = program.window(id) else { return Ok(()) };
-        ui.expose(Rect::of(served.size()));
+        ui.expose(Rect::of(size));
         let opening = Opening {
-            title: served.title().to_owned(),
-            size: served.size(),
+            title,
+            size,
             min_size: ui.natural_size(),
             resizable: true,
             parent: None,
@@ -402,10 +403,18 @@ impl Screen {
             popup: false,
             fits: true,
             host: None,
-            moment: None,
+            moment,
             at_start: false,
+            at_pointer,
         };
-        self.open(id, opening)
+        self.open(id, opening)?;
+        // Its dialogs were above the host's window.
+        if let Some(window) = self.shown(id) {
+            for dialog in program.dialogs_of(id).into_iter().filter_map(|id| self.shown(id)) {
+                self.display.set_parent(dialog, window)?;
+            }
+        }
+        Ok(())
     }
 
     fn open(&mut self, id: WindowId, opening: Opening) -> Result<(), RunError> {
@@ -429,6 +438,7 @@ impl Screen {
             parent: parent.and_then(|parent| self.above(parent)),
             modal,
             popup,
+            at_pointer: opening.at_pointer,
             asked: match self.time(opening.moment)? {
                 Some(time) => Asked::Input(time),
                 None if opening.at_start => Asked::Start,
@@ -834,12 +844,22 @@ fn hear_hosts<A: App>(
                 }
                 program.settle(app, None)?;
             }
+            Work::GoHome(token) => {
+                let (Some(id), Some(served)) = (window, screen.served.get_mut(&number)) else {
+                    continue;
+                };
+                let look = (served.title().to_owned(), served.size());
+                served.left();
+                let moment = program.comes_home(app, id, &token)?;
+                screen.take_home(program, id, look, (moment, true))?;
+            }
             Work::Close | Work::Lost => {
                 let Some(served) = screen.served.remove(&number) else { continue };
                 program.host_gone(number);
                 let Some(id) = window else { continue };
                 if program.host_ended(app, id, matches!(work, Work::Close))? {
-                    screen.take_home(program, id, &served)?;
+                    let look = (served.title().to_owned(), served.size());
+                    screen.take_home(program, id, look, (None, false))?;
                 }
             }
         }
@@ -921,6 +941,7 @@ fn hear_input<A: App>(
         | Question::GoOn {}
         | Question::Close {}
         | Question::MoveTo {}
+        | Question::GoHome { .. }
         | Question::Who { .. } => {}
     }
     for event in events {

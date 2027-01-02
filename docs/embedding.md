@@ -191,6 +191,13 @@ An application of the toolkit does nothing for it: its window goes with all that
 
 **Within a program:** `Program::move_embed(from, to)`, for a tab that goes to another window or to a new one.
 
+**To a window of its own** (2027-01-02, for *Quoin*, whose tab can be dropped where no window takes it): `Program::send_home(window, view)`. The host says `GoHome`, the guest answers as above, and the line ends. Nothing is closed, so nobody is asked about what is unsaved.
+
+- The application does nothing for it. It has the same window as before, with the same `WindowId`, and the message of `Window::on_moved` says so, as when its host has ended. The window outlives the host.
+- It opens with its title bar at the pointer, as large as the view was, or smaller if the monitor is. It comes to the front by a token for what the user did, which the toolkit gets by itself. Where a window system lets no program choose the place, as Wayland does, the place is its.
+- Its dialogs stay above it, and no longer above the host's window.
+- **`EmbedNews::Moved` or `EmbedNews::Stays` comes, and always one of them,** unless the view ends meanwhile, which `Ended` says. `Stays { is_too_old }` is true for an application that was built before this, and then it comes at once, as nothing is asked. Otherwise it reads its file or is asked about closing.
+
 **To another program** the line goes by a door, which the host that has the view opens when its tab was dropped, for that one view and one minute:
 
 1. Somebody asks for what was dropped. The host puts a **ticket** into that, in its own format and beside what it says of the tab: `Program::embed_ticket`. Quoin's folder and history travel the same way (*Quoin*).
@@ -206,13 +213,13 @@ An application of the toolkit does nothing for it: its window goes with all that
 What is left: on X11 any program can read what is dragged, and one that is quicker than the receiver could take the document. But such a program can read every key too, and draw over anything: *Mainsheet* looked for one that can do the first and not the others, and found none that matters.
 
 **Otherwise than planned** (2027-01-02): each application was to have a door of its own, in a folder with a lock beside it. With the host's door none needs one, and a program that the host has never seen can't ask an application for anything. What this leaves out, until somebody misses it: a tab of an application's own window dropped on a host, and a view dropped on a
-window of its own application. The first can use the same door, and the second only has to come home.
+window of its own application, which so far gets another window beside that one. The first can use the same door.
 
 ## Programs of different age
 
 **Each application is updated when its user likes, so an old one and a new one get along, in either order** (*Quoin*, who found with released programs that they did not, 2027-01-02). What only one of them knows is missing, and the rest works.
 
-- The first words of both sides say what each knows of what was added: `KNOWS`, a number that goes up. Neither side says to the other what that one doesn't know. To a host of before, an application says nothing of where its caret is, and an application of before stays where it is when its tab is dragged.
+- The first words of both sides say what each knows of what was added: `KNOWS`, a number that goes up. Neither side says to the other what that one doesn't know. To a host of before, an application says nothing of where its caret is, and an application of before stays where it is when its tab is dragged. `EmbedNews::Stays` says that its age is the reason when it was to get a window of its own.
 - The first programs said no such number, and take no longer words than theirs. Their hosts speak before a guest is there, so a host of now is silent until the guest has spoken. That tells each side the age of the other. For a line to which a view moves the host speaks first, as only guests go there that know it.
 - **No message that was released may change or go.** `crates/guest/src/messages.txt` has them all, and a test holds them to it. What is added gets the next number of `KNOWS`.
 - `VERSION` goes up only for what an older program would take wrongly. Then the two refuse each other with a sentence.

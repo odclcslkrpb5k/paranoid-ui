@@ -198,7 +198,7 @@ In this order (owner, 2026-12-27; Chase put next on 2026-12-28). What a project 
 [embedding.md](embedding.md) is the contract. Quoin's, Foresheet's and Mainsheet's sessions have read it, and it says what is built in which order. The first two steps are done (2027-01-01): the messages and the line (`crates/guest`), and a view with
 pictures, mouse, keys, menus and dialogs (`Program::serve`, `Ui::add_embed`). Closing is done too (`Program::close_embeds`, `allow_close`), and finding what is installed
 (`AllInstalled`). Input methods work in a view. Copying and pasting need nothing on X11. A view moves to another window or program with all that it has
-(`Program::move_embed`, `Ui::take_embed`). Next: what the first use of it in two projects shows.
+(`Program::move_embed`, `Ui::take_embed`), or becomes a window of its own (`Program::send_home`). Next: what the first use of it in two projects shows.
 
 **Nothing new after that until the projects use what there is** (owner, 2026-12-29). What they report or miss is done at once.
 

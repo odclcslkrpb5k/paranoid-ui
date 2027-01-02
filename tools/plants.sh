@@ -424,6 +424,11 @@ plant_old_host_hears_new_words() { sed -i 's/!said.is_known_to(self.knows)/!said
 plant_old_guest_is_greeted_at_length() { sed -i 's/self.line.send(first_to(knows), None);/self.line.send(first_to(knows.max(1)), None);/' crates/guest/src/host.rs; }
 plant_released_message_is_changed() { sed -i 's/10 Least { width: Side, height: Side, }/10 Least { height: Side, width: Side, }/' crates/guest/src/answer.rs; }
 plant_old_question_brings_the_view_forward() { sed -i 's/Said::Asking { ask } if self.closing != Closing::Asked(ask) =>/Said::Asking { ask } if Closing::Asked(ask) == Closing::No =>/' crates/ui/src/embed.rs; }
+plant_going_home_counts_as_closing() { sed -i 's/^        self.event(app, id, Event::Active(false), moment)?;/        self.event(app, id, Event::CloseRequested, moment)?;/' crates/ui/src/program.rs; }
+plant_old_guest_is_sent_home() { sed -i 's/^        let is_too_old = self.has_come() \&\& .*/        let is_too_old = false;/' crates/ui/src/embed/moving.rs; }
+plant_view_leaves_while_it_is_closed() { sed -i 's/work.filter(|_| self.window.is_some() \&\& self.ask.is_none())/work.filter(|_| self.window.is_some())/' crates/ui/src/served.rs; }
+plant_dropped_window_goes_elsewhere() { sed -i 's/^            None if options.at_pointer => {/            None if options.popup => {/' "$window"; }
+plant_dialog_stays_above_the_old_host() { sed -i 's/^        if let Some(window) = self.shown(id) {/        if let Some(window) = self.shown(id).filter(|_| false) {/' crates/ui/src/app.rs; }
 plant_popup_keys_go_astray() { sed -i 's/let is_held = self.grab(id, Shared { mouse: true, keys: false })?;/let is_held = self.grab(id, Shared { mouse: true, keys: true })?;/' "$window"; }
 plant_window_stays_too_small() { sed -i 's/fixed.unwrap_or_else(|| now.max(min))/fixed.unwrap_or_else(|| now.max(now))/' "$window"; }
 plant_number_past_its_range() { sed -i 's/number.value = to.clamp(number.least, number.most);/number.value = to.clamp(number.least, number.most.max(9999));/' crates/ui/src/number.rs; }

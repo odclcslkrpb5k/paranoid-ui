@@ -129,6 +129,12 @@ messages! {
         /// The view goes to another window, maybe of another program: the line to that comes with this. From now on the guest shows it there, with all that it has,
         /// and says `Moved` here. Or it says `NotMoved`, and goes on here: while it reads the file, say, or if that line has ended.
         43 MoveTo {}
+        /// The view becomes a window of the guest's own, with all that it has: the user has taken it out of the host's. The guest says `Moved`, and nobody is asked
+        /// about anything, as nothing is closed. Or it says `NotMoved`, as above.
+        44 GoHome {
+            /// Of what the user did, for the window to come to the front. Empty: none.
+            token: Text<256>,
+        }
         /// Which process is it? The answer repeats the number, which nobody can guess.
         50 Who { number: Number, }
     }
@@ -161,6 +167,7 @@ impl Question {
         match kind {
             18 | 19 => 1,
             43 => 2,
+            44 => 3,
             _ => 0,
         }
     }

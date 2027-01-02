@@ -1132,6 +1132,58 @@ fn a_view_goes_to_other_windows_with_all_that_it_has() {
     wait_for("the end of the gallery", || (!is_running(guest)).then_some(()));
 }
 
+/// The user has taken it out of its host's window. It has something unsaved, and nobody asks about that.
+#[test]
+fn a_view_becomes_a_window_of_its_own_where_the_pointer_is() {
+    let mut screen = Screen::start_as(&[], &[], Some("unsaved"));
+    let guest = guest_of(screen.gallery.id());
+    let old = screen.x.get_geometry(screen.window).unwrap().reply().unwrap();
+    screen.key(0xff09);
+    screen.key(0x78);
+    screen.fake(MOTION_NOTIFY_EVENT, 0, 100, 42);
+    with_ctrl_and_shift(&screen, 0x77);
+    goes_on_in_another_window(&mut screen, "Adaxy");
+    // Its host has nothing left, and ends.
+    assert!(screen.ended().success());
+    let new = screen.x.get_geometry(screen.window).unwrap().reply().unwrap();
+    assert_eq!((new.width, new.height), (old.width, old.height));
+    assert_eq!((new.x, new.y), (40, 30));
+    let hints = numbers(&screen.x, screen.window, "WM_NORMAL_HINTS");
+    // The user's own place, and the least size (ICCCM 4.1.2.3).
+    assert_eq!(hints[0] & 0b1_0101, 0b1_0001, "{hints:?}");
+    let pid = u32::try_from(guest.as_raw_nonzero().get()).unwrap();
+    assert_eq!(numbers(&screen.x, screen.window, "_NET_WM_PID"), [pid]);
+    assert_ne!(numbers(&screen.x, screen.window, "_NET_WM_USER_TIME"), [0], "in front");
+    assert_eq!(titled(&screen.x, screen.root, "Unsaved"), [0_u32; 0]);
+    // It closes as any window of its own.
+    close(&screen);
+    answer(&screen, &[0xff09, 0xff0d]);
+    wait_for("the end of the gallery", || (!is_running(guest)).then_some(()));
+}
+
+/// It was above the host's window, which may be gone soon.
+#[test]
+fn a_dialog_stays_above_its_window_when_that_leaves_the_host() {
+    let screen = Screen::start_as(&[], &[], Some(FONTS));
+    screen.fake(MOTION_NOTIFY_EVENT, 0, 80, 420);
+    screen.fake(4, 3, 0, 0);
+    screen.fake(5, 3, 0, 0);
+    wait_for("a menu", || open_menu(&screen));
+    screen.key(0x61);
+    screen.key(0xff0d);
+    let dialog = wait_for("a dialog", || titled(&screen.x, screen.root, "About the Gallery").pop());
+    let guest = guest_of(screen.gallery.id());
+    let above = || numbers(&screen.x, dialog, "WM_TRANSIENT_FOR");
+    assert_eq!(above(), [screen.window]);
+    with_ctrl_and_shift(&screen, 0x77);
+    wait_for("the window under it", || {
+        let all = titled(&screen.x, screen.root, "Gallery");
+        let new = all.into_iter().find(|&window| window != screen.window)?;
+        (above() == [new]).then_some(())
+    });
+    kill_process(guest, Signal::KILL).unwrap();
+}
+
 #[test]
 fn what_is_unsaved_gets_a_window_of_its_own_when_the_host_dies() {
     let mut screen = Screen::start_as(&[], &[], Some("unsaved"));

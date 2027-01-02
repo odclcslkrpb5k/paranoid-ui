@@ -512,6 +512,61 @@ fn a_view_is_sent_away_and_may_stay() {
     }
 }
 
+/// It is asked with the token, and says whether it has gone. Otherwise it goes on here, and the host is told so, but not about the second of two such wishes.
+#[test]
+fn a_view_is_sent_home_and_may_stay() {
+    for goes in [false, true] {
+        let mut window = Window::new();
+        window.answer_all();
+        let _said = window.ui.take_messages();
+        window.change(|embed| embed.go_home("a_TIME7"));
+        window.change(|embed| embed.go_home("a_TIME8"));
+        window.ui.event(Event::Key(Key::Left, HELD));
+        window.ui.hear_embeds();
+        assert_eq!(window.guest.hear(), Asked::Question(Question::Cancel {}));
+        window.guest.done(true);
+        window.ui.hear_embeds();
+        let token = Text::cut("a_TIME7");
+        assert_eq!(window.guest.hear(), Asked::Question(Question::GoHome { token }));
+        let said = if goes { Said::Moved {} } else { Said::NotMoved {} };
+        assert!(window.guest.say(&said, None).is_ok());
+        window.guest.done(true);
+        let after = window.answer_all();
+        let is_key = |question: &Question| matches!(question, Question::Key { .. });
+        assert_eq!(after.iter().any(is_key), !goes, "{after:?}");
+        let news = if goes { EmbedNews::Moved } else { EmbedNews::Stays { is_too_old: false } };
+        assert_eq!(window.ui.take_messages(), [news]);
+        assert_eq!(window.ui.view(window.embed).unwrap().is_open(), !goes);
+    }
+}
+
+/// One that is being closed stays, and so does one that is too old to know of this. The host hears that before anything is asked.
+#[test]
+fn a_view_that_cannot_go_home_says_why_at_once() {
+    let mut window = Window::new();
+    window.may_close();
+    let _said = window.ui.take_messages();
+    assert!(!window.ui.may_go_home(window.embed).unwrap());
+    assert_eq!(window.ui.take_messages(), [EmbedNews::Stays { is_too_old: false }]);
+
+    let mut window = Window::new();
+    let _said = window.ui.take_messages();
+    assert!(window.ui.may_go_home(window.embed).unwrap());
+    assert_eq!(window.ui.take_messages(), []);
+    // The first words of a program of before: these letters and version 1.
+    let (host, line) = Host::new(limits::PICTURES).unwrap();
+    window.change(|embed| {
+        embed.host = Some(host);
+        Response::none()
+    });
+    let first = [b"paranoid-guest".as_slice(), &[1, 0]].concat();
+    rustix::net::send(&line, &first, rustix::net::SendFlags::empty()).unwrap();
+    window.ui.hear_embeds();
+    let _said = window.ui.take_messages();
+    assert!(!window.ui.may_go_home(window.embed).unwrap());
+    assert_eq!(window.ui.take_messages(), [EmbedNews::Stays { is_too_old: true }]);
+}
+
 /// Where the application of another view should have come, a sentence says that it has not. It is not offered to be opened again: it is still there.
 #[test]
 fn a_view_that_does_not_come_says_so() {

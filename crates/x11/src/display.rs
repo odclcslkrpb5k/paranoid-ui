@@ -39,7 +39,7 @@ use crate::drag::{Out, Place};
 use crate::drags::{DragNews, Drags};
 use crate::film::{Buffer, Buffers, Film, FilmNews, Room, Support, Time};
 use crate::keys::{KeyWay, Keymap, Pressed, RawKey};
-use crate::place::{Side, near, place};
+use crate::place::{FRAME, Side, held_at, near, place};
 use crate::selection::Selections;
 use crate::settings::Settings;
 use crate::startup::{Starting, Startups, checked, time_of};
@@ -80,6 +80,7 @@ const STEP: i32 = 120;
 
 /// How a window opens.
 #[derive(Clone, Debug)]
+#[expect(clippy::struct_excessive_bools, reason = "independent facts, not one state")]
 pub struct Options {
     pub title: String,
     /// The application's name for the window manager (`WM_CLASS`), as in its desktop file.
@@ -94,6 +95,8 @@ pub struct Options {
     pub modal: bool,
     /// No frame, at the pointer, and it holds the mouse and keyboard until it closes.
     pub popup: bool,
+    /// The user has put it where the pointer is, and so its title bar goes there.
+    pub at_pointer: bool,
     pub asked: Asked,
 }
 
@@ -305,10 +308,14 @@ impl Display {
         let corner = if options.popup { Some(self.pointer_place()?) } else { None };
         let (rect, role) = match corner {
             Some(at) => (near(at, size, self.room_at(at)?), Role::Popup),
+            None if options.at_pointer => {
+                let at = self.pointer_place()?;
+                (held_at(at, size, self.room_at(at)?), Role::Window)
+            }
             None => (Rect::of(size), Role::Window),
         };
         let id = self.create(rect, role)?;
-        self.describe(id, options)?;
+        self.describe(id, options, options.at_pointer.then_some(rect))?;
         if role == Role::Window {
             self.drags.welcome(&self.connection, id.0)?;
         }
@@ -357,8 +364,6 @@ impl Display {
     /// # Errors
     /// When the server is lost.
     pub fn fitting(&self, size: Size) -> Result<Size, Error> {
-        /// For a frame: what the usual ones take, and some more.
-        const FRAME: Size = Size::new(16, 48);
         let room = self.room_at(self.pointer_place()?)?;
         let (w, h) = (room.w().saturating_sub(FRAME.w()), room.h().saturating_sub(FRAME.h()));
         let share = |side: i32, room: i32, of: i32| {
@@ -531,7 +536,8 @@ impl Display {
         Some((WindowId(self.tray.window()?), self.tray.size()))
     }
 
-    fn describe(&self, id: WindowId, options: &Options) -> Result<(), Error> {
+    /// With a place, the user has put it there.
+    fn describe(&self, id: WindowId, options: &Options, place: Option<Rect>) -> Result<(), Error> {
         let (connection, replace) = (&self.connection, PropMode::REPLACE);
         let protocols = [self.atoms.WM_DELETE_WINDOW, self.atoms._NET_WM_PING];
         let atom = AtomEnum::ATOM;
@@ -586,6 +592,7 @@ impl Display {
             id,
             options.min_size,
             (!options.resizable).then_some(options.size.max(options.min_size)),
+            place,
         )?;
         self.set_title(id, &options.title)
     }
@@ -766,7 +773,7 @@ impl Display {
     /// # Errors
     /// When the connection is lost.
     pub fn set_sizes(&self, id: WindowId, min: Size, fixed: Option<Size>) -> Result<(), Error> {
-        self.set_hints(id, min, fixed)?;
+        self.set_hints(id, min, fixed, None)?;
         if let Some(corner) = self.corner.as_ref().filter(|corner| corner.id == id) {
             // It may have to move, to stay where all of it can be seen.
             let rect = near(corner.at, fixed.unwrap_or(min), self.room_at(corner.at)?);
@@ -787,9 +794,18 @@ impl Display {
         Ok(())
     }
 
-    fn set_hints(&self, id: WindowId, min: Size, fixed: Option<Size>) -> Result<(), Error> {
+    /// The window manager leaves a window at the place that the user has given it. It reads that when the window is shown, and never again.
+    fn set_hints(
+        &self,
+        id: WindowId,
+        min: Size,
+        fixed: Option<Size>,
+        place: Option<Rect>,
+    ) -> Result<(), Error> {
+        use x11rb::properties::{WmSizeHints, WmSizeHintsSpecification::UserSpecified};
         let pair = |size: Size| (size.w().max(1), size.h().max(1));
-        let hints = x11rb::properties::WmSizeHints {
+        let hints = WmSizeHints {
+            position: place.map(|place| (UserSpecified, place.x(), place.y())),
             min_size: Some(pair(fixed.unwrap_or(min))),
             max_size: fixed.map(pair),
             ..Default::default()
@@ -804,6 +820,16 @@ impl Display {
     /// When the connection is lost.
     pub fn orphan(&self, id: WindowId) -> Result<(), Error> {
         self.connection.delete_property(id.0, AtomEnum::WM_TRANSIENT_FOR.into())?;
+        Ok(())
+    }
+
+    /// The window stays above this one from now on.
+    ///
+    /// # Errors
+    /// When the connection is lost.
+    pub fn set_parent(&self, id: WindowId, parent: WindowId) -> Result<(), Error> {
+        let (name, window) = (AtomEnum::WM_TRANSIENT_FOR, AtomEnum::WINDOW);
+        self.connection.change_property32(PropMode::REPLACE, id.0, name, window, &[parent.0])?;
         Ok(())
     }
 
