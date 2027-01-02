@@ -413,6 +413,7 @@ any_number_opens_the_door|tests|FAIL .*only_the_right_number_opens_the_door
 goes_where_nobody_is|tests|FAIL .*a_guest_goes_to_another_line
 next_host_does_not_know_of_changes|tests|FAIL .*another_host_hears_what_the_last_one_knows
 accent_holds_a_space|tests|FAIL .*any_text_is_laid_out_within_its_room
+goes_to_a_host_that_is_gone|tests|FAIL .*a_guest_goes_to_another_line
 popup_keys_go_astray|tests|FAIL .*a_popup_window_is_typed_in
 window_stays_too_small|tests|FAIL .*a_window_grows_when_its_widgets_need
 number_past_its_range|tests|FAIL .*(arrows_and_keys_step_a_number|no_typing_leads_out)

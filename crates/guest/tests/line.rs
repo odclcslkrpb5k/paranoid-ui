@@ -957,17 +957,32 @@ fn a_guest_goes_to_another_line() {
     assert!(matches!(new.hear(), Heard::There));
     new.ask(&Question::Speak {}).unwrap();
     assert_eq!(moved.hear(), Asked::Question(Question::Speak {}));
-    // One that has gone meanwhile, and something that is no line.
-    let (gone, line) = rustix::net::socketpair(
-        rustix::net::AddressFamily::UNIX,
-        rustix::net::SocketType::SEQPACKET,
-        rustix::net::SocketFlags::CLOEXEC,
-        None,
-    )
-    .unwrap();
+    let pair = || {
+        rustix::net::socketpair(
+            rustix::net::AddressFamily::UNIX,
+            rustix::net::SocketType::SEQPACKET,
+            rustix::net::SocketFlags::CLOEXEC,
+            None,
+        )
+        .unwrap()
+    };
+    // Of a host that has ended since it said so, too: otherwise the view would be nowhere.
+    let (mut old, mut guest) = both().unwrap();
+    let (_new, line) = Host::new(MOST).unwrap();
+    old.move_to(line).unwrap();
+    drop(old);
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    assert_eq!(guest.hear(), Asked::Question(Question::MoveTo {}));
+    assert!(guest.take_other_line().is_some());
+    let (mut old, mut guest) = both().unwrap();
+    // One that has gone meanwhile, one that says nothing, one of another version, and something that is no line.
+    let ((gone, line), (_silent, mute), (other, strange)) = (pair(), pair(), pair());
+    send(&gone, FIRST, &[]).unwrap();
     drop(gone);
+    let version = [&FIRST[..14], &99_u16.to_le_bytes()].concat();
+    send(&other, &version, &[]).unwrap();
     let file = std::fs::File::open("/dev/null").unwrap();
-    for wrong in [line, file.into()] {
+    for wrong in [line, mute, strange, file.into()] {
         old.move_to(wrong).unwrap();
         assert_eq!(guest.hear(), Asked::Question(Question::MoveTo {}));
         assert!(guest.take_other_line().is_none());

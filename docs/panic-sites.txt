@@ -14508,7 +14508,7 @@ paranoid-ui-guest: paranoid_ui_guest::door::said -> core::panicking::panic_const
 paranoid-ui-guest: paranoid_ui_guest::door::said -> core::panicking::panic_const::panic_const_sub_overflow (through <rustix::net::send_recv::msg::RecvAncillaryBuffer>::new)
 paranoid-ui-guest: paranoid_ui_guest::door::said -> core::slice::index::slice_index_fail (through <rustix::net::send_recv::msg::RecvAncillaryBuffer>::new)
 paranoid-ui-guest: paranoid_ui_guest::door::socket -> core::option::expect_failed (through rustix::net::socket::socket_with)
-paranoid-ui-guest: paranoid_ui_guest::guest::is_line -> core::panicking::assert_failed::<usize, usize> (through rustix::net::sockopt::socket_type)
+paranoid-ui-guest: paranoid_ui_guest::guest::has_host -> core::panicking::assert_failed::<usize, usize> (through rustix::net::sockopt::socket_type)
 paranoid-ui-guest: paranoid_ui_guest::guest::take_line -> core::option::expect_failed (through rustix::io::fcntl::fcntl_dupfd_cloexec)
 paranoid-ui-guest: paranoid_ui_guest::guest::take_line -> core::panicking::assert_failed::<usize, usize> (through rustix::net::sockopt::socket_type)
 paranoid-ui-guest: paranoid_ui_guest::memory::memory -> core::option::expect_failed (through rustix::fs::memfd_create::memfd_create)

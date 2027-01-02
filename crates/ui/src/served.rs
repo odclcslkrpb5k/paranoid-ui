@@ -693,6 +693,9 @@ mod tests {
             assert!(said.contains(&one), "{one:?} in {said:?}");
         }
         assert!(all(&mut old, &mut served).contains(&Said::Moved {}));
+        // Whatever the old one says now is about nothing (Mainsheet).
+        old.ask(&Question::Close {}).unwrap();
+        assert!(matches!(served.hear(1), Work::Close) && served.window.is_none());
     }
 
     /// The host's input method hears where the user writes, and never of a password. What it made for a place that the user has left is nothing.

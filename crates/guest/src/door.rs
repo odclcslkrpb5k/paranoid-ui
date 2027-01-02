@@ -125,7 +125,8 @@ impl Door {
         let ticket = Ticket { name: random()?, secret: random()? };
         let socket = socket()?;
         bind(&socket, &address(&ticket.name)?)?;
-        listen(&socket, 4)?;
+        // Other users can come too, and are sent away: they must not fill it.
+        listen(&socket, 64)?;
         Ok(Self { socket, ticket, callers: Vec::new() })
     }
 

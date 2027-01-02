@@ -6,7 +6,7 @@ use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::path::{Path, PathBuf};
 
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
-use rustix::net::SocketType;
+use rustix::net::{RecvFlags, SocketType, recv};
 
 use crate::answer::{Said, Word};
 use crate::aside::Strange;
@@ -42,11 +42,18 @@ fn name_it() {
     }
 }
 
-/// Whether this is a line, and not over.
-fn is_line(line: &OwnedFd) -> bool {
-    let is_kind = rustix::net::sockopt::socket_type(line) == Ok(SocketType::SEQPACKET);
+/// Whether a host that we understand is at the other end of this. Its first message is there from the beginning, and stays there to be read. Without it a
+/// view would go where nobody shows it (Mainsheet).
+fn has_host(line: &OwnedFd) -> bool {
+    if rustix::net::sockopt::socket_type(line) != Ok(SocketType::SEQPACKET) {
+        return false;
+    }
+    let mut first = [0; 32];
+    let flags = RecvFlags::PEEK | RecvFlags::DONTWAIT;
+    let Ok((length, _)) = recv(line, &mut first, flags) else { return false };
+    let is_ours = read_first(first.get(..length).unwrap_or_default()) == First::Ours;
     let mut wait = [PollFd::new(line, PollFlags::empty())];
-    is_kind && poll(&mut wait, Some(&Timespec { tv_sec: 0, tv_nsec: 0 })) == Ok(0)
+    is_ours && poll(&mut wait, Some(&Timespec { tv_sec: 0, tv_nsec: 0 })) == Ok(0)
 }
 
 /// What a look at the line brings.
@@ -154,10 +161,10 @@ impl Guest {
         Asked::End(why)
     }
 
-    /// The line that came with `MoveTo`, once, if there is a host at its other end: make another `Guest` of it, and say `Moved` here. Otherwise say `NotMoved`.
+    /// The line that came with `MoveTo`, once, if there is a host of this version at its other end: make another `Guest` of it, and say `Moved` here. Otherwise say `NotMoved`.
     pub fn take_other_line(&mut self) -> Option<OwnedFd> {
         let line = self.other.take()?.into_inner()?;
-        if is_line(&line) {
+        if has_host(&line) {
             return Some(line);
         }
         aside::close(vec![line]);

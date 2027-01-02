@@ -185,7 +185,7 @@ A gap: in a container that doesn't see the guest's process the kernel gives its 
 **The document stays in its process, and the line changes.** Whoever is to have the view makes a new line. The host that has it gives the guest's end of that to the guest, by the line that they have (`MoveTo`). The guest shows its window there from then on, says so here (`Moved`), and this line ends.
 An application of the toolkit does nothing for it: its window goes with all that is in it, the caret, what can be undone and what is unsaved, and the new host hears the title, the file and whether something is unsaved. It is the way by which a window comes home when its host ends.
 
-- **The guest may stay** (`NotMoved`): while it reads its file (*Foresheet*), while it is asked about closing, or if nobody is at the other end of the new line any more. Then the old view goes on, with what the user did meanwhile, and the new one says that nothing came.
+- **The guest may stay** (`NotMoved`): while it reads its file (*Foresheet*), while it is asked about closing, or if no host of its version speaks at the other end of the new line (*Mainsheet*). Then the old view goes on, with what the user did meanwhile, and the new one says that nothing came.
 - **One place has the input at any time,** as there is one window and it changes its line at once. If the new host ends just then, the window comes home as from any host.
 - A button that is down in the old place is let go without a click, and its menus close.
 
@@ -197,8 +197,12 @@ An application of the toolkit does nothing for it: its window goes with all that
 2. The receiver makes its tab, and calls `Ui::take_embed` with the ticket, and with the application and the file that came with it.
 3. `EmbedNews::Moved` tells the first host that its tab can go. Until then it stays. **Ended** in the new tab says that nothing came, and that goes again.
 
+- **What was dropped may come from any program** (*Quoin*). So it names the application by its id, and the receiver looks that up in its own `AllInstalled`: never a program to start.
+- **A ticket that is wrong, used or too old starts nothing.** The receiver hears `Ended`, and may not open the file instead: it is open elsewhere, maybe with changes.
+- **If the old window or its program ends before `Moved`,** the view arrives if its application has been told already. Otherwise the new tab hears `Ended`, and the application asks about what is unsaved in a window of its own. Nothing is lost in between: what the host said last is read even when it is gone.
+
 **A ticket is a right to take over a document.** The door is a socket with a name of the kernel's, so nothing stays behind in a folder. All programs of a computer can list such names, so a second number opens it, and only programs of the same user are heard, on both sides. It is good once.
-What is left: on X11 any program can read what is dragged, and one that is quicker than the receiver could take the document. But such a program can read every key too, and draw over anything. To send the number with the drop itself and not in the data, as *Mainsheet* proposed, would close that, and comes if it is wanted.
+What is left: on X11 any program can read what is dragged, and one that is quicker than the receiver could take the document. But such a program can read every key too, and draw over anything: *Mainsheet* looked for one that can do the first and not the others, and found none that matters.
 
 **Otherwise than planned** (2027-01-02): each application was to have a door of its own, in a folder with a lock beside it. With the host's door none needs one, and a program that the host has never seen can't ask an application for anything. What this leaves out, until somebody misses it: a tab of an application's own window dropped on a host, and a view dropped on a
 window of its own application. The first can use the same door, and the second only has to come home.
