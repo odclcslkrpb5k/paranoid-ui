@@ -24,7 +24,8 @@ pub use guest::{Asked, Guest, NotSaid, take_line};
 pub use host::{Answer, Busy, Heard, Host};
 pub use line::Why;
 pub use paranoid_ui_bytes::{
-    Address, Bytes, Color, Held, Key, List, Nonsense, Place, Rectangle, Side, Text,
+    Address, Bytes, Color, Held, Key, List, Nonsense, Place, Rectangle, Side, Text, in_sight,
+    is_unseen,
 };
 pub use question::{Button, Question, Spot};
 

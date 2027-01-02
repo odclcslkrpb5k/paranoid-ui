@@ -6,27 +6,37 @@ use std::os::fd::OwnedFd;
 use std::os::unix::ffi::OsStrExt as _;
 use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::thread;
 
 use paranoid_ui_guest::{Address, Bytes, Host, Question, Said, Side, Spot, Text};
 
 use rustix::process::{Pid, PidfdFlags, pidfd_open};
 
+use super::installed::command;
 use crate::launch::without_token;
 
 /// An application that can be embedded, and how it is started for that. The arguments are never those that open a window of its own.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Application {
-    program: PathBuf,
+    name: String,
+    pub(super) program: PathBuf,
     arguments: Vec<OsString>,
+    /// The root of the system in which it is installed. Then it is checked again before each start.
+    pub(super) installed: Option<PathBuf>,
 }
 
 impl Application {
-    /// The program has to be an absolute path: it is never looked for.
+    /// Its name for the user, and its program by an absolute path: it is never looked for. One that the user or the developer names, and that nobody checks;
+    /// `AllInstalled` has those that are installed.
     #[must_use]
-    pub fn new(program: impl Into<PathBuf>) -> Self {
-        Self { program: program.into(), arguments: Vec::new() }
+    pub fn new(name: impl Into<String>, program: impl Into<PathBuf>) -> Self {
+        Self { name: name.into(), program: program.into(), arguments: Vec::new(), installed: None }
+    }
+
+    #[must_use]
+    pub fn name(&self) -> &str {
+        &self.name
     }
 
     #[must_use]
@@ -42,7 +52,8 @@ impl Application {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, "its path is not absolute"));
         }
         let (host, line) = Host::new(pictures)?;
-        let mut command = Command::new(&self.program);
+        // What was checked must stay open until it has started.
+        let (mut command, _checked) = command(self)?;
         command.args(&self.arguments).stdin(line).stdout(Stdio::null()).stderr(Stdio::null());
         // It lives longer than this program, if it has to: a Ctrl+C in our terminal is not meant for it.
         command.process_group(0);
@@ -105,6 +116,13 @@ impl EmbedFile {
     pub fn media(mut self, media: impl Into<String>) -> Self {
         self.media = media.into();
         self
+    }
+
+    /// It shows another file now, from the beginning.
+    pub(crate) fn change_path(&mut self, path: Bytes<4096>) {
+        if self.path != path {
+            (self.path, self.spot) = (path, Spot::Anywhere);
+        }
     }
 
     #[must_use]

@@ -19,7 +19,7 @@ use paranoid_ui::{
 use paranoid_ui_forme::{
     Action, Address, Board, Button, Bytes, Done, Face, FontFamily, Granted, Held, Look, Place,
     Problem, Rectangle, Request, Said, Shape, Side, Text, Times120, What, Where, Whose,
-    fonts_to_bytes, limits,
+    fonts_to_bytes, is_unseen, limits,
 };
 
 use crate::beside::Beside;
@@ -93,21 +93,19 @@ impl Formes {
     }
 }
 
-/// A program that can be a forme. `AllInstalled` has those that are installed.
+/// A program that can be a forme.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Program {
     /// What the user knows it by. It stands above its menus.
     pub name: String,
     pub path: PathBuf,
-    /// The root of the system in which it is installed. Then it is checked again before each start.
-    pub(crate) installed: Option<PathBuf>,
 }
 
 impl Program {
-    /// One that the user or the developer names, and that nobody checks.
+    /// One that the application itself brings along. Nobody checks it.
     #[must_use]
     pub fn new(name: impl Into<String>, path: impl Into<PathBuf>) -> Self {
-        Self { name: name.into(), path: path.into(), installed: None }
+        Self { name: name.into(), path: path.into() }
     }
 }
 
@@ -330,29 +328,7 @@ impl<M> fmt::Debug for Chase<M> {
 
 /// A text of a stranger's, with a sign for what nobody would see and what turns the writing around.
 fn plain(text: &str) -> String {
-    let is_hidden = |c: char| {
-        c.is_control() && c != '\n'
-            || matches!(
-                c,
-                '\u{ad}'
-                    | '\u{61c}'
-                    | '\u{115f}'
-                    | '\u{1160}'
-                    | '\u{180e}'
-                    | '\u{200b}'
-                    | '\u{200e}'
-                    | '\u{200f}'
-                    | '\u{3164}'
-                    | '\u{feff}'
-                    | '\u{ffa0}'
-            )
-            || matches!(
-                c,
-                '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{fff9}'..='\u{fffb}'
-                    | '\u{e0000}'..='\u{e007f}'
-            )
-    };
-    text.chars().map(|c| if is_hidden(c) { '\u{fffd}' } else { c }).collect()
+    text.chars().map(|c| if is_unseen(c) && c != '\n' { '\u{fffd}' } else { c }).collect()
 }
 
 /// The same for what is shown in one line.

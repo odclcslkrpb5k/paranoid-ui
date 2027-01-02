@@ -3,9 +3,10 @@ use std::os::unix::fs::{PermissionsExt as _, chown, symlink};
 
 use super::*;
 
-const GOOD: &str = "paranoid-forme 1\nname=Viewer\nprogram=/opt/viewer\ntype=text/markdown\n";
-const HERE: &str = "home/me/.local/share/paranoid/formes";
-const THERE: &str = "usr/share/paranoid/formes";
+const GOOD: &str =
+    "paranoid-embedded 1\nname=Viewer\nprogram=/opt/viewer\nreads=openly\ntype=text/markdown\n";
+const HERE: &str = "home/me/.local/share/paranoid/embedded";
+const THERE: &str = "usr/share/paranoid/embedded";
 /// A group of a number that no system uses for its own.
 const GROUP: u32 = 54321;
 
@@ -51,7 +52,7 @@ impl System {
     /// The ids of what counts, and why the rest does not.
     fn says(&self) -> (Vec<String>, Vec<Refused>) {
         let all = self.read();
-        let ids = all.formes.into_iter().map(|forme| forme.id).collect();
+        let ids = all.applications.into_iter().map(|one| one.id).collect();
         (ids, all.refused.into_iter().map(|refused| refused.1).collect())
     }
 }
@@ -83,28 +84,25 @@ fn the_users_own_come_first_and_replace_those_of_packages() {
     let system = System::new("both");
     assert_eq!(system.read(), AllInstalled::default());
     let other = GOOD.replace("Viewer", "Packaged").replace("text/markdown", "image/png");
-    system.write(&format!("{THERE}/org.a.forme"), &other);
-    system.write(&format!("{THERE}/org.b.forme"), &format!("{other}type=text/markdown\n"));
-    system.write(&format!("{HERE}/org.b.forme"), GOOD);
-    system.write(&format!("{HERE}/org.c.forme"), GOOD);
+    system.write(&format!("{THERE}/org.a.embedded"), &other);
+    system.write(&format!("{THERE}/org.b.embedded"), &format!("{other}type=text/markdown\n"));
+    system.write(&format!("{HERE}/org.b.embedded"), GOOD);
+    system.write(&format!("{HERE}/org.c.embedded"), GOOD);
     // One of the user's that does not count hides nothing.
-    system.write(&format!("{HERE}/org.a.forme"), "nonsense");
+    system.write(&format!("{HERE}/org.a.embedded"), "nonsense");
     // These are no entries.
-    system.write(&format!("{HERE}/.org.d.forme"), GOOD);
-    system.write(&format!("{HERE}/org.e.forme~"), GOOD);
+    system.write(&format!("{HERE}/.org.d.embedded"), GOOD);
+    system.write(&format!("{HERE}/org.e.embedded~"), GOOD);
     let all = system.read();
-    let ids = |media: &str| all.for_media(media).map(|forme| forme.id.clone()).collect::<Vec<_>>();
+    let ids = |media: &str| all.for_media(media).map(|one| one.id.clone()).collect::<Vec<_>>();
     assert_eq!(
         (ids("text/markdown"), ids("image/png")),
         (vec!["org.b".into(), "org.c".into()], vec!["org.a".into()])
     );
-    let nonsense = Path::new("/").join(HERE).join("org.a.forme");
+    let nonsense = Path::new("/").join(HERE).join("org.a.embedded");
     assert_eq!(all.refused, [(nonsense, Refused::Line(1))]);
-    let program = &all.formes[0].program;
-    assert_eq!(
-        (program.name.as_str(), program.path.as_path()),
-        ("Viewer", Path::new("/opt/viewer"))
-    );
+    let program = &all.applications[0].application;
+    assert_eq!((program.name(), program.program.as_path()), ("Viewer", Path::new("/opt/viewer")));
     // It will be checked before each start.
     assert_eq!(program.installed.as_ref(), Some(&system.0));
 }
@@ -112,7 +110,7 @@ fn the_users_own_come_first_and_replace_those_of_packages() {
 #[test]
 fn what_somebody_else_may_write_to_does_not_count() {
     let system = System::new("writable");
-    let entry = format!("{HERE}/org.a.forme");
+    let entry = format!("{HERE}/org.a.embedded");
     system.write(&entry, GOOD);
     assert_eq!(system.says(), one("org.a"));
     // The entry, its program, and every folder above them.
@@ -141,7 +139,7 @@ fn what_somebody_else_may_write_to_does_not_count() {
 #[test]
 fn what_belongs_to_somebody_else_does_not_count() {
     let system = System::new("stranger");
-    let entry = format!("{THERE}/org.a.forme");
+    let entry = format!("{THERE}/org.a.embedded");
     system.write(&entry, GOOD);
     if user() == 0 {
         for name in [entry.as_str(), "opt/viewer", "opt", "usr"] {
@@ -158,7 +156,7 @@ fn what_belongs_to_somebody_else_does_not_count() {
         // All of it is somebody else's for another user.
         let all = AllInstalled::below(&system.0, user() + 1);
         assert_eq!(all.refused, [(Path::new("/").join(THERE), Refused::Stranger("/".into()))]);
-        assert_eq!(all.formes, []);
+        assert_eq!(all.applications, []);
     }
 }
 
@@ -166,7 +164,7 @@ fn what_belongs_to_somebody_else_does_not_count() {
 #[test]
 fn the_group_may_write_only_if_the_user_is_alone_in_it() {
     let system = System::new("group");
-    let entry = format!("{HERE}/org.a.forme");
+    let entry = format!("{HERE}/org.a.embedded");
     system.write(&entry, GOOD);
     system.allow(&entry, 0o664);
     let group = fs::metadata(system.0.join(&entry)).unwrap();
@@ -213,7 +211,8 @@ fn the_group_may_write_only_if_the_user_is_alone_in_it() {
 #[test]
 fn links_are_followed_and_checked() {
     let system = System::new("links");
-    system.write(&format!("{HERE}/org.a.forme"), &GOOD.replace("/opt/viewer", "/usr/lib/viewer"));
+    system
+        .write(&format!("{HERE}/org.a.embedded"), &GOOD.replace("/opt/viewer", "/usr/lib/viewer"));
     fs::create_dir(system.0.join("usr/lib")).unwrap();
     system.allow("usr/lib", 0o755);
     // From this system's root on, and never out of it.
@@ -238,7 +237,7 @@ fn links_are_followed_and_checked() {
 #[test]
 fn a_program_that_is_gone_is_passed_over_and_one_that_is_none_is_refused() {
     let system = System::new("program");
-    system.write(&format!("{HERE}/org.a.forme"), GOOD);
+    system.write(&format!("{HERE}/org.a.embedded"), GOOD);
     system.allow("opt/viewer", 0o644);
     assert_eq!(system.says(), refused(Refused::NoProgram));
     fs::remove_file(system.0.join("opt/viewer")).unwrap();
@@ -247,53 +246,63 @@ fn a_program_that_is_gone_is_passed_over_and_one_that_is_none_is_refused() {
     system.allow("opt/viewer", 0o755);
     assert_eq!(system.says(), refused(Refused::NoProgram));
     // An entry that is a folder, or too long, or has no id for a name.
-    fs::remove_file(system.0.join(HERE).join("org.a.forme")).unwrap();
-    fs::create_dir(system.0.join(HERE).join("a.forme")).unwrap();
-    system.allow(&format!("{HERE}/a.forme"), 0o755);
-    system.write(&format!("{HERE}/b.forme"), &format!("{GOOD}#{}", " ".repeat(MOST)));
-    system.write(&format!("{HERE}/c d.forme"), GOOD);
+    fs::remove_file(system.0.join(HERE).join("org.a.embedded")).unwrap();
+    fs::create_dir(system.0.join(HERE).join("a.embedded")).unwrap();
+    system.allow(&format!("{HERE}/a.embedded"), 0o755);
+    system.write(&format!("{HERE}/b.embedded"), &format!("{GOOD}#{}", " ".repeat(MOST)));
+    system.write(&format!("{HERE}/c d.embedded"), GOOD);
     assert_eq!(system.says(), (vec![], vec![Refused::NoProgram, Refused::TooMuch, Refused::Name]));
 }
 
 #[test]
 fn an_entry_has_nothing_that_is_not_known() {
     let read = |text: &str| parse(text.as_bytes(), "a".to_owned());
-    let all = "paranoid-forme 1\n# Made by hand\n\ntype=image/svg+xml\nname=A = b\nprogram=/a b\ntype=text/x-c";
+    let all = "paranoid-embedded 1\n# Made by hand\n\ntype=image/svg+xml\nname=A = b\nargument=--in a=host\nprogram=/a b\nreads=locked-in\ntype=text/x-c\nargument=x";
     let good = read(all).unwrap();
     assert_eq!(good.media, ["image/svg+xml", "text/x-c"]);
-    assert_eq!(good.program, Program::new("A = b", "/a b"));
+    let application = Application::new("A = b", "/a b").argument("--in a=host").argument("x");
+    assert_eq!((good.application, good.reads_locked_in), (application, true));
+    let whole = "name=A\nprogram=/a\nreads=openly\ntype=a/b\n";
+    assert!(!read(&format!("paranoid-embedded 1\n{whole}")).unwrap().reads_locked_in);
+    let arguments = |count| format!("{whole}{}", "argument=x\n".repeat(count));
+    assert!(read(&format!("paranoid-embedded 1\n{}", arguments(16))).is_ok());
     for (text, wrong) in [
-        ("", 1),
-        ("paranoid-forme 2\n", 1),
-        ("paranoid-forme 1\n", 2),
-        ("paranoid-forme 1\nname=A\nprogram=/a\n", 4),
-        ("paranoid-forme 1\nname=A\ntype=a/b\n", 4),
-        ("paranoid-forme 1\nprogram=/a\ntype=a/b\n", 4),
-        ("paranoid-forme 1\nname=A\nname=B\n", 3),
-        ("paranoid-forme 1\nname=\n", 2),
-        ("paranoid-forme 1\nname=gpj.\u{202e}A\n", 2),
-        ("paranoid-forme 1\nprogram=viewer\n", 2),
-        ("paranoid-forme 1\nprogram=/a\nprogram=/b\n", 3),
-        ("paranoid-forme 1\ntype=image/*\n", 2),
-        ("paranoid-forme 1\ntype=Text/plain\n", 2),
-        ("paranoid-forme 1\ntype=text\n", 2),
-        ("paranoid-forme 1\narguments=--all\n", 2),
-        ("paranoid-forme 1\nname\n", 2),
+        ("name=A\nprogram=/a\nreads=openly\n", 5),
+        ("name=A\nreads=openly\ntype=a/b\n", 5),
+        ("program=/a\nreads=openly\ntype=a/b\n", 5),
+        // Whoever installs it has to say how it reads.
+        ("name=A\nprogram=/a\ntype=a/b\n", 5),
+        ("reads=well\n", 2),
+        ("reads=openly\nreads=openly\n", 3),
+        ("name=A\nname=B\n", 3),
+        ("name=\n", 2),
+        ("name=gpj.\u{202e}A\n", 2),
+        ("program=viewer\n", 2),
+        ("program=/a\nprogram=/b\n", 3),
+        ("type=image/*\n", 2),
+        ("type=Text/plain\n", 2),
+        ("type=text\n", 2),
+        ("argument=\n", 2),
+        (&arguments(17), 22),
+        ("icon=a\n", 2),
+        ("name\n", 2),
+        ("", 2),
     ] {
-        assert_eq!(read(text), Err(wrong), "{text}");
+        assert_eq!(read(&format!("paranoid-embedded 1\n{text}")), Err(wrong), "{text}");
     }
-    assert_eq!(parse(b"paranoid-forme 1\nname=\xff\n", "a".to_owned()), Err(1));
+    assert_eq!((read(""), read("paranoid-embedded 2\n")), (Err(1), Err(1)));
+    assert_eq!(parse(b"paranoid-embedded 1\nname=\xff\n", "a".to_owned()), Err(1));
 }
 
 /// It is checked anew, and what runs is what was checked, whatever lies at its path by then.
 #[test]
 fn what_is_started_was_checked_just_before() {
     let system = System::new("start");
-    system.write(&format!("{HERE}/org.a.forme"), GOOD);
+    system.write(&format!("{HERE}/org.a.embedded"), GOOD);
     // This very program, which can list its tests.
     fs::copy(std::env::current_exe().unwrap(), system.0.join("opt/viewer")).unwrap();
     system.allow("opt/viewer", 0o755);
-    let program = system.read().formes.remove(0).program;
+    let program = system.read().applications.remove(0).application;
     let (mut ready, checked) = command(&program).unwrap();
     assert!(checked.unwrap().as_raw_fd() >= 10);
     // That one is closed again, so nothing starts.
@@ -314,14 +323,14 @@ fn what_is_started_was_checked_just_before() {
         )
     );
     // One that somebody names is started as it is.
-    assert_eq!(command(&Program::new("", "/a")).unwrap().0.get_program(), "/a");
+    assert_eq!(command(&Application::new("", "/a")).unwrap().0.get_program(), "/a");
 }
 
 /// With a list of further people the group's bits are the most that these may do. (Mainsheet's session)
 #[test]
 fn a_list_of_further_people_takes_the_exception_away() {
     let system = System::new("list");
-    let entry = format!("{HERE}/org.a.forme");
+    let entry = format!("{HERE}/org.a.embedded");
     system.write(&entry, GOOD);
     system.allow(&entry, 0o664);
     let group = fs::metadata(system.0.join(&entry)).unwrap();

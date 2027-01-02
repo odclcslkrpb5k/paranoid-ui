@@ -1,11 +1,11 @@
-//! Shows another application in a window of its own: `embed FILE PROGRAM [ARGUMENT...]`. All of the window is the application's, and the title is what it says,
+//! Shows another application in a window of its own: `embed FILE PROGRAM [ARGUMENT...]`, or `embed FILE` by the first that is installed for text. All of the window is the application's, and the title is what it says,
 //! so that an application's tests of its own window can be run in a view as well. It is also all that a host has to write.
 
 use std::process::ExitCode;
 
 use paranoid_ui::{
-    App, Application, Embed, EmbedFile, EmbedNews, EmbedsClosed, Id, Options, Program, Size,
-    UiError, Window, WindowId, run,
+    AllInstalled, App, Application, Embed, EmbedFile, EmbedNews, EmbedsClosed, Id, Options,
+    Program, Size, UiError, Window, WindowId, run,
 };
 
 #[derive(Clone, Debug)]
@@ -71,6 +71,7 @@ impl App for Host {
                 | EmbedNews::Progress { .. }
                 | EmbedNews::Unsaved(_)
                 | EmbedNews::File(_)
+                | EmbedNews::OpenedAgain
                 | EmbedNews::Unused(..),
             )
             | Message::Closed(false) => Ok(()),
@@ -96,22 +97,34 @@ fn start(
     Ok(Host { window, embed, title: String::new() })
 }
 
+/// The first that is installed for text. Says which do not count.
+fn installed() -> Option<Application> {
+    let all = AllInstalled::read();
+    for (path, why) in &all.refused {
+        say(&format!("{}: {why}", path.display()));
+    }
+    all.for_media("text/plain").next().map(|found| found.application.clone())
+}
+
 fn main() -> ExitCode {
     let mut arguments = std::env::args_os().skip(1);
-    let (Some(file), Some(program)) = (arguments.next(), arguments.next()) else {
-        return say("usage: embed FILE PROGRAM [ARGUMENT...]");
-    };
-    // An application is started by its whole path.
-    let paths =
-        std::path::absolute(file).and_then(|file| Ok((file, std::path::absolute(program)?)));
-    let (file, program) = match paths {
-        Ok(paths) => paths,
-        Err(why) => return say(&why.to_string()),
+    let Some(file) = arguments.next().and_then(|file| std::path::absolute(file).ok()) else {
+        return say("usage: embed FILE [PROGRAM [ARGUMENT...]]");
     };
     let Some(file) = EmbedFile::new(&file, "text/plain") else {
         return say("the name of the file is too long");
     };
-    let application = arguments.fold(Application::new(program), Application::argument);
+    let application = match arguments.next().map(std::path::absolute) {
+        Some(Ok(program)) => {
+            let name = program.file_name().unwrap_or_default().to_string_lossy().into_owned();
+            Some(arguments.fold(Application::new(name, program), Application::argument))
+        }
+        Some(Err(why)) => return say(&why.to_string()),
+        None => installed(),
+    };
+    let Some(application) = application else {
+        return say("no application is installed that shows text in another's window");
+    };
     match run(Options::new("embed"), |program| start(program, file, &application)) {
         Ok(()) => ExitCode::SUCCESS,
         Err(why) => say(&why.to_string()),

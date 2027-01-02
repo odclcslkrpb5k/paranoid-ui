@@ -18,7 +18,7 @@ pub use fonts::{Face, FontFamily, fonts_from_bytes, fonts_to_bytes};
 pub use message::{HEAD, Header};
 pub use paranoid_ui_bytes::{
     Address, Button, Bytes, Color, Held, Key, List, Nonsense, Place, Rectangle, Side, Text,
-    Times120,
+    Times120, is_unseen,
 };
 pub use request::{Granted, Look, Moment, Request};
 

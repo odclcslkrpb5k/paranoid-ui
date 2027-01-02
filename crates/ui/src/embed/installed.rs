@@ -1,4 +1,4 @@
-//! Which programs can be formes: the small files that installers leave in two fixed folders. Each names a program to be started, so
+//! Which applications can be embedded: the small files that installers leave in two fixed folders. Each names a program to be started, so
 //! an entry counts only if nobody but the user and root could have written it, or its program, or could exchange either.
 
 use std::ffi::{OsStr, OsString};
@@ -13,32 +13,38 @@ use std::process::Command;
 use rustix::fs::{CWD, Dir, FileType, Mode, OFlags, Stat};
 use rustix::io::Errno;
 
-use crate::chase::{Program, line};
+use paranoid_ui_guest::is_unseen;
+
+use super::Application;
 
 /// Where packages leave them.
-const PACKAGES: &str = "/usr/share/paranoid/formes";
+const PACKAGES: &str = "/usr/share/paranoid/embedded";
 /// Where the user's own are, in the home folder.
-const OWN: &str = ".local/share/paranoid/formes";
+const OWN: &str = ".local/share/paranoid/embedded";
 /// The end of an entry's name.
-const ENDING: &str = "forme";
+const ENDING: &str = "embedded";
 /// What an entry begins with.
-const FIRST_LINE: &str = "paranoid-forme 1";
+const FIRST_LINE: &str = "paranoid-embedded 1";
 /// The most bytes of an entry.
 const MOST: usize = 16 << 10;
+/// The most arguments of a program.
+const MOST_ARGUMENTS: usize = 16;
 /// The most entries of a folder.
 const MOST_ENTRIES: usize = 256;
 /// The most bytes of the lists of users and groups.
 const MOST_USERS: usize = 4 << 20;
 
-/// A program that is installed as a forme.
+/// An application that is installed and can be embedded.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Installed {
     /// Its application's id, such as `org.example.Viewer`. A desktop's setting for the usual program of a type names the same.
     pub id: String,
     /// Checked again before each start, and what was checked is what is started.
-    pub program: Program,
+    pub application: Application,
     /// The types it shows, such as `text/markdown`.
     pub media: Vec<String>,
+    /// It says that it reads files in something locked in. Otherwise a hostile file can do there what the application can. That is its own word and no proof.
+    pub reads_locked_in: bool,
 }
 
 /// Why an entry, or a whole folder of them, does not count.
@@ -82,14 +88,14 @@ impl fmt::Display for Refused {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct AllInstalled {
     /// The user's own first, each folder by its ids.
-    pub formes: Vec<Installed>,
+    pub applications: Vec<Installed>,
     /// What does not count. Show it where somebody sees it: a folder that others may write to is the usual reason for a program that is
     /// not found. An installer finds its own entry here if it does not count.
     pub refused: Vec<(PathBuf, Refused)>,
 }
 
 impl AllInstalled {
-    /// Reads `~/.local/share/paranoid/formes` and `/usr/share/paranoid/formes`. No variable of the environment changes these: the
+    /// Reads `~/.local/share/paranoid/embedded` and `/usr/share/paranoid/embedded`. No variable of the environment changes these: the
     /// home folder is the one that `/etc/passwd` has. An entry of the user's replaces the one of a package with its id. It
     /// reads files, so do it on a thread.
     #[must_use]
@@ -99,7 +105,7 @@ impl AllInstalled {
 
     /// Those that show this type. If there are several, take the one whose id the desktop has for it, or else the first.
     pub fn for_media(&self, media: &str) -> impl Iterator<Item = &Installed> {
-        self.formes.iter().filter(move |forme| forme.media.iter().any(|one| one == media))
+        self.applications.iter().filter(move |found| found.media.iter().any(|one| one == media))
     }
 
     /// The same in a system whose root is this folder.
@@ -125,11 +131,11 @@ impl AllInstalled {
         for name in names.into_iter().take(MOST_ENTRIES) {
             let path = folder.join(&name);
             let id = path.file_stem().and_then(OsStr::to_str).unwrap_or_default().to_owned();
-            if self.formes.iter().any(|forme| forme.id == id) {
+            if self.applications.iter().any(|one| one.id == id) {
                 continue;
             }
             match trust.entry(&path, id, root) {
-                Ok(forme) => self.formes.push(forme),
+                Ok(found) => self.applications.push(found),
                 // Its program was removed.
                 Err(None) => {}
                 Err(Some(why)) => self.refused.push((path, why)),
@@ -285,10 +291,10 @@ impl Trust {
             return Err(Some(Refused::Name));
         }
         let bytes = self.read(path, MOST)?;
-        let mut forme = parse(&bytes, id).map_err(|line| Some(Refused::Line(line)))?;
-        self.program(&forme.program.path)?;
-        forme.program.installed = Some(root.to_owned());
-        Ok(forme)
+        let mut found = parse(&bytes, id).map_err(|line| Some(Refused::Line(line)))?;
+        self.program(&found.application.program)?;
+        found.application.installed = Some(root.to_owned());
+        Ok(found)
     }
 
     /// Finds a program that can be started.
@@ -306,20 +312,21 @@ fn open_root(root: &Path) -> Result<OwnedFd, Errno> {
     rustix::fs::openat(CWD, root, flags, Mode::empty())
 }
 
-/// What starts a program. An installed one is checked again, as much may have changed since it was found, and is started by the
+/// What starts an application. An installed one is checked again, as much may have changed since it was found, and is started by the
 /// descriptor that was checked, which must stay open until then.
-pub(crate) fn command(program: &Program) -> io::Result<(Command, Option<OwnedFd>)> {
-    /// Below it are the numbers at which a forme finds what it is given.
+pub(super) fn command(application: &Application) -> io::Result<(Command, Option<OwnedFd>)> {
+    /// Below it are the numbers at which a program finds what it is given.
     const FREE: i32 = 10;
-    let Some(root) = &program.installed else { return Ok((Command::new(&program.path), None)) };
+    let path = &application.program;
+    let Some(root) = &application.installed else { return Ok((Command::new(path), None)) };
     let trust = Trust::new(open_root(root)?, rustix::process::geteuid().as_raw()).0;
-    let checked = trust.program(&program.path).map_err(|why| match why {
+    let checked = trust.program(path).map_err(|why| match why {
         Some(why) => io::Error::new(io::ErrorKind::PermissionDenied, why.to_string()),
         None => io::ErrorKind::NotFound.into(),
     })?;
     let checked = rustix::io::fcntl_dupfd_cloexec(&checked, FREE)?;
     let mut command = Command::new(format!("/proc/self/fd/{}", checked.as_raw_fd()));
-    command.arg0(&program.path);
+    command.arg0(path);
     Ok((command, Some(checked)))
 }
 
@@ -367,7 +374,8 @@ fn parse(bytes: &[u8], id: String) -> Result<Installed, usize> {
     if lines.next().is_none_or(|(_, first)| first != FIRST_LINE) {
         return Err(1);
     }
-    let (mut name, mut path, mut media, mut end) = (None, None, Vec::new(), 2);
+    let (mut name, mut path, mut reads, mut end) = (None, None, None, 2);
+    let (mut media, mut arguments) = (Vec::new(), Vec::new());
     for (number, text) in lines {
         end = number.saturating_add(1);
         if text.is_empty() || text.starts_with('#') {
@@ -376,8 +384,15 @@ fn parse(bytes: &[u8], id: String) -> Result<Installed, usize> {
         let (key, value) = text.split_once('=').ok_or(number)?;
         let is_new = match key {
             // Nothing in it may be unseen.
-            "name" => !value.is_empty() && line(value) == value && name.replace(value).is_none(),
+            "name" => {
+                !value.is_empty() && !value.contains(is_unseen) && name.replace(value).is_none()
+            }
             "program" => Path::new(value).is_absolute() && path.replace(value).is_none(),
+            "argument" => {
+                arguments.push(value);
+                !value.is_empty() && arguments.len() <= MOST_ARGUMENTS
+            }
+            "reads" => matches!(value, "locked-in" | "openly") && reads.replace(value).is_none(),
             "type" => {
                 media.push(value.to_owned());
                 is_media(value)
@@ -388,8 +403,12 @@ fn parse(bytes: &[u8], id: String) -> Result<Installed, usize> {
             return Err(number);
         }
     }
-    let (Some(name), Some(path), false) = (name, path, media.is_empty()) else { return Err(end) };
-    Ok(Installed { id, program: Program::new(name, path), media })
+    let (Some(name), Some(path), Some(reads), false) = (name, path, reads, media.is_empty()) else {
+        return Err(end);
+    };
+    let application =
+        arguments.into_iter().fold(Application::new(name, path), Application::argument);
+    Ok(Installed { id, application, media, reads_locked_in: reads == "locked-in" })
 }
 
 /// Letters, digits, dots, dashes and `_`, and no dot in front.

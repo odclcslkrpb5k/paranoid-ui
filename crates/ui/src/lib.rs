@@ -59,7 +59,7 @@ pub use editor::{
     Edit, Editor, EditorPlace, EditorText, Edits, Find, FindBar, Finding, Indent, LineEnds,
     LineMark, LinePart, LinePoint, MOST_CARETS, NotInOrder, Selected, TextBlock, TextCopy, Version,
 };
-pub use embed::{Application, Embed, EmbedFile, EmbedNews};
+pub use embed::{AllInstalled, Application, Embed, EmbedFile, EmbedNews, Installed, Refused};
 pub use embeds::EmbedsClosed;
 pub use files::{FileAnswer, FileDialog, FileEvent, FileRequest};
 pub use fonts::{FontChoice, FontFiles, Fonts, FontsError, GivenFont, Typefaces, Typesetter};

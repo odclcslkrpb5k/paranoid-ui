@@ -6,11 +6,13 @@
 
 mod input;
 mod parts;
+mod unseen;
 
 use std::fmt;
 
 pub use input::{Button, Held, Key, Side, Times120};
 pub use parts::{Address, Bytes, Color, List, Part, Place, Rectangle, Rest, Text};
+pub use unseen::{in_sight, is_unseen};
 
 /// The other side said something that means nothing. It is not to be listened to any longer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

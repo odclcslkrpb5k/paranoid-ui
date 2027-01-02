@@ -40,6 +40,15 @@ const fn newest(question: &Question) -> Option<u8> {
     }
 }
 
+/// All that the user does.
+const fn is_by_user(question: &Question) -> bool {
+    is_input(question)
+        || matches!(
+            question,
+            Question::Release { .. } | Question::Leave { .. } | Question::Cancel {}
+        )
+}
+
 /// Input that the user makes as fast as they like.
 const fn is_input(question: &Question) -> bool {
     matches!(
@@ -85,8 +94,18 @@ impl Queue {
         }
     }
 
-    pub(crate) fn pop(&mut self) -> Option<(Question, Option<Returned>)> {
-        self.0.pop_front()
+    /// Before everything that waits: what the user did meanwhile is for afterwards.
+    pub(crate) fn push_first(&mut self, question: Question) {
+        self.0.push_front((question, None));
+    }
+
+    /// The next, or with `is_shut` the next that the user has nothing to do with.
+    pub(crate) fn pop(&mut self, is_shut: bool) -> Option<(Question, Option<Returned>)> {
+        if !is_shut {
+            return self.0.pop_front();
+        }
+        let at = self.0.iter().position(|(question, _)| !is_by_user(question))?;
+        self.0.remove(at)
     }
 }
 
@@ -97,7 +116,7 @@ mod tests {
     use super::*;
 
     fn all(queue: &mut Queue) -> Vec<Question> {
-        std::iter::from_fn(|| queue.pop()).map(|(question, _)| question).collect()
+        std::iter::from_fn(|| queue.pop(false)).map(|(question, _)| question).collect()
     }
 
     const fn at(x: i32) -> Place {

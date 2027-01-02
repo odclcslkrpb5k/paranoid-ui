@@ -172,6 +172,19 @@ impl<M> Button<M> {
         }
     }
 
+    /// One that the toolkit itself has a use for, and that sends nothing.
+    pub(crate) fn silent(text: &str) -> Self {
+        Self {
+            text: text.to_owned(),
+            message: None,
+            closes: false,
+            letter: None,
+            icon: ButtonIcon::default(),
+            is_compact: false,
+            recorder: None,
+        }
+    }
+
     /// A picture before the text, or alone if that is empty: one of your own, or an `Icon` in the colour of the text.
     /// Without text, give it a tip.
     #[must_use]

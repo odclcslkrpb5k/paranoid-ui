@@ -13,6 +13,7 @@ use paranoid_ui_base::{
 use crate::choices::OpenList;
 use crate::clipboard::{ClipboardAsk, Reader};
 use crate::drag::{Drag, Guest, Rule};
+use crate::embed::help::Help;
 use crate::entry::Outcome;
 use crate::fonts::{Fonts, SharedFonts, Typefaces};
 use crate::host::{Hold, Timer};
@@ -205,6 +206,7 @@ pub struct Ui<M> {
     pub(crate) reveal: Option<Raw>,
     /// The views that show other applications, and the name of this window for those.
     pub(crate) embeds: Vec<Raw>,
+    pub(crate) helps: Vec<Help<M>>,
     pub(crate) window_name: String,
     /// It is shown in another program's window, where the keyboard goes on once it was at the last widget.
     pub(crate) is_served: bool,
@@ -302,6 +304,7 @@ impl<M: Clone + 'static> Ui<M> {
             menu_at: None,
             reveal: None,
             embeds: Vec::new(),
+            helps: Vec::new(),
             window_name: String::new(),
             is_served: false,
             was_unused: false,
@@ -1563,6 +1566,9 @@ impl<M: Clone + 'static> Ui<M> {
 
     /// What a click does.
     fn activate(&mut self, raw: Raw) {
+        if self.press_help(raw) {
+            return;
+        }
         let Some(node) = self.tree.get(raw) else {
             return;
         };

@@ -154,7 +154,7 @@ impl<M: 'static> Embed<M> {
             | Event::KeyRepeats
             | Event::Fullscreen(_) => return Response::none(),
         };
-        self.queue.push(question, None);
+        self.input(question, None);
         self.pump(Response::none())
     }
 }

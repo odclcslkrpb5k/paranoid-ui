@@ -91,6 +91,7 @@ process where the standard library says so. Offsets into lists are those of `rea
 A view of another application, and a window in another program's (`embed.rs` and `served.rs` in `crates/ui`, the same day), brought 501, as each is generic over its program's messages and counted for every program. No new kind: the standard
 library's maps, queues, clocks and threads checking themselves, the fonts' `RefCell` as in every view, and x11rb as in every window. A picture is as large as the memory that it is in, which has a limit before anything is asked for.
 Closing (the same day) brought 160 more of the same kinds.
+Starting installed applications and the row above a view in trouble (2027-01-02) brought some 460, most of them names that changed: the standard library's, as it starts a program, checks itself and its child in many places.
 
 The editor's text in shared pieces (2026-12-30) brought 109. The new ones by kind are the text's `RefCell`: it is borrowed only within the methods of `EditorText`, none of which calls anything of the
 application's, so no borrow meets another. `Heights::follow` takes parts out of a list at places that it has bounded by its length. The rest is searching for `\r\n`, and what was there under other names.

@@ -44,7 +44,7 @@ The left column is what a program without a window in front can't do on Wayland,
 
 ## The start
 
-1. The host finds the application's entry, as version 1 finds formes: a fixed folder, owners and rights checked, an application's id, the types of files, the program and its arguments. **The entry also says whether the
+1. The host finds the application's entry ("Finding applications"): a fixed folder, owners and rights checked, an application's id, the types of files, the program and its arguments. **The entry also says whether the
    application reads files locked in** (*Mainsheet*). That is the application's statement and no proof; the host may show it.
 2. It starts that program with the line as its standard input, and the host's environment without what belongs to the host alone: start-up tokens and `GIT_*`. This is never the same as `foresheet FILE`, which opens a window as always (*Foresheet*).
    Standard output and error go nowhere: the guest outlives its host, and a pipe that nobody empties would stop it.
@@ -149,7 +149,7 @@ It may ask the host for:
 
 1. **"May you close?"** has a number, another each time, which the answers repeat: what the user said to an earlier question is no answer to this one, or somebody's text is lost by it (*Mainsheet*). It goes to the views concerned, **to the next one only once the last one is ready,** so that the user never has five dialogs at once (*Quoin*). Each answers `Ready`, `Stays` or `Asking`. With `Asking` the host shows that view, and the guest asks its user in a dialog of its own. It says `Ready` only **once the save has ended** (*Foresheet*), and `Stays` if that failed.
    **After "don't save" it is ready, and has thrown nothing away yet:** a later view may still say `Stays`, and then this one goes on with its text. Only **Close** throws away (*Mainsheet*), **and only what the user has said so of.** If something else has become unsaved since `Ready`, as its file was deleted, it gets a window, as when the line ends (*Foresheet*). Both get a test with a planted bug.
-2. A view that is ready gets no more input. When all are, the host sends **Close** to each. If one stays, it sends **Go on** to those before it, and asks no more.
+2. A view that is ready gets no more input, and its menus close. Keys that were typed before its word wait: for **Go on,** or for nothing. And if something reaches it all the same, its word is void, and its user is asked again (*Mainsheet*). When all are, the host sends **Close** to each. If one stays, it sends **Go on** to those before it, and asks no more.
 
 **The toolkit runs this,** for a tab, a window, or every view on a stick that is to be unmounted (*Quoin*): the host names the views, and hears once that all are closed, or which one stays.
 
@@ -160,9 +160,9 @@ An application that only reads says `Ready` at once, so it needs no mark of its 
 | | |
 |---|---|
 | The guest | The host lives and keeps the tab: it ended, and a button opens the file again. Never by itself, or a file that ends programs would do so for ever. One program with several views ends them all (*Foresheet*) |
-| The guest doesn't answer | The host says so, and offers to wait, to close the view, or to **end the program** (*Mainsheet*: one that computes for ever would otherwise stay, and the next try starts another). With the last it says how many other views and windows that program has, and how many of them are unsaved, as the guest last told. **By itself it ends no process,** but for one that it started and that never said its first bytes. Closing is the next row, for when the guest comes to |
+| The guest doesn't answer | The host says so, and offers to wait, to close the view, or to **end the program** (*Mainsheet*: one that computes for ever would otherwise stay, and the next try starts another). With the last it says how many other views and windows that program has, and how many of them are unsaved, as the guest last told. **By itself it ends no process.** Closing is the next row, for when the guest comes to |
 | The line, without a Close, **whatever ended it:** nonsense from the host and a fault of the system too; or with a Close that the guest was not ready for | A view with something unsaved becomes a window of the guest's own. All others close |
-| The program never says that it is there | After 5 s the host says that it hangs. After 20 s it ends it, as it was started for this alone and has no work of anybody's |
+| The program never says that it is there | After 5 s the host says that it hangs. After 20 s it gives up. It ends the program only when the user says so: it may be one that ignores the line, and somebody types in its window (*Mainsheet*) |
 | Guest and host at once, or the session | The application's recovery, as always |
 
 **Which process it is** the host may not take from the guest's word, nor from `SO_PEERCRED`, which names whoever made the line, so the host itself (tried). The kernel puts the sender's number on each message (`SCM_CREDENTIALS`), if the host asked for that before it gave the line away. So (*Mainsheet*):
@@ -264,7 +264,7 @@ its question over it. So what the application knows decides, and not what it has
 
 ```rust,ignore
 let embed = ui.add_embed(root, Size::new(200, 100), Message::Embed)?;      // Message::Embed(EmbedNews)
-ui.show_in(embed, &Application::new("/usr/bin/viewer").argument("--embedded"), file)?;     // EmbedFile::new(path, "text/plain")
+ui.show_in(embed, &Application::new("Viewer", "/usr/bin/viewer").argument("--embedded"), file)?;     // EmbedFile::new(path, "text/plain")
 
 // A tab, all of a window, or every view of a file on a stick. One message at the end: EmbedsClosed::All, or Stays and which one.
 program.close_embeds(&[(window, embed), ...], Message::Closed);
@@ -280,10 +280,44 @@ the page to fetch: that was the support code.
 - It costs a second copy of each picture (0.2 ms at 900x650, measured for one), and the start of a whole Galley in the place of its page. Not measured.
 - No entry of version 1 was ever installed, so its folder and its finder become those of the guests, and nothing has to be carried over.
 
+## Finding applications
+
+An installer leaves one small file for each application, in `~/.local/share/paranoid/embedded/`, or for packages in `/usr/share/paranoid/embedded/` (*Quoin's* proposal). Its name is the
+application's id with `.embedded`, such as `org.example.Viewer.embedded`:
+
+```text
+paranoid-embedded 1
+name=Viewer
+program=/home/me/.local/bin/viewer
+argument=--embedded
+reads=locked-in
+type=text/markdown
+type=text/plain
+```
+
+- `name`, `program` and `reads` stand there once, `type` once or more, `argument` up to 16 times. The path is absolute. `reads` is `locked-in` if the application reads files only in something locked in, and otherwise `openly`, as an editor must: its own word,
+  which the host may show. An empty line and one that begins with `#` say nothing. Anything
+  else, and a name with signs that nobody sees, refuses the entry.
+- The two folders are fixed, and no variable of the environment changes them. Not even `HOME`: the home folder is the one that `/etc/passwd` has. A user who is not in that file, but in
+  one on a network, has only the applications of packages.
+- An entry, its program, every folder above them and every link on the way must belong to the user or root, and nobody else may write to them, or it could be exchanged (*Mainsheet*).
+  The one exception: the user's own group may write, if it has the user's name, nobody else is in it, and the file has no list of further people. Ubuntu makes all new files so. All that is judged by
+  `/etc/passwd` and `/etc/group`: somebody whom only a directory on a network puts in that group is not seen. Whoever has such a directory installs to `/usr/share`. A line that
+  begins with `+` tells of one, and then there is no exception.
+- An entry whose program is gone is passed over without a word. What else does not count is told to the host with its reason, and with the folder, link or file that is at fault. A host shows that where the user sees it, and an installer looks for
+  its own entry there when it has written it. An ordinary desktop can fail: the set-up of virtual machines may put its own user into the user's group, and then `~/.local` with 775 is
+  refused, rightly. `chmod go-w` is the remedy, and `Refused` says so (*Mainsheet*).
+- A program is checked again before each start, as much may have changed since the host began. It is started by the descriptor that was checked, so it can be no script.
+- The user's own come first, and replace those of packages with the same id. One of the user's that does not count hides nothing: then the package's is used (*Quoin*). If several show one type, the host takes the one whose id the desktop has as the usual program for it, or else
+  the first.
+- An installer writes an entry only for the usual place. A build for trying out writes none, or two programs would claim one type. It writes to a name with a dot in front, and renames that.
+
+`AllInstalled::read` does all this, and `for_media` gives those for a type. It reads files, so do it on a thread. The host finds a file's type itself.
+
 ## What a host still writes itself
 
 The list that this is judged by (*Quoin*): its tabs and their titles; the status line; bringing a tab and its window forward; opening another file; what a key does that comes back; and when to close. **Whatever else turns up when Quoin shows Foresheet belongs in the toolkit.** The first to turn up (*Quoin*, 2027-01-01): the row above a view in trouble,
-with "End Program", "Open Again" and the question before. It comes into the widget.
+with "End Program", "Open Again" and the question before. It is in the widget since (2027-01-02), given the application's name.
 
 **When a view has ended, or hangs, keys are the host's again.** Delete must not do there what it does to files.
 

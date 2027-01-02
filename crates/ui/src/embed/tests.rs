@@ -5,7 +5,7 @@ use paranoid_ui_text::TextSize;
 
 use super::*;
 use crate::fonts::{FontFiles, Fonts};
-use crate::widget::Button as PushButton;
+use crate::widget::{Button as PushButton, Label};
 use std::os::fd::{AsFd as _, OwnedFd};
 use std::path::Path;
 
@@ -305,9 +305,73 @@ fn an_answer_to_an_earlier_question_closes_nothing() {
     assert_eq!(window.closing(), Closing::Ready);
     assert_eq!(window.ui.take_messages(), [EmbedNews::Asking]);
     // What is done to it now might be lost.
+    window.ui.event(Event::Key(Key::Char('x'), HELD));
     assert_eq!(window.click(Button::Left), []);
     window.change(Embed::go_on);
+    assert_eq!(window.answer_all(), [Question::GoOn {}], "nor does it come later");
     assert!(window.click(Button::Left).iter().any(|q| matches!(q, Question::Press { .. })));
+}
+
+/// Keys that were typed before the word came wait: for going on, or for nothing. And a menu that is open closes.
+#[test]
+fn nothing_that_the_user_does_follows_the_word_that_it_may_be_closed() {
+    for goes_on in [false, true] {
+        let mut window = Window::new();
+        window.click(Button::Right);
+        window.say(popup(1, 0, false));
+        let menu = window.ui.popups()[0].id;
+        window.change(Embed::may_close);
+        window.ui.popup_event(menu, Event::Key(Key::Char('x'), HELD));
+        // It hears the question, says "ready" to it, and the key waits behind that.
+        window.ui.hear_embeds();
+        let Asked::Question(Question::MayClose { ask }) = window.guest.hear() else { panic!() };
+        assert!(window.guest.say(&Said::Ready { ask }, None).is_ok());
+        window.guest.done(true);
+        let asked = window.answer_all();
+        assert_eq!(asked, [Question::PopupGone { number: 1 }]);
+        window.ui.popup_event(menu, Event::Key(Key::Enter, HELD));
+        window.ui.popup_event(menu, Event::Pressed(Point::new(3, 4), Button::Left, HELD, 9));
+        assert_eq!(window.answer_all(), []);
+        window.change(if goes_on { Embed::go_on } else { Embed::say_close });
+        let heard = window.answer_all();
+        if goes_on {
+            assert!(matches!(heard[..], [Question::GoOn {}, Question::Key { .. }]), "{heard:?}");
+        } else {
+            assert_eq!(heard, [Question::Close {}]);
+        }
+    }
+}
+
+/// The button at the top, pressed twice.
+#[test]
+fn two_closings_of_one_view_ask_the_user_once() {
+    let mut window = Window::new();
+    let program = crate::program::WindowId::for_tests(1);
+    let views = [(program, window.embed)];
+    let message = |closed| match closed {
+        crate::EmbedsClosed::All => EmbedNews::CloseMe,
+        crate::EmbedsClosed::Stays(..) => EmbedNews::Asking,
+    };
+    let mut all: Vec<_> = (0..2).map(|_| crate::embeds::Closings::new(&views, message)).collect();
+    let (mut asked, mut ended) = (0, Vec::new());
+    for _ in 0..100 {
+        for closing in std::mem::take(&mut all) {
+            match closing.go(&mut |_, act| act(&mut window.ui)) {
+                Ok(message) => ended.push(message),
+                Err(closing) => all.push(closing),
+            }
+        }
+        window.ui.hear_embeds();
+        while let Asked::Question(question) = window.guest.hear() {
+            if let Question::MayClose { ask } = question {
+                asked += 1;
+                assert!(window.guest.say(&Said::Stays { ask }, None).is_ok());
+            }
+            window.guest.done(true);
+            window.ui.hear_embeds();
+        }
+    }
+    assert_eq!((asked, ended), (1, vec![EmbedNews::Asking, EmbedNews::Asking]));
 }
 
 /// Only one that is ready hears that it is closed: another one takes that for leave to throw everything away.
@@ -343,6 +407,29 @@ fn one_that_is_busy_still_hears_that_it_is_closed() {
     assert!(window.ui.embed(window.embed.raw).unwrap().is_open());
     assert_eq!(window.answer_all(), [Question::Speak {}, Question::Close {}]);
     assert!(!window.ui.embed(window.embed.raw).unwrap().is_open());
+}
+
+/// Who leaves one of several hears of it, for it stays there empty if another says no.
+#[test]
+fn a_view_that_is_left_says_so() {
+    let mut window = Window::new();
+    window.may_close();
+    window.change(Embed::abandon);
+    window.change(Embed::abandon);
+    assert!(matches!(window.ui.take_messages()[..], [EmbedNews::Ended(_)]));
+    window.ui.hear_embeds();
+    let (_, buttons) = row(&window.ui).unwrap();
+    assert_eq!(buttons, [""; 0], "there is nothing that it could open again");
+}
+
+/// What a stranger says is shown with a sign for what nobody would see.
+#[test]
+fn a_title_does_not_look_like_another() {
+    let mut window = Window::new();
+    let title = Text::cut("a\u{202e}gpj.exe");
+    window.say(vec![(Said::Title { title }, None)]);
+    let title = String::from("a\u{fffd}gpj.exe");
+    assert_eq!(window.ui.take_messages(), [EmbedNews::Title(title)]);
 }
 
 /// Two views in one window, and what their applications say one after the other.
@@ -425,27 +512,95 @@ fn a_program_that_says_nothing_hangs_and_then_is_given_up() {
     let embed = ui.add_embed(root, Size::new(20, 20), |news| news).unwrap();
     ui.layout(Size::new(100, 100));
     // It knows nothing of lines, and would stay for ever.
-    let sleep = Application::new("/usr/bin/sleep").argument("60");
+    let sleep = Application::new("Sleep", "/usr/bin/sleep").argument("60");
     let file = EmbedFile::new(Path::new("/a/file"), "text/plain").unwrap();
     ui.show_in(embed, &sleep, file).unwrap();
     let process = ui.embed(embed.raw).unwrap().started.as_ref().unwrap().try_clone().unwrap();
+    let is_over = || {
+        let mut wait = [rustix::event::PollFd::new(&process, rustix::event::PollFlags::IN)];
+        let moment = rustix::event::Timespec { tv_sec: 0, tv_nsec: 300_000_000 };
+        rustix::event::poll(&mut wait, Some(&moment)) == Ok(1)
+    };
     ui.advance(Duration::from_secs(6));
     ui.hear_embeds();
     assert_eq!(ui.take_messages(), [EmbedNews::Hangs(true)]);
     // Keys are the window's now, so that the buttons that help can be reached.
-    let button = ui.add(root, PushButton::new("End it", EmbedNews::CloseMe)).unwrap();
-    ui.focus(embed).unwrap();
-    ui.event(Event::Key(Key::Tab, HELD));
-    assert_eq!(ui.focus, Some(button.raw));
-    ui.focus(embed).unwrap();
     ui.on_key(|_, _| Some(EmbedNews::BringForward));
+    ui.focus(embed).unwrap();
     ui.event(Event::Key(Key::F(5), HELD));
     assert_eq!(ui.take_messages(), [EmbedNews::BringForward]);
     ui.advance(Duration::from_secs(15));
     assert!(matches!(ui.take_messages()[..], [EmbedNews::Ended(_)]));
-    let mut wait = [rustix::event::PollFd::new(&process, rustix::event::PollFlags::IN)];
-    let second = rustix::event::Timespec { tv_sec: 5, tv_nsec: 0 };
-    assert_eq!(rustix::event::poll(&mut wait, Some(&second)), Ok(1), "it is still there");
+    // Somebody may have typed into a window of its own: whether it is to end is for them to say.
+    assert!(!is_over() && ui.embed(embed.raw).unwrap().can_end_program());
+    assert!(ui.embed(embed.raw).unwrap().end_program() && is_over());
+}
+
+/// What the row above a view says, if it is there, and which of its buttons are.
+fn row(ui: &Ui<EmbedNews>) -> Option<(String, Vec<String>)> {
+    let help = &ui.helps[0];
+    let text = |raw: Raw| {
+        let kind = &ui.tree.get(raw).unwrap().kind;
+        let (Kind::Label(Label { text, .. }) | Kind::Button(PushButton { text, .. })) = kind else {
+            return String::new();
+        };
+        text.clone()
+    };
+    let is_there = |raw: Raw| ui.tree.get(raw).unwrap().visible;
+    let [line, said, buttons @ ..] = help.raws();
+    let buttons = buttons.into_iter().filter(|&raw| is_there(raw)).map(text).collect();
+    is_there(line).then(|| (text(said), buttons))
+}
+
+fn press(ui: &mut Ui<EmbedNews>, at: usize) {
+    ui.layout(Size::new(600, 300));
+    let rect = ui.tree.get(ui.helps[0].raws()[at]).unwrap().rect;
+    let middle = Point::new(rect.x().saturating_add(9), rect.y().saturating_add(9));
+    ui.event(Event::Pressed(middle, Button::Left, HELD, 100));
+    ui.event(Event::Released(middle, Button::Left));
+}
+
+/// Of a program that hangs, all that can be done without the host's help.
+#[test]
+fn a_row_above_the_view_says_what_is_wrong_and_helps() {
+    let mut ui = Ui::new(Fonts::from_files(FILES, TextSize::pixels(13)).unwrap()).unwrap();
+    let root = ui.root();
+    let embed = ui.add_embed(root, Size::new(20, 20), |news| news).unwrap();
+    ui.layout(Size::new(600, 300));
+    let sleep = Application::new("Sleep", "/usr/bin/sleep").argument("60");
+    let file = EmbedFile::new(Path::new("/a/file"), "text/plain").unwrap().token("once");
+    ui.show_in(embed, &sleep, file).unwrap();
+    ui.hear_embeds();
+    assert_eq!(row(&ui), None);
+    ui.advance(Duration::from_secs(6));
+    ui.hear_embeds();
+    let hangs = (String::from("Sleep does not answer."), vec![String::from("End Program…")]);
+    assert_eq!(row(&ui), Some(hangs.clone()));
+    // It asks before it ends anything, and can be told no.
+    press(&mut ui, 2);
+    let (text, buttons) = row(&ui).unwrap();
+    assert!(text.starts_with("End Sleep?") && buttons == ["End It", "Cancel"], "{text}");
+    let process = ui.embed(embed.raw).unwrap().started.as_ref().unwrap();
+    let mut wait = [rustix::event::PollFd::new(process, rustix::event::PollFlags::IN)];
+    let moment = rustix::event::Timespec { tv_sec: 0, tv_nsec: 200_000_000 };
+    assert_eq!(rustix::event::poll(&mut wait, Some(&moment)), Ok(0), "it still runs");
+    press(&mut ui, 4);
+    assert_eq!(row(&ui), Some(hangs));
+    press(&mut ui, 2);
+    press(&mut ui, 2);
+    let begun = Instant::now();
+    while ui.embed(embed.raw).unwrap().is_open() && begun.elapsed() < Duration::from_secs(5) {
+        ui.hear_embeds();
+    }
+    let (text, buttons) = row(&ui).unwrap();
+    assert!(text.contains("no longer shows this file") && buttons == ["Open Again"], "{text}");
+    let _said = ui.take_messages();
+    press(&mut ui, 3);
+    assert_eq!(ui.take_messages(), [EmbedNews::OpenedAgain]);
+    ui.hear_embeds();
+    assert!(ui.embed(embed.raw).unwrap().is_open() && row(&ui).is_none());
+    assert_eq!(ui.focus, Some(embed.raw));
+    assert!(ui.embed(embed.raw).unwrap().end_program());
 }
 
 #[test]

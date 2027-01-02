@@ -296,34 +296,7 @@ What the first real page met, Galley's (2026-12-29), under the lock:
 
 ## Finding formes
 
-An installer leaves one small file for each program, in `~/.local/share/paranoid/formes/`, or for packages in `/usr/share/paranoid/formes/` (*Quoin's* proposal). Its name is the
-application's id with `.forme`, such as `org.example.Viewer.forme`:
-
-```text
-paranoid-forme 1
-name=Viewer
-program=/home/me/.local/bin/viewer-forme
-type=text/markdown
-type=text/plain
-```
-
-- `name` and `program` stand there once, `type` once or more. The path is absolute, and there are never arguments. An empty line and one that begins with `#` say nothing. Anything
-  else, and a name with signs that nobody sees, refuses the entry.
-- The two folders are fixed, and no variable of the environment changes them. Not even `HOME`: the home folder is the one that `/etc/passwd` has. A user who is not in that file, but in
-  one on a network, has only the formes of packages.
-- An entry, its program, every folder above them and every link on the way must belong to the user or root, and nobody else may write to them, or it could be exchanged (*Mainsheet*).
-  The one exception: the user's own group may write, if it has the user's name, nobody else is in it, and the file has no list of further people. Ubuntu makes all new files so. All that is judged by
-  `/etc/passwd` and `/etc/group`: somebody whom only a directory on a network puts in that group is not seen. Whoever has such a directory installs to `/usr/share`. A line that
-  begins with `+` tells of one, and then there is no exception.
-- An entry whose program is gone is passed over without a word. What else does not count is told to the host with its reason, and with the folder, link or file that is at fault. A host shows that where the user sees it, and an installer looks for
-  its own entry there when it has written it. An ordinary desktop can fail: the set-up of virtual machines may put its own user into the user's group, and then `~/.local` with 775 is
-  refused, rightly. `chmod go-w` is the remedy, and `Refused` says so (*Mainsheet*).
-- A program is checked again before each start, as much may have changed since the host began. It is started by the descriptor that was checked, so it can be no script.
-- The user's own come first, and replace those of packages with the same id. One of the user's that does not count hides nothing: then the package's is used (*Quoin*). If several show one type, the host takes the one whose id the desktop has as the usual program for it, or else
-  the first.
-- An installer writes an entry only for the usual place. A build for trying out writes none, or two programs would claim one type. It writes to a name with a dot in front, and renames that.
-
-`AllInstalled::read` of `paranoid-ui-chase` does all this. The host finds a file's type itself.
+Nobody looks for them any more (owner, 2027-01-01): a forme belongs to the application that shows a page in it. What a host finds are whole applications, by the same rules: [embedding.md](embedding.md).
 
 ## Questions
 

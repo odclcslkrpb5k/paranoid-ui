@@ -10,7 +10,7 @@ use std::net::Shutdown;
 use std::os::fd::{AsFd as _, OwnedFd};
 use std::os::unix::net::UnixStream;
 use std::os::unix::process::ExitStatusExt as _;
-use std::process::{Child, ChildStderr, ExitStatus, Stdio};
+use std::process::{Child, ChildStderr, Command, ExitStatus, Stdio};
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -24,7 +24,6 @@ use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::time::{ClockId, clock_gettime};
 
 use crate::chase::Program;
-use crate::installed::command;
 
 /// How long a forme has for one request, for one that brings a file, and at most when it says that it is working.
 const PATIENCE: Duration = Duration::from_secs(5);
@@ -233,8 +232,7 @@ impl Running {
         let (line, theirs) = UnixStream::pair()?;
         line.set_nonblocking(true)?;
         start.stop.watch(&line)?;
-        // What was checked must stay open until it has started.
-        let (mut command, _checked) = command(&start.program)?;
+        let mut command = Command::new(&start.program.path);
         command
             .args(["--parent", &std::process::id().to_string()])
             .args(["--arena-mib", &start.heap.to_string()])

@@ -295,14 +295,14 @@ plant_host_reads_without_end() { sed -i 's/find(allowance.left())/find(allowance
 plant_login_name_looks_like_a_server() { sed -i 's/server.rsplit(.@.).next()/server.split(\x27@\x27).next()/' crates/chase/src/chase.rs; }
 plant_state_gone_to_is_of_today() { sed -i 's/self.wants.is_late |= !self.states.iter().any(|said| said == state);/self.wants.is_late |= self.states.iter().any(|said| said == state);/' crates/chase/src/chase.rs; }
 plant_marking_text_opens_a_link() { sed -i 's/filter(|_| !is_right \&\& far <= STILL)/filter(|_| !is_right || far <= STILL)/' crates/chase/src/chase.rs; }
-plant_a_strangers_forme_counts() { sed -i 's/stat.st_uid != 0 \&\& stat.st_uid != self.user {/stat.st_uid != 0 \&\& stat.st_uid == self.user {/' crates/chase/src/installed.rs; }
-plant_a_forme_that_others_can_write() { sed -i 's/mode.contains(Mode::WOTH) ||/mode.is_empty() ||/' crates/chase/src/installed.rs; }
-plant_group_of_two_may_write() { sed -i 's/|all| all.is_empty() || all == name/|all| !all.is_empty() || all == name/' crates/chase/src/installed.rs; }
-plant_list_of_people_is_not_seen() { sed -i 's/matches!(list, Err(/matches!(list, Ok(_) | Err(/' crates/chase/src/installed.rs; }
-plant_start_by_the_path() { sed -i 's/Command::new(format!("\/proc\/self\/fd\/{}", checked.as_raw_fd()))/Command::new(\&program.path)/' crates/chase/src/installed.rs; }
+plant_a_strangers_forme_counts() { sed -i 's/stat.st_uid != 0 \&\& stat.st_uid != self.user {/stat.st_uid != 0 \&\& stat.st_uid == self.user {/' crates/ui/src/embed/installed.rs; }
+plant_a_forme_that_others_can_write() { sed -i 's/mode.contains(Mode::WOTH) ||/mode.is_empty() ||/' crates/ui/src/embed/installed.rs; }
+plant_group_of_two_may_write() { sed -i 's/|all| all.is_empty() || all == name/|all| !all.is_empty() || all == name/' crates/ui/src/embed/installed.rs; }
+plant_list_of_people_is_not_seen() { sed -i 's/matches!(list, Err(/matches!(list, Ok(_) | Err(/' crates/ui/src/embed/installed.rs; }
+plant_start_by_the_path() { sed -i 's/Command::new(format!("\/proc\/self\/fd\/{}", checked.as_raw_fd()))/Command::new(path)/' crates/ui/src/embed/installed.rs; }
 plant_called_by_a_number() { sed -i 's/args_os().next().map/args_os().nth(1).map/' crates/forme-program/src/serve.rs; }
-plant_link_leads_out_of_the_check() { sed -i 's/Some(Component::RootDir) => way.truncate(1),/Some(Component::RootDir) => way.truncate(2),/' crates/chase/src/installed.rs; }
-plant_entry_with_arguments() { sed -i 's/^            _ => false,/            _ => true,/' crates/chase/src/installed.rs; }
+plant_link_leads_out_of_the_check() { sed -i 's/Some(Component::RootDir) => way.truncate(1),/Some(Component::RootDir) => way.truncate(2),/' crates/ui/src/embed/installed.rs; }
+plant_entry_with_arguments() { sed -i 's/^            _ => false,/            _ => true,/' crates/ui/src/embed/installed.rs; }
 plant_drag_lost_in_translation() { sed -i 's/drag: self.drag.map(|drag| drag.map(translate)),/drag: self.drag.map(|drag| drag.map(translate)).filter(|_| false),/' crates/ui/src/view.rs; }
 plant_webp_lies_on_its_side() { sed -i 's/turn = exif.map_or(Turn::NONE, Turn::of_exif);/turn = exif.map_or(Turn::NONE, |_| Turn::NONE);/' crates/image/src/file.rs; }
 plant_image_spoils_the_measure() { sed -i 's/if std::mem::take(\&mut self.is_odd) {/if std::mem::take(\&mut self.is_odd) \&\& took == 0 {/' crates/forme-program/src/slice.rs; }
@@ -397,7 +397,7 @@ plant_rows_beside_a_change_are_lost() { sed -i 's/ui.expose(Rect::new(0, damage.
 plant_picture_for_a_closed_menu_is_said() { sed -i 's/^            self.open.hear(&question);/            self.open.hear(\&Question::Speak {});/' crates/guest/src/guest.rs; }
 plant_unready_view_hears_that_it_is_closed() { sed -i 's/^        if self.closing != Closing::Ready {/        if self.closing == Closing::Leaving {/' crates/ui/src/embed.rs; }
 plant_line_ends_before_it_hears_of_closing() { sed -i 's/Response::none().timer(LEAVES, LEAVING)/Response::none().timer(LEAVES, LEAVING.min(Duration::ZERO))/' crates/ui/src/embed.rs; }
-plant_those_before_one_that_stays_are_closed() { sed -i 's/self.views.iter().take(self.at.saturating_add(1)) {/self.views.iter().skip(self.at) {/' crates/ui/src/embeds.rs; }
+plant_those_before_one_that_stays_are_closed() { sed -i 's/|embed| !matches!(embed.closing, Closing::Asked(_))) {/|embed| matches!(embed.closing, Closing::Stays)) {/' crates/ui/src/embeds.rs; }
 plant_two_pictures_of_one_in_an_answer() { sed -i 's/ \&\& self.pictures.insert(\*on)$/ \&\& (self.pictures.insert(*on) || *on == 0)/' crates/guest/src/open.rs; }
 plant_requests_without_end() { sed -i 's/self.asks.len() < limits::ASKS/self.asks.len() < limits::MESSAGES/' crates/guest/src/open.rs; }
 plant_silent_program_is_waited_for() { sed -i 's/.timer(NEVER_CAME, COMING)/.timer(ASK_AGAIN, COMING)/' crates/ui/src/embed.rs; }
@@ -405,6 +405,12 @@ plant_tip_goes_with_another_menu() { sed -i 's/if gone.contains(\&popup.on) {/if
 plant_host_closes_what_nobody_was_asked_about() { sed -i 's/^        if is_told \&\& self.leave(id) == Leave::Allowed {/        if is_told \&\& self.leave(id) != Leave::Asked {/' crates/ui/src/program.rs; }
 plant_guest_that_hangs_keeps_the_keys() { sed -i 's/^        if self.hangs \&\& matches!(event, ViewEvent::Key(..)) {/        if self.hangs \&\& matches!(event, ViewEvent::Cancelled) {/' crates/ui/src/embed.rs; }
 plant_host_that_is_gone_answers_nobody() { sed -i 's/^        let gone = self.asks.extract_if(.., |_, ask| ask.0 == id);/        let gone = self.asks.extract_if(.., |_, ask| ask.0 != id);/' crates/ui/src/program.rs; }
+plant_keys_after_the_word_are_closed_with_it() { sed -i 's/^        if is_work \&\& self.leave(id) == Leave::Allowed {/        if is_work \&\& self.leave(id) == Leave::Kept {/' crates/ui/src/program.rs; }
+plant_keys_that_wait_follow_the_word() { sed -i 's/match self.queue.pop(is_shut) {/match self.queue.pop(is_shut \&\& self.hangs) {/' crates/ui/src/embed.rs; }
+plant_menu_is_used_after_the_word() { sed -i 's/^        if !self.is_shut() {/        if !self.is_shut() || self.is_under_pointer {/' crates/ui/src/embed.rs; }
+plant_user_is_asked_twice() { sed -i 's/ else if closing == Closing::No \&\& waits_for.is_none() {/ else if closing == Closing::No {/' crates/ui/src/embeds.rs; }
+plant_program_is_ended_without_asking() { sed -i 's/^            if is_end \&\& is_asked \&\& !embed.end_program() {/            if is_end \&\& !embed.end_program() {/' crates/ui/src/embed/help.rs; }
+plant_title_looks_like_another() { sed -i 's/EmbedNews::Title(in_sight(title.as_str()))/EmbedNews::Title(title.as_str().to_owned())/' crates/ui/src/embed.rs; }
 plant_popup_keys_go_astray() { sed -i 's/let is_held = self.grab(id, Shared { mouse: true, keys: false })?;/let is_held = self.grab(id, Shared { mouse: true, keys: true })?;/' "$window"; }
 plant_window_stays_too_small() { sed -i 's/fixed.unwrap_or_else(|| now.max(min))/fixed.unwrap_or_else(|| now.max(now))/' "$window"; }
 plant_number_past_its_range() { sed -i 's/number.value = to.clamp(number.least, number.most);/number.value = to.clamp(number.least, number.most.max(9999));/' crates/ui/src/number.rs; }

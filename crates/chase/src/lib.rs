@@ -20,12 +20,10 @@ mod beside;
 mod chase;
 mod ends;
 mod finder;
-mod installed;
 mod line;
 mod queue;
 
 pub use beside::Beside;
 pub use chase::{Chase, ChaseNews, Formes, Program, Shown, Told, server};
-pub use installed::{AllInstalled, Installed, Refused};
 pub use line::End;
 pub use paranoid_ui_forme::{Action, Problem, Where};

@@ -1,4 +1,4 @@
-//! Shows a file by a program that is a forme: `host FORME FILE`, or `host FILE` by the first one that is installed for text. The title, the status and the link under the mouse are
+//! Shows a file by a program that is a forme: `host FORME FILE`. The title, the status and the link under the mouse are
 //! this program's; the page is the forme's, which runs locked in, in a process of its own. `plain` of `paranoid-ui-forme-program` is
 //! one for text.
 //!
@@ -10,9 +10,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use paranoid_ui::{App, Id, Label, Options, Program, Size, UiError, Window, WindowId, run};
-use paranoid_ui_chase::{
-    AllInstalled, Beside, Chase, ChaseNews, Formes, Program as Forme, Shown, Told, server,
-};
+use paranoid_ui_chase::{Beside, Chase, ChaseNews, Formes, Program as Forme, Shown, Told, server};
 use paranoid_ui_document::{Document, News, Watch};
 
 /// The most bytes of a file.
@@ -161,26 +159,15 @@ fn say(text: &str) -> ExitCode {
     ExitCode::FAILURE
 }
 
-/// The first that is installed for text. Says which do not count.
-fn installed() -> Option<Forme> {
-    let all = AllInstalled::read();
-    for (path, why) in &all.refused {
-        say(&format!("{}: {why}", path.display()));
-    }
-    all.for_media("text/plain").next().map(|forme| forme.program.clone())
-}
-
 fn main() -> ExitCode {
     let mut arguments = std::env::args_os().skip(1).map(PathBuf::from);
     let (forme, path) = match (arguments.next(), arguments.next()) {
         (Some(forme), Some(path)) => {
             let name = forme.file_name().unwrap_or_default().to_string_lossy().into_owned();
-            (Some(Forme::new(name, forme)), path)
+            (Forme::new(name, forme), path)
         }
-        (Some(path), None) => (installed(), path),
-        (None, _) => return say("host FORME FILE, or host FILE"),
+        _ => return say("host FORME FILE"),
     };
-    let Some(forme) = forme else { return say("No forme for text is installed") };
     let path = std::path::absolute(&path).unwrap_or(path);
     match run(Options::new("paranoid-ui-host"), |program| start(program, forme, path)) {
         Ok(()) => ExitCode::SUCCESS,

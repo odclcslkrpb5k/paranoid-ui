@@ -1089,10 +1089,22 @@ impl<M: Clone + 'static> Program<M> {
             | Event::Fingers(_)
             | Event::NoHold => {}
         }
+        self.user_goes_on(id, event);
         if let Some(ui) = self.window(id) {
             ui.event(event);
         }
         self.settle(app, moment)
+    }
+
+    /// The user has said what may be thrown away, and does something after that: it was not about this. Whatever the host says now, they are asked again.
+    fn user_goes_on(&mut self, id: WindowId, event: Event) {
+        let is_work = matches!(
+            event,
+            Event::Key(..) | Event::Pressed(..) | Event::Wheel(..) | Event::WheelAside(..)
+        );
+        if is_work && self.leave(id) == Leave::Allowed {
+            self.set_leave(id, Leave::No);
+        }
     }
 
     /// Gives input to the menu that is open in another window than `id`, or than the tray for `None`.
@@ -1299,6 +1311,7 @@ impl<M: Clone + 'static> Program<M> {
         event: Event,
         moment: Option<Moment>,
     ) -> Result<(), UiError> {
+        self.user_goes_on(id, event);
         if let Some(ui) = self.window(id) {
             ui.popup_event(popup, event);
         }
@@ -1714,11 +1727,18 @@ mod tests {
             program.allow_close(id);
             program.tell_host(id, HostNews::Unsaved(true));
         };
-        let asked: [(bool, Answer); 5] = [
+        let typed: Answer = |program, id| {
+            program.allow_close(id);
+            program
+                .user_goes_on(id, Event::Key(crate::Key::Char('x'), crate::Modifiers::default()));
+        };
+        let asked: [(bool, Answer); 6] = [
             (true, |_, _| {}),
             (true, |program, id| program.keep_open(id)),
             (true, |program, id| program.set_leave(id, Leave::No)),
             (true, changed),
+            // What is typed after "throw it away" was not meant by that.
+            (true, typed),
             (false, |program, id| program.allow_close(id)),
         ];
         for (is_told, answer) in asked {

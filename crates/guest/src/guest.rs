@@ -3,6 +3,7 @@
 use std::fs::File;
 use std::io;
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
+use std::path::{Path, PathBuf};
 
 use rustix::net::SocketType;
 
@@ -26,7 +27,17 @@ pub fn take_line() -> io::Result<Option<OwnedFd>> {
     }
     let line = rustix::io::fcntl_dupfd_cloexec(&given, 3)?;
     rustix::stdio::dup2_stdin(File::open("/dev/null")?.as_fd())?;
+    name_it();
     Ok(Some(line))
+}
+
+/// Takes the program's own name for lists of processes. An installed one is started by the number of a descriptor, and would be called by that.
+fn name_it() {
+    let own = std::env::args_os().next().map(PathBuf::from);
+    if let Some(name) = own.as_deref().and_then(Path::file_name) {
+        // Without it nothing is wrong but the name.
+        drop(std::fs::write("/proc/self/comm", name.as_encoded_bytes()));
+    }
 }
 
 /// What a look at the line brings.
