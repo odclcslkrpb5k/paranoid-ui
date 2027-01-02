@@ -10,8 +10,8 @@ use std::time::{Duration, Instant};
 
 use paranoid_ui_guest::memory::{Drawn, NotGood, seal, unseal};
 use paranoid_ui_guest::{
-    Address, Answer, Asked, Busy, Button, Bytes, Color, Guest, Heard, Held, Host, Key, NotSaid,
-    Place, Question, Rectangle, Said, Shape, Side, Spot, Text, Why, limits, take_line,
+    Address, Answer, Asked, Busy, Button, Bytes, Color, Guest, Heard, Held, Host, KNOWS, Key,
+    NotSaid, Place, Question, Rectangle, Said, Shape, Side, Spot, Text, Why, limits, take_line,
 };
 use proptest::prelude::*;
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
@@ -30,6 +30,23 @@ fn both() -> io::Result<(Host, Guest)> {
     let (there, nothing) = (host.hear(), guest.hear());
     let good = matches!(there, Heard::There) && nothing == Asked::Nothing;
     if good { Ok((host, guest)) } else { Err(io::ErrorKind::Other.into()) }
+}
+
+/// Two bare ends.
+#[expect(clippy::unwrap_used, reason = "a test helper: a panic is the failure")]
+fn pair() -> (OwnedFd, OwnedFd) {
+    let (family, kind) = (rustix::net::AddressFamily::UNIX, rustix::net::SocketType::SEQPACKET);
+    rustix::net::socketpair(family, kind, rustix::net::SocketFlags::CLOEXEC, None).unwrap()
+}
+
+/// The next message on a bare end, which is there already.
+#[expect(clippy::unwrap_used, reason = "a test helper: a panic is the failure")]
+fn receive(line: &OwnedFd) -> Vec<u8> {
+    let mut bytes = vec![0; 100];
+    let flags = rustix::net::RecvFlags::DONTWAIT;
+    let (length, _) = rustix::net::recv(line, &mut bytes[..], flags).unwrap();
+    bytes.truncate(length);
+    bytes
 }
 
 /// A host, and the bare line of a guest that says what it likes.
@@ -941,12 +958,59 @@ fn what_cannot_be_told_for_certain_is_not_ended() {
     assert!(!host.knows_program() && !host.end_program());
 }
 
+/// A host of the first days speaks first, in 16 bytes, and ends the line at any word that came later. It hears none.
+#[test]
+fn a_host_of_before_hears_only_what_it_knows() {
+    let (host, line) = pair();
+    send(&host, FIRST, &[]).unwrap();
+    let mut guest = Guest::new(line);
+    assert_eq!(receive(&host), FIRST, "it would not take a longer one");
+    assert_eq!(guest.hear(), Asked::Nothing);
+    send(&host, &[5], &[]).unwrap();
+    assert_eq!(guest.hear(), Asked::Question(Question::Speak {}));
+    assert!(matches!(guest.say(&Said::WritesNot {}, None), Err(NotSaid::NoSense)));
+    assert!(matches!(guest.say(&Said::Moved {}, None), Err(NotSaid::NoSense)));
+    assert!(guest.say(&Said::Here {}, None).is_ok());
+    guest.done(true);
+    assert_eq!((receive(&host), receive(&host)), (vec![1], vec![254, 1]));
+}
+
+/// And a guest of then speaks without having heard anything, and takes only such an answer.
+#[test]
+fn a_guest_of_before_is_asked_only_what_it_knows() {
+    let (mut host, line) = Host::new(MOST).unwrap();
+    send(&line, FIRST, &[]).unwrap();
+    assert!(matches!(host.hear(), Heard::There));
+    assert_eq!(receive(&line), FIRST);
+    assert!(!host.can_move());
+    assert_eq!(host.move_to(pair().0), Err(Busy));
+    let written = Question::Written { field: 1, text: Text::cut("a") };
+    assert_eq!(host.ask(&written), Err(Busy));
+    host.ask(&Question::Speak {}).unwrap();
+    assert_eq!(receive(&line), [5]);
+}
+
+/// One of later says that it knows more, and maybe more than that.
+#[test]
+fn both_sides_of_later_get_along_with_this_one() {
+    let later = [FIRST, &[99, 0, 1, 2, 3]].concat();
+    let (mut host, line) = Host::new(MOST).unwrap();
+    send(&line, &later, &[]).unwrap();
+    assert!(matches!(host.hear(), Heard::There) && host.can_move());
+    assert_eq!(receive(&line), [FIRST, &KNOWS.to_le_bytes()].concat());
+    let (host, line) = pair();
+    let mut guest = Guest::new(line);
+    send(&host, &later, &[]).unwrap();
+    assert_eq!(guest.hear(), Asked::Nothing);
+    assert_eq!(receive(&host), [FIRST, &KNOWS.to_le_bytes()].concat());
+}
+
 /// A guest gets the line to another host by the one that it has, and goes there only if somebody is at its other end.
 #[test]
 fn a_guest_goes_to_another_line() {
     let (mut old, mut guest) = both().unwrap();
     assert_eq!(old.ask(&Question::MoveTo {}), Err(Busy), "there is a line to go with it");
-    let (mut new, line) = Host::new(MOST).unwrap();
+    let (mut new, line) = Host::for_moving(MOST).unwrap();
     old.move_to(line).unwrap();
     assert_eq!(guest.hear(), Asked::Question(Question::MoveTo {}));
     let mut moved = Guest::new(guest.take_other_line().unwrap());
@@ -957,18 +1021,9 @@ fn a_guest_goes_to_another_line() {
     assert!(matches!(new.hear(), Heard::There));
     new.ask(&Question::Speak {}).unwrap();
     assert_eq!(moved.hear(), Asked::Question(Question::Speak {}));
-    let pair = || {
-        rustix::net::socketpair(
-            rustix::net::AddressFamily::UNIX,
-            rustix::net::SocketType::SEQPACKET,
-            rustix::net::SocketFlags::CLOEXEC,
-            None,
-        )
-        .unwrap()
-    };
     // Of a host that has ended since it said so, too: otherwise the view would be nowhere.
     let (mut old, mut guest) = both().unwrap();
-    let (_new, line) = Host::new(MOST).unwrap();
+    let (_new, line) = Host::for_moving(MOST).unwrap();
     old.move_to(line).unwrap();
     drop(old);
     std::thread::sleep(std::time::Duration::from_millis(50));

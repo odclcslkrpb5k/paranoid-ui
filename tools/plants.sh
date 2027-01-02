@@ -416,10 +416,13 @@ plant_unsure_key_is_sent() { sed -i 's/if self.is_ready \&\& self.is_unsettled \
 plant_words_for_a_place_that_was_left() { sed -i 's/self.spot.is_some() \&\& field == self.field {/self.spot.is_some() \&\& field <= self.field {/' crates/ui/src/served.rs; }
 plant_space_ends_the_program() { sed -i 's/if button == end \&\& !is_asked {/if button == end \&\& is_asked {/' crates/ui/src/embed/help.rs; }
 plant_any_number_opens_the_door() { sed -i 's/if said == secret \&\& handed.len() == 1/if said.len() == secret.len() \&\& handed.len() == 1/' crates/guest/src/door.rs; }
-plant_goes_where_nobody_is() { sed -i 's/unwrap_or_default()) == First::Ours;/unwrap_or_default()) != First::Nonsense;/' crates/guest/src/guest.rs; }
+plant_goes_where_nobody_is() { sed -i 's/let is_ours = matches!(peek_first(line), Some(First::Ours(_)));/let is_ours = matches!(peek_first(line), Some(First::Ours(_) | First::Other(_)));/' crates/guest/src/guest.rs; }
 plant_next_host_does_not_know_of_changes() { sed -i 's/for news in std::mem::take(&mut self.told) {/for news in std::mem::take(\&mut self.told).into_iter().take(1) {/' crates/ui/src/served.rs; }
 plant_accent_holds_a_space() { sed -i 's/if !is_mark(accent) || /if is_mark(accent) || /' crates/text/src/rich.rs; }
 plant_goes_to_a_host_that_is_gone() { sed -i 's/    is_ours \&\& poll(&mut wait, \(.*\)) == Ok(0)$/    is_ours \&\& poll(\&mut wait, \1).is_ok()/' crates/guest/src/guest.rs; }
+plant_old_host_hears_new_words() { sed -i 's/!said.is_known_to(self.knows)/!said.is_known_to(self.knows.max(KNOWS))/' crates/guest/src/guest.rs; }
+plant_old_guest_is_greeted_at_length() { sed -i 's/self.line.send(first_to(knows), None);/self.line.send(first_to(knows.max(1)), None);/' crates/guest/src/host.rs; }
+plant_released_message_is_changed() { sed -i 's/10 Least { width: Side, height: Side, }/10 Least { height: Side, width: Side, }/' crates/guest/src/answer.rs; }
 plant_popup_keys_go_astray() { sed -i 's/let is_held = self.grab(id, Shared { mouse: true, keys: false })?;/let is_held = self.grab(id, Shared { mouse: true, keys: true })?;/' "$window"; }
 plant_window_stays_too_small() { sed -i 's/fixed.unwrap_or_else(|| now.max(min))/fixed.unwrap_or_else(|| now.max(now))/' "$window"; }
 plant_number_past_its_range() { sed -i 's/number.value = to.clamp(number.least, number.most);/number.value = to.clamp(number.least, number.most.max(9999));/' crates/ui/src/number.rs; }

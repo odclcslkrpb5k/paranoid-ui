@@ -9,12 +9,12 @@ use paranoid_ui_bytes::Nonsense;
 use rustix::net::{AddressFamily, SocketFlags, SocketType, socketpair};
 
 use crate::answer::{Said, Word};
-use crate::line::{Came, First, Line, Message, Why, first, read_first};
+use crate::line::{Came, First, Line, Message, Why, first_to, read_first};
 use crate::memory::Memories;
 use crate::open::Open;
 use crate::process::Process;
 use crate::question::Question;
-use crate::{aside, limits};
+use crate::{KNOWS, aside, limits};
 
 /// All that a guest said to one question. It counts only now.
 ///
@@ -71,9 +71,14 @@ impl std::error::Error for Busy {}
 
 /// The host's end of the line.
 #[derive(Debug)]
+#[expect(clippy::struct_excessive_bools, reason = "independent facts, not one state")]
 pub struct Host {
     line: Line,
     is_there: bool,
+    /// What the guest knows, once it is there.
+    knows: u16,
+    /// It has spoken first.
+    has_spoken: bool,
     /// A question waits for its answer.
     has_asked: bool,
     /// It knocked, and no answer has ended since.
@@ -92,15 +97,32 @@ impl Host {
     /// # Errors
     /// When there is none to be had.
     pub fn new(most: u64) -> io::Result<(Self, OwnedFd)> {
+        // The guest speaks first, and is answered in words that it knows.
+        Self::make(most, false)
+    }
+
+    /// The same for a guest that comes from another line, by `move_to` there. It goes only where a host has spoken, and it knows of that.
+    ///
+    /// # Errors
+    /// As `new`.
+    pub fn for_moving(most: u64) -> io::Result<(Self, OwnedFd)> {
+        Self::make(most, true)
+    }
+
+    fn make(most: u64, has_spoken: bool) -> io::Result<(Self, OwnedFd)> {
         let (ours, theirs) =
             socketpair(AddressFamily::UNIX, SocketType::SEQPACKET, SocketFlags::CLOEXEC, None)?;
         // Before the other end is given away, or the first message would have no sender.
         rustix::net::sockopt::set_socket_passcred(&ours, true)?;
         let mut line = Line::new(ours);
-        line.send(first(), None);
+        if has_spoken {
+            line.send(first_to(KNOWS), None);
+        }
         let host = Self {
             line,
             is_there: false,
+            knows: 0,
+            has_spoken,
             has_asked: false,
             was_knocked: false,
             begun: Begun::default(),
@@ -125,12 +147,18 @@ impl Host {
     }
 
     /// # Errors
-    /// When `can_ask` says no. Nothing was asked then. `MoveTo` is asked by `move_to`.
+    /// When `can_ask` says no, or the guest is older than this question. Nothing was asked then. `MoveTo` is asked by `move_to`.
     pub fn ask(&mut self, question: &Question) -> Result<(), Busy> {
         if question.handed() == 0 { self.ask_with(question, None) } else { Err(Busy) }
     }
 
-    /// Asks the guest to go to the other end of this line: the one that `new` gave another host, maybe of another program.
+    /// Whether the guest knows how to go to another line. One that is older does not.
+    #[must_use]
+    pub const fn can_move(&self) -> bool {
+        Question::MoveTo {}.is_known_to(self.knows)
+    }
+
+    /// Asks the guest to go to the other end of this line: the one that `for_moving` gave another host, maybe of another program.
     ///
     /// # Errors
     /// As `ask`. The line is closed then.
@@ -139,7 +167,7 @@ impl Host {
     }
 
     fn ask_with(&mut self, question: &Question, handed: Option<OwnedFd>) -> Result<(), Busy> {
-        if !self.can_ask() {
+        if !self.can_ask() || !question.is_known_to(self.knows) {
             return Err(Busy);
         }
         self.open.hear(question);
@@ -183,12 +211,15 @@ impl Host {
             let count = handed.len();
             aside::close(handed);
             return match read_first(&bytes) {
-                First::Ours if count == 0 => {
-                    self.is_there = true;
+                First::Ours(knows) if count == 0 => {
+                    (self.is_there, self.knows) = (true, knows);
+                    if !self.has_spoken {
+                        self.line.send(first_to(knows), None);
+                    }
                     Ok(Some(Heard::There))
                 }
                 First::Other(version) => Ok(Some(self.end(Why::OtherVersion(version)))),
-                First::Ours | First::Nonsense => Err(Nonsense),
+                First::Ours(_) | First::Nonsense => Err(Nonsense),
             };
         }
         let word = Word::read(&bytes, handed.len());

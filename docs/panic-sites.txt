@@ -1129,11 +1129,11 @@ paranoid-ui-forme-program bin=plain: <paranoid_ui_guest::host::Host>::ask_who ->
 paranoid-ui-forme-program bin=plain: <paranoid_ui_guest::host::Host>::ask_with -> core::option::unwrap_failed (through <alloc::collections::btree::node::Handle>::remove_leaf_kv)
 paranoid-ui-forme-program bin=plain: <paranoid_ui_guest::host::Host>::ask_with -> core::panicking::panic
 paranoid-ui-forme-program bin=plain: <paranoid_ui_guest::host::Host>::ask_with -> core::panicking::panic (through <alloc::collections::btree::node::Handle>::remove_leaf_kv)
+paranoid-ui-forme-program bin=plain: <paranoid_ui_guest::host::Host>::ask_with -> core::panicking::panic_const::panic_const_add_overflow
+paranoid-ui-forme-program bin=plain: <paranoid_ui_guest::host::Host>::ask_with -> core::panicking::panic_const::panic_const_add_overflow (through <rustix::net::send_recv::msg::SendAncillaryBuffer>::push_ancillary)
+paranoid-ui-forme-program bin=plain: <paranoid_ui_guest::host::Host>::ask_with -> core::panicking::panic_const::panic_const_sub_overflow
 paranoid-ui-forme-program bin=plain: <paranoid_ui_guest::host::Host>::ask_with -> core::panicking::panic_fmt (through <alloc::collections::btree::node::Handle>::remove_leaf_kv)
-paranoid-ui-forme-program bin=plain: <paranoid_ui_guest::line::Line>::flush -> core::panicking::panic_const::panic_const_add_overflow
-paranoid-ui-forme-program bin=plain: <paranoid_ui_guest::line::Line>::flush -> core::panicking::panic_const::panic_const_add_overflow (through <rustix::net::send_recv::msg::SendAncillaryBuffer>::push_ancillary)
-paranoid-ui-forme-program bin=plain: <paranoid_ui_guest::line::Line>::flush -> core::panicking::panic_const::panic_const_sub_overflow
-paranoid-ui-forme-program bin=plain: <paranoid_ui_guest::line::Line>::flush -> core::slice::index::slice_index_fail
+paranoid-ui-forme-program bin=plain: <paranoid_ui_guest::host::Host>::ask_with -> core::slice::index::slice_index_fail
 paranoid-ui-forme-program bin=plain: <paranoid_ui_text::font::Face>::find::<core::iter::sources::once::Once<char>> -> core::panicking::panic_bounds_check (through <paranoid_font::face::Face>::parse)
 paranoid-ui-forme-program bin=plain: <paranoid_ui_text::font::Face>::find::<core::iter::sources::once::Once<char>> -> core::panicking::panic_fmt
 paranoid-ui-forme-program bin=plain: <paranoid_ui_text::font::Face>::find::<core::iter::sources::once::Once<char>> -> core::slice::index::slice_index_fail (through <paranoid_font::face::Face>::parse)
@@ -2160,6 +2160,7 @@ paranoid-ui-gallery bin=host: <paranoid_ui::embed::Embed<host::Message>>::hear -
 paranoid-ui-gallery bin=host: <paranoid_ui::embed::Embed<host::Message>>::hear -> <std::thread::scoped::ScopeData>::overflow (through <alloc::collections::btree::node::Handle>::remove_leaf_kv)
 paranoid-ui-gallery bin=host: <paranoid_ui::embed::Embed<host::Message>>::hear -> <std::thread::scoped::ScopeData>::overflow (through core::ptr::drop_glue)
 paranoid-ui-gallery bin=host: <paranoid_ui::embed::Embed<host::Message>>::hear -> <std::thread::scoped::ScopeData>::overflow (through paranoid_ui_guest::aside::close)
+paranoid-ui-gallery bin=host: <paranoid_ui::embed::Embed<host::Message>>::hear -> alloc::raw_vec::capacity_overflow (through <[&[u8]] as alloc::slice::Concat>::concat)
 paranoid-ui-gallery bin=host: <paranoid_ui::embed::Embed<host::Message>>::hear -> alloc::raw_vec::capacity_overflow (through <paranoid_ui_guest::question::Spot as paranoid_ui_bytes::parts::Part>::take)
 paranoid-ui-gallery bin=host: <paranoid_ui::embed::Embed<host::Message>>::hear -> core::option::expect_failed
 paranoid-ui-gallery bin=host: <paranoid_ui::embed::Embed<host::Message>>::hear -> core::option::unwrap_failed
@@ -2167,6 +2168,7 @@ paranoid-ui-gallery bin=host: <paranoid_ui::embed::Embed<host::Message>>::hear -
 paranoid-ui-gallery bin=host: <paranoid_ui::embed::Embed<host::Message>>::hear -> core::panicking::panic (through <alloc::collections::btree::node::Handle>::remove_leaf_kv)
 paranoid-ui-gallery bin=host: <paranoid_ui::embed::Embed<host::Message>>::hear -> core::panicking::panic (through core::ptr::drop_glue)
 paranoid-ui-gallery bin=host: <paranoid_ui::embed::Embed<host::Message>>::hear -> core::panicking::panic (through paranoid_ui_guest::aside::close)
+paranoid-ui-gallery bin=host: <paranoid_ui::embed::Embed<host::Message>>::hear -> core::panicking::panic_const::panic_const_add_overflow (through <[&[u8]] as alloc::slice::Concat>::concat)
 paranoid-ui-gallery bin=host: <paranoid_ui::embed::Embed<host::Message>>::hear -> core::panicking::panic_fmt (through <alloc::collections::btree::node::Handle>::remove_leaf_kv)
 paranoid-ui-gallery bin=host: <paranoid_ui::embed::Embed<host::Message>>::hear -> core::panicking::panic_fmt (through core::ptr::drop_glue)
 paranoid-ui-gallery bin=host: <paranoid_ui::embed::Embed<host::Message>>::hear -> core::panicking::panic_fmt (through paranoid_ui_guest::aside::close)
@@ -2996,11 +2998,6 @@ paranoid-ui-gallery bin=host: <paranoid_ui::served::Served>::draw::<host::Messag
 paranoid-ui-gallery bin=host: <paranoid_ui::served::Served>::draw::<host::Message> -> core::option::expect_failed (through <std::time::Instant>::saturating_duration_since)
 paranoid-ui-gallery bin=host: <paranoid_ui::served::Served>::draw::<host::Message> -> core::panicking::panic_const::panic_const_add_overflow (through <alloc::collections::vec_deque::VecDeque as core::iter::traits::collect::Extend>::extend)
 paranoid-ui-gallery bin=host: <paranoid_ui::served::Served>::draw::<host::Message> -> core::result::unwrap_failed (through <std::time::Instant>::now)
-paranoid-ui-gallery bin=host: <paranoid_ui::served::Served>::moved_to -> <std::thread::id::ThreadId>::new::exhausted (through core::ptr::drop_glue)
-paranoid-ui-gallery bin=host: <paranoid_ui::served::Served>::moved_to -> <std::thread::scoped::ScopeData>::overflow (through core::ptr::drop_glue)
-paranoid-ui-gallery bin=host: <paranoid_ui::served::Served>::moved_to -> core::option::unwrap_failed (through core::ptr::drop_glue)
-paranoid-ui-gallery bin=host: <paranoid_ui::served::Served>::moved_to -> core::panicking::panic (through core::ptr::drop_glue)
-paranoid-ui-gallery bin=host: <paranoid_ui::served::Served>::moved_to -> core::panicking::panic_fmt (through core::ptr::drop_glue)
 paranoid-ui-gallery bin=host: <paranoid_ui::served::Served>::open -> alloc::raw_vec::capacity_overflow (through <paranoid_ui_bytes::parts::Text>::cut)
 paranoid-ui-gallery bin=host: <paranoid_ui::served::Served>::show::<host::Message> -> core::result::unwrap_failed (through <std::time::Instant>::now)
 paranoid-ui-gallery bin=host: <paranoid_ui::served::Served>::tell -> alloc::raw_vec::capacity_overflow (through <paranoid_ui_bytes::parts::Text>::cut)
@@ -3566,10 +3563,6 @@ paranoid-ui-gallery bin=host: <paranoid_ui_guest::guest::Guest>::hear -> <std::t
 paranoid-ui-gallery bin=host: <paranoid_ui_guest::guest::Guest>::hear -> alloc::raw_vec::capacity_overflow (through <paranoid_ui_guest::question::Spot as paranoid_ui_bytes::parts::Part>::take)
 paranoid-ui-gallery bin=host: <paranoid_ui_guest::guest::Guest>::hear -> core::panicking::panic (through core::ptr::drop_glue)
 paranoid-ui-gallery bin=host: <paranoid_ui_guest::guest::Guest>::hear -> core::panicking::panic_fmt (through core::ptr::drop_glue)
-paranoid-ui-gallery bin=host: <paranoid_ui_guest::guest::Guest>::new -> <std::thread::id::ThreadId>::new::exhausted (through core::ptr::drop_glue)
-paranoid-ui-gallery bin=host: <paranoid_ui_guest::guest::Guest>::new -> <std::thread::scoped::ScopeData>::overflow (through core::ptr::drop_glue)
-paranoid-ui-gallery bin=host: <paranoid_ui_guest::guest::Guest>::new -> core::panicking::panic (through core::ptr::drop_glue)
-paranoid-ui-gallery bin=host: <paranoid_ui_guest::guest::Guest>::new -> core::panicking::panic_fmt (through core::ptr::drop_glue)
 paranoid-ui-gallery bin=host: <paranoid_ui_guest::guest::Guest>::take_other_line -> <std::thread::id::ThreadId>::new::exhausted (through paranoid_ui_guest::aside::close)
 paranoid-ui-gallery bin=host: <paranoid_ui_guest::guest::Guest>::take_other_line -> <std::thread::scoped::ScopeData>::overflow (through paranoid_ui_guest::aside::close)
 paranoid-ui-gallery bin=host: <paranoid_ui_guest::guest::Guest>::take_other_line -> core::panicking::assert_failed::<usize, usize>
@@ -6679,6 +6672,7 @@ paranoid-ui-gallery bin=host: paranoid_ui::app::hear_hosts::<host::Host> -> <std
 paranoid-ui-gallery bin=host: paranoid_ui::app::hear_hosts::<host::Host> -> <std::thread::scoped::ScopeData>::overflow (through <alloc::collections::btree::map::BTreeMap>::insert)
 paranoid-ui-gallery bin=host: paranoid_ui::app::hear_hosts::<host::Host> -> <std::thread::scoped::ScopeData>::overflow (through <alloc::collections::btree::map::BTreeMap>::remove)
 paranoid-ui-gallery bin=host: paranoid_ui::app::hear_hosts::<host::Host> -> <std::thread::scoped::ScopeData>::overflow (through core::ptr::drop_glue)
+paranoid-ui-gallery bin=host: paranoid_ui::app::hear_hosts::<host::Host> -> alloc::raw_vec::capacity_overflow (through <[&[u8]] as alloc::slice::Concat>::concat)
 paranoid-ui-gallery bin=host: paranoid_ui::app::hear_hosts::<host::Host> -> alloc::raw_vec::capacity_overflow (through <core::iter::adapters::copied::Copied as core::iter::traits::iterator::Iterator>::collect)
 paranoid-ui-gallery bin=host: paranoid_ui::app::hear_hosts::<host::Host> -> core::option::unwrap_failed (through <alloc::collections::btree::map::BTreeMap>::insert)
 paranoid-ui-gallery bin=host: paranoid_ui::app::hear_hosts::<host::Host> -> core::option::unwrap_failed (through <alloc::collections::btree::map::BTreeMap>::remove)
@@ -6687,6 +6681,7 @@ paranoid-ui-gallery bin=host: paranoid_ui::app::hear_hosts::<host::Host> -> core
 paranoid-ui-gallery bin=host: paranoid_ui::app::hear_hosts::<host::Host> -> core::panicking::panic (through <alloc::collections::btree::map::BTreeMap>::insert)
 paranoid-ui-gallery bin=host: paranoid_ui::app::hear_hosts::<host::Host> -> core::panicking::panic (through <alloc::collections::btree::map::BTreeMap>::remove)
 paranoid-ui-gallery bin=host: paranoid_ui::app::hear_hosts::<host::Host> -> core::panicking::panic (through core::ptr::drop_glue)
+paranoid-ui-gallery bin=host: paranoid_ui::app::hear_hosts::<host::Host> -> core::panicking::panic_const::panic_const_add_overflow (through <[&[u8]] as alloc::slice::Concat>::concat)
 paranoid-ui-gallery bin=host: paranoid_ui::app::hear_hosts::<host::Host> -> core::panicking::panic_fmt (through <alloc::collections::btree::map::BTreeMap>::insert)
 paranoid-ui-gallery bin=host: paranoid_ui::app::hear_hosts::<host::Host> -> core::panicking::panic_fmt (through <alloc::collections::btree::map::BTreeMap>::remove)
 paranoid-ui-gallery bin=host: paranoid_ui::app::hear_hosts::<host::Host> -> core::panicking::panic_fmt (through core::ptr::drop_glue)
@@ -8193,6 +8188,7 @@ paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::embed::Embed<paranoid
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::embed::Embed<paranoid_ui_gallery::Message>>::hear -> <std::thread::scoped::ScopeData>::overflow (through <alloc::collections::btree::node::Handle>::remove_leaf_kv)
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::embed::Embed<paranoid_ui_gallery::Message>>::hear -> <std::thread::scoped::ScopeData>::overflow (through core::ptr::drop_glue)
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::embed::Embed<paranoid_ui_gallery::Message>>::hear -> <std::thread::scoped::ScopeData>::overflow (through paranoid_ui_guest::aside::close)
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::embed::Embed<paranoid_ui_gallery::Message>>::hear -> alloc::raw_vec::capacity_overflow (through <[&[u8]] as alloc::slice::Concat>::concat)
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::embed::Embed<paranoid_ui_gallery::Message>>::hear -> alloc::raw_vec::capacity_overflow (through <paranoid_ui_guest::question::Spot as paranoid_ui_bytes::parts::Part>::take)
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::embed::Embed<paranoid_ui_gallery::Message>>::hear -> core::option::expect_failed
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::embed::Embed<paranoid_ui_gallery::Message>>::hear -> core::option::unwrap_failed
@@ -8200,6 +8196,7 @@ paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::embed::Embed<paranoid
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::embed::Embed<paranoid_ui_gallery::Message>>::hear -> core::panicking::panic (through <alloc::collections::btree::node::Handle>::remove_leaf_kv)
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::embed::Embed<paranoid_ui_gallery::Message>>::hear -> core::panicking::panic (through core::ptr::drop_glue)
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::embed::Embed<paranoid_ui_gallery::Message>>::hear -> core::panicking::panic (through paranoid_ui_guest::aside::close)
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::embed::Embed<paranoid_ui_gallery::Message>>::hear -> core::panicking::panic_const::panic_const_add_overflow (through <[&[u8]] as alloc::slice::Concat>::concat)
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::embed::Embed<paranoid_ui_gallery::Message>>::hear -> core::panicking::panic_fmt (through <alloc::collections::btree::node::Handle>::remove_leaf_kv)
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::embed::Embed<paranoid_ui_gallery::Message>>::hear -> core::panicking::panic_fmt (through core::ptr::drop_glue)
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::embed::Embed<paranoid_ui_gallery::Message>>::hear -> core::panicking::panic_fmt (through paranoid_ui_guest::aside::close)
@@ -9700,11 +9697,6 @@ paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::served::Served>::draw
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::served::Served>::draw::<paranoid_ui_gallery::Message> -> core::option::expect_failed (through <std::time::Instant>::saturating_duration_since)
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::served::Served>::draw::<paranoid_ui_gallery::Message> -> core::panicking::panic_const::panic_const_add_overflow (through <alloc::collections::vec_deque::VecDeque as core::iter::traits::collect::Extend>::extend)
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::served::Served>::draw::<paranoid_ui_gallery::Message> -> core::result::unwrap_failed (through <std::time::Instant>::now)
-paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::served::Served>::moved_to -> <std::thread::id::ThreadId>::new::exhausted (through core::ptr::drop_glue)
-paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::served::Served>::moved_to -> <std::thread::scoped::ScopeData>::overflow (through core::ptr::drop_glue)
-paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::served::Served>::moved_to -> core::option::unwrap_failed (through core::ptr::drop_glue)
-paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::served::Served>::moved_to -> core::panicking::panic (through core::ptr::drop_glue)
-paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::served::Served>::moved_to -> core::panicking::panic_fmt (through core::ptr::drop_glue)
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::served::Served>::open -> alloc::raw_vec::capacity_overflow (through <paranoid_ui_bytes::parts::Text>::cut)
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::served::Served>::show::<paranoid_ui_gallery::Message> -> core::result::unwrap_failed (through <std::time::Instant>::now)
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui::served::Served>::tell -> alloc::raw_vec::capacity_overflow (through <paranoid_ui_bytes::parts::Text>::cut)
@@ -10439,7 +10431,9 @@ paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_guest::guest::Guest>::
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_guest::guest::Guest>::hear -> core::panicking::panic_fmt (through core::ptr::drop_glue)
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_guest::guest::Guest>::new -> <std::thread::id::ThreadId>::new::exhausted (through core::ptr::drop_glue)
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_guest::guest::Guest>::new -> <std::thread::scoped::ScopeData>::overflow (through core::ptr::drop_glue)
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_guest::guest::Guest>::new -> alloc::raw_vec::capacity_overflow (through <[&[u8]] as alloc::slice::Concat>::concat)
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_guest::guest::Guest>::new -> core::panicking::panic (through core::ptr::drop_glue)
+paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_guest::guest::Guest>::new -> core::panicking::panic_const::panic_const_add_overflow (through <[&[u8]] as alloc::slice::Concat>::concat)
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_guest::guest::Guest>::new -> core::panicking::panic_fmt (through core::ptr::drop_glue)
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_guest::guest::Guest>::take_other_line -> <std::thread::id::ThreadId>::new::exhausted (through paranoid_ui_guest::aside::close)
 paranoid-ui-gallery bin=paranoid-ui-gallery: <paranoid_ui_guest::guest::Guest>::take_other_line -> <std::thread::scoped::ScopeData>::overflow (through paranoid_ui_guest::aside::close)
@@ -14502,6 +14496,7 @@ paranoid-ui-guest: paranoid_ui_guest::aside::close -> core::slice::index::slice_
 paranoid-ui-guest: paranoid_ui_guest::aside::close -> core::slice::index::slice_index_fail (through core::mem::drop)
 paranoid-ui-guest: paranoid_ui_guest::aside::close -> std::process::abort (through <std::thread::builder::Builder>::spawn)
 paranoid-ui-guest: paranoid_ui_guest::aside::close -> std::process::abort (through core::mem::drop)
+paranoid-ui-guest: paranoid_ui_guest::door::address -> core::panicking::panic_const::panic_const_add_overflow (through <[&[u8]]>::concat)
 paranoid-ui-guest: paranoid_ui_guest::door::is_same_user -> core::panicking::assert_failed::<usize, usize> (through rustix::net::sockopt::socket_peercred)
 paranoid-ui-guest: paranoid_ui_guest::door::said -> core::panicking::panic (through rustix::net::send_recv::msg::recvmsg)
 paranoid-ui-guest: paranoid_ui_guest::door::said -> core::panicking::panic_const::panic_const_add_overflow (through <rustix::net::send_recv::msg::RecvAncillaryBuffer>::new)
@@ -14511,6 +14506,7 @@ paranoid-ui-guest: paranoid_ui_guest::door::socket -> core::option::expect_faile
 paranoid-ui-guest: paranoid_ui_guest::guest::has_host -> core::panicking::assert_failed::<usize, usize> (through rustix::net::sockopt::socket_type)
 paranoid-ui-guest: paranoid_ui_guest::guest::take_line -> core::option::expect_failed (through rustix::io::fcntl::fcntl_dupfd_cloexec)
 paranoid-ui-guest: paranoid_ui_guest::guest::take_line -> core::panicking::assert_failed::<usize, usize> (through rustix::net::sockopt::socket_type)
+paranoid-ui-guest: paranoid_ui_guest::line::first_to -> core::panicking::panic_const::panic_const_add_overflow (through <[&[u8]]>::concat)
 paranoid-ui-guest: paranoid_ui_guest::memory::memory -> core::option::expect_failed (through rustix::fs::memfd_create::memfd_create)
 paranoid-ui-guest: paranoid_ui_guest::memory::memory::{closure#0} -> core::option::expect_failed (through rustix::fs::memfd_create::memfd_create)
 paranoid-ui-guest: paranoid_ui_guest::memory::seal -> core::slice::index::slice_index_fail (through <std::fs::File as std::os::unix::fs::FileExt>::write_all_at)

@@ -53,7 +53,7 @@ The left column is what a program without a window in front can't do on Wayland,
 3. **That program serves the line, or hands it, unread, to the one that runs already, and ends** once that one has said that it has it. It asks first, and **gives the line only after "I am here"**: one that lies unread with a program that stands still keeps the line alive, so the host would hear of no end, and a
    program that wakes up would serve a view that somebody else serves already (*Foresheet*, tried). The host can't tell, and needn't. If the running one is silent, another user's, or of another version *of this contract*, the
    new one serves it itself (*Foresheet*). An older application of the same version serves it, or each update would put one file into two programs (*Quoin*). Where that happens all the same, it is as with any two programs: each sees that the other wrote. So a view hangs on its line, and never on a process that the host started.
-4. Each side first sends 16 fixed bytes with its version. If they differ, the host says so in plain words, with a button for the application's own window (*Galley*). One version, and no bargaining, until two exist.
+4. Each side first sends some fixed bytes with its version, and what it knows of later additions ("Programs of different age"). If the versions differ, the host says so in plain words, with a button for the application's own window (*Galley*).
 5. **Hello** from the host: its name, its window's name for dialogs (in the form that desktop portals use: `x11:…`, some day `wayland:…`), the largest side that a picture may have. Then **Open**.
 
 **Open** has the path (bytes, absolute), the type as the host found it, a place in the file (a heading, or line and column), and the token of the user's click. The guest answers one of these, or that it is at it: to tell whether two names are one file takes the disk, and a first
@@ -207,6 +207,15 @@ What is left: on X11 any program can read what is dragged, and one that is quick
 
 **Otherwise than planned** (2027-01-02): each application was to have a door of its own, in a folder with a lock beside it. With the host's door none needs one, and a program that the host has never seen can't ask an application for anything. What this leaves out, until somebody misses it: a tab of an application's own window dropped on a host, and a view dropped on a
 window of its own application. The first can use the same door, and the second only has to come home.
+
+## Programs of different age
+
+**Each application is updated when its user likes, so an old one and a new one get along, in either order** (*Quoin*, who found with released programs that they did not, 2027-01-02). What only one of them knows is missing, and the rest works.
+
+- The first words of both sides say what each knows of what was added: `KNOWS`, a number that goes up. Neither side says to the other what that one doesn't know. To a host of before, an application says nothing of where its caret is, and an application of before stays where it is when its tab is dragged.
+- The first programs said no such number, and take no longer words than theirs. Their hosts speak before a guest is there, so a host of now is silent until the guest has spoken. That tells each side the age of the other. For a line to which a view moves the host speaks first, as only guests go there that know it.
+- **No message that was released may change or go.** `crates/guest/src/messages.txt` has them all, and a test holds them to it. What is added gets the next number of `KNOWS`.
+- `VERSION` goes up only for what an older program would take wrongly. Then the two refuse each other with a sentence.
 
 ## What can go wrong, and for whom
 

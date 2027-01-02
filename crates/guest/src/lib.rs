@@ -56,5 +56,49 @@ pub use paranoid_ui_bytes::{
 };
 pub use question::{Button, Question, Spot};
 
-/// The version of all that is said. Any other is refused.
+/// The version of all that is said. Any other is refused, so it is raised only for what an older program would take wrongly. What is only added counts in
+/// [`KNOWS`].
 pub const VERSION: u16 = 1;
+
+/// What this program knows of what was added since, each with all before it. The first words of both sides say it, and neither says to the other what that one
+/// doesn't know: each application is updated when its user likes (Quoin).
+///
+/// 1. Input methods.
+/// 2. Moving a view.
+pub const KNOWS: u16 = 2;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// All that is said, as it is released: programs that were built with it don't change when this does.
+    const LIST: &str = include_str!("messages.txt");
+
+    #[test]
+    fn nothing_that_was_released_is_changed() {
+        type Side = (&'static str, &'static [(u8, &'static str)], fn(u8) -> u16);
+        let mut all = vec![];
+        let sides: [Side; 4] = [
+            ("Question", Question::all(), Question::since),
+            ("Said", Said::all(), Said::since),
+            ("Button", Button::all(), |_| 0),
+            ("Shape", Shape::all(), |_| 0),
+        ];
+        for (side, messages, since) in sides {
+            for (kind, message) in messages {
+                let message = message.split_whitespace().collect::<Vec<_>>().join(" ");
+                all.push((since(*kind), format!("{} {side} {kind} {message}", since(*kind))));
+            }
+        }
+        // What is added is at the end.
+        all.sort_by_key(|(since, _)| *since);
+        let newest = all.last().map(|(since, _)| *since);
+        let all: String = all.into_iter().map(|(_, line)| line + "\n").collect();
+        assert_eq!(
+            all, LIST,
+            "no line here may change or go: programs of before would end the view. A new message has the next number of KNOWS in `since`, and a line at \
+             the end"
+        );
+        assert_eq!(newest, Some(KNOWS), "the newest messages are what this side knows");
+    }
+}

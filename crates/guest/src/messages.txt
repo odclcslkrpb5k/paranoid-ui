@@ -1,0 +1,64 @@
+0 Question 1 Hello { host : Text<100>, above : Text<200>, most : Side, }
+0 Question 2 Open { path : Bytes<4096>, media : Text<100>, spot : Spot, token : Text<256>, width : Side, height : Side, }
+0 Question 3 Room { width : Side, height : Side, }
+0 Question 4 Seen { is_seen : bool, }
+0 Question 5 Speak {}
+0 Question 10 Key { key : Key, held : Held, repeats : bool, }
+0 Question 11 Press { on : u32, place : Place, button : Button, held : Held, time : u32, }
+0 Question 12 Release { on : u32, place : Place, button : Button, }
+0 Question 13 Move { on : u32, place : Place, }
+0 Question 14 Leave { on : u32, }
+0 Question 15 Wheel { on : u32, place : Place, across : i32, down : i32, held : Held, fingers : bool, }
+0 Question 16 Focus { has_keyboard : bool, is_window_active : bool, }
+0 Question 17 Cancel {}
+0 Question 20 Popup { number : u32, width : Side, height : Side, }
+0 Question 21 PopupGone { number : u32, }
+0 Question 30 Opened { ask : u32, is_open : bool, }
+0 Question 31 Token { ask : u32, token : Text<256>, }
+0 Question 40 MayClose { ask : u32, }
+0 Question 41 GoOn {}
+0 Question 42 Close {}
+0 Question 50 Who { number : Number, }
+0 Said 1 Here {}
+0 Said 2 Elsewhere {}
+0 Said 3 Refused { why : Text<1000>, }
+0 Said 4 Title { title : Text<200>, }
+0 Said 5 Status { status : Text<200>, }
+0 Said 6 Progress { done : u64, of : u64, }
+0 Said 7 Unsaved { is_unsaved : bool, }
+0 Said 8 File { path : Bytes<4096>, }
+0 Said 9 Pointer { shape : Shape, }
+0 Said 10 Least { width : Side, height : Side, }
+0 Said 11 Around { is_centred : bool, color : Color, }
+0 Said 20 Memory { number : u32, bytes : u64, }
+0 Said 21 Forget { number : u32, }
+0 Said 22 Picture { on : u32, memory : u32, width : Side, height : Side, changed : Rectangle, }
+0 Said 30 Popup { number : u32, on : u32, at : Rectangle, is_beside : bool, is_tip : bool, width : Side, height : Side, }
+0 Said 31 ClosePopup { number : u32, }
+0 Said 40 CloseMe {}
+0 Said 41 BringForward { token : Text<256>, }
+0 Said 42 OpenOther { ask : u32, path : Bytes<4096>, spot : Spot, }
+0 Said 43 WantToken { ask : u32, }
+0 Said 50 Ready { ask : u32, }
+0 Said 51 Stays { ask : u32, }
+0 Said 52 Asking { ask : u32, }
+0 Said 53 Others { all : u32, unsaved : u32, }
+0 Said 54 Me { number : Number, }
+0 Button 0 Left
+0 Button 1 Middle
+0 Button 2 Right
+0 Button 3 Back
+0 Button 4 Forward
+0 Shape 0 Arrow
+0 Shape 1 Text
+0 Shape 2 Link
+0 Shape 3 Sideways
+0 Shape 4 UpAndDown
+0 Shape 5 Hidden
+1 Question 18 Composing { field : u32, text : Text<1000>, caret : u32, lit_from : u32, lit_to : u32, is_kept : bool, }
+1 Question 19 Written { field : u32, text : Text<8192>, }
+1 Said 12 Writes { on : u32, field : u32, caret : Rectangle, }
+1 Said 13 WritesNot {}
+2 Question 43 MoveTo {}
+2 Said 55 Moved {}
+2 Said 56 NotMoved {}

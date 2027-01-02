@@ -287,6 +287,14 @@ macro_rules! numbered {
         #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
         pub enum $name { $($(#[$note])* $choice,)* }
 
+        impl $name {
+            /// Each number, and what it stands for: for a test that none is changed.
+            #[must_use]
+            pub const fn all() -> &'static [(u8, &'static str)] {
+                &[$(($number, stringify!($choice)),)*]
+            }
+        }
+
         impl $crate::Part for $name {
             fn put(&self, out: &mut Vec<u8>) {
                 out.push(match self { $(Self::$choice => $number,)* });
@@ -313,6 +321,12 @@ macro_rules! messages {
         pub enum $name { $($(#[$note])* $kind { $($(#[$hint])* $field: $type,)* },)* }
 
         impl $name {
+            /// The number of each message, with its name and its fields: for a test that none is changed.
+            #[must_use]
+            pub const fn all() -> &'static [(u8, &'static str)] {
+                &[$(($number, stringify!($kind { $($field: $type,)* })),)*]
+            }
+
             const fn kind(&self) -> u8 {
                 match self { $(Self::$kind { .. } => $number,)* }
             }

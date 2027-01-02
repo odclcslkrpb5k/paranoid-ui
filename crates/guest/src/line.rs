@@ -8,14 +8,14 @@ use std::os::fd::{AsFd as _, BorrowedFd, OwnedFd};
 use rustix::io::Errno;
 use rustix::net::{
     RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags, ReturnFlags, SendAncillaryBuffer,
-    SendAncillaryMessage, SendFlags, recvmsg, sendmsg,
+    SendAncillaryMessage, SendFlags, recv, recvmsg, sendmsg,
 };
 use rustix::process::Pid;
 
 use crate::aside::{self, Strange};
-use crate::{VERSION, limits};
+use crate::{KNOWS, VERSION, limits};
 
-/// The first message, both ways, of this version and all others: these letters, and then its number.
+/// The first message, both ways, of this version and all others: these letters, its number, and what that side knows (`KNOWS`), which the first programs did not say.
 const LETTERS: [u8; 14] = *b"paranoid-guest";
 
 /// Why a line is over.
@@ -34,21 +34,39 @@ pub enum Why {
 /// What a first message says.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum First {
-    Ours,
+    /// With what that side knows.
+    Ours(u16),
     Other(u16),
     Nonsense,
 }
 
-pub(crate) fn first() -> Vec<u8> {
-    [&LETTERS[..], &VERSION.to_le_bytes()].concat()
+/// The first words to a side that knows so much. One that knows nothing of additions takes only the words of then.
+pub(crate) fn first_to(knows: u16) -> Vec<u8> {
+    let (version, own) = (VERSION.to_le_bytes(), KNOWS.to_le_bytes());
+    let own = if knows == 0 { &[][..] } else { &own[..] };
+    [&LETTERS[..], &version, own].concat()
 }
 
 pub(crate) fn read_first(bytes: &[u8]) -> First {
-    match bytes.strip_prefix(&LETTERS).map(<[u8; 2]>::try_from) {
-        Some(Ok(version)) if u16::from_le_bytes(version) == VERSION => First::Ours,
-        Some(Ok(version)) => First::Other(u16::from_le_bytes(version)),
-        Some(Err(_)) | None => First::Nonsense,
+    let Some((version, rest)) = bytes.strip_prefix(&LETTERS).and_then(<[u8]>::split_first_chunk)
+    else {
+        return First::Nonsense;
+    };
+    let version = u16::from_le_bytes(*version);
+    // What a later one may say after that is for those that know it.
+    match rest.first_chunk() {
+        _ if version != VERSION => First::Other(version),
+        Some(knows) => First::Ours(u16::from_le_bytes(*knows)),
+        None if rest.is_empty() => First::Ours(0),
+        None => First::Nonsense,
     }
+}
+
+/// The first words of the other side, if they are there. They stay there to be read.
+pub(crate) fn peek_first(line: &OwnedFd) -> Option<First> {
+    let mut first = [0; 32];
+    let (length, _) = recv(line, &mut first, RecvFlags::PEEK | RecvFlags::DONTWAIT).ok()?;
+    first.get(..length).filter(|first| !first.is_empty()).map(read_first)
 }
 
 /// What a look at the line brings.

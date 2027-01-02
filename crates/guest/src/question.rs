@@ -156,6 +156,19 @@ impl Part for Number {
 }
 
 impl Question {
+    /// From what on a side knows the message of this number: see `KNOWS`.
+    pub(crate) const fn since(kind: u8) -> u16 {
+        match kind {
+            18 | 19 => 1,
+            43 => 2,
+            _ => 0,
+        }
+    }
+
+    pub(crate) const fn is_known_to(&self, knows: u16) -> bool {
+        Self::since(self.kind()) <= knows
+    }
+
     pub(crate) fn to_bytes(&self) -> Vec<u8> {
         let mut out = vec![self.kind()];
         self.put(&mut out);

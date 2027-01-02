@@ -487,7 +487,7 @@ fn a_view_is_sent_away_and_may_stay() {
         let mut window = Window::new();
         window.answer_all();
         let _said = window.ui.take_messages();
-        let (other, line) = Host::new(limits::PICTURES).unwrap();
+        let (other, line) = Host::for_moving(limits::PICTURES).unwrap();
         let has_line = std::cell::Cell::new(Some(line));
         window.change(|embed| embed.go_to(has_line.take().unwrap()));
         window.ui.event(Event::Key(Key::Left, HELD));

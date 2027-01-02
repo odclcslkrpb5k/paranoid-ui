@@ -49,7 +49,14 @@ impl ViewDoor {
 impl<M: 'static> Embed<M> {
     /// Sends the application to another line. If that is not possible now the line ends, and whoever is at its other end says so.
     pub(crate) fn go_to(&mut self, line: OwnedFd) -> Response<M> {
-        if !self.has_come() || self.is_closing() || self.goes_to.is_some() || self.is_leaving {
+        // One that was built before views could move stays too.
+        let can_move = self.host.as_ref().is_some_and(Host::can_move);
+        if !self.has_come()
+            || !can_move
+            || self.is_closing()
+            || self.goes_to.is_some()
+            || self.is_leaving
+        {
             return Response::none();
         }
         self.dismiss();
@@ -101,7 +108,7 @@ impl<M: Clone + 'static> Ui<M> {
     ) -> Result<(), UiError> {
         let shown = Some((application.clone(), file.token("")));
         let host = Ticket::from_text(ticket).and_then(|ticket| {
-            let (host, line) = Host::new(limits::PICTURES).ok()?;
+            let (host, line) = Host::for_moving(limits::PICTURES).ok()?;
             ticket.hand_in(&line).ok().map(|()| host)
         });
         self.update_view(id, |embed| {
@@ -119,7 +126,7 @@ impl<M: Clone + 'static> Ui<M> {
         id: Id<Embed<M>>,
         shown: Option<(Application, EmbedFile)>,
     ) -> Result<Option<OwnedFd>, UiError> {
-        let Ok((host, line)) = Host::new(limits::PICTURES) else { return Ok(None) };
+        let Ok((host, line)) = Host::for_moving(limits::PICTURES) else { return Ok(None) };
         self.update_view(id, |embed| embed.expect(host, shown))?;
         Ok(Some(line))
     }

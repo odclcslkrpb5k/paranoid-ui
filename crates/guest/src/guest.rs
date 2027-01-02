@@ -6,14 +6,14 @@ use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::path::{Path, PathBuf};
 
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
-use rustix::net::{RecvFlags, SocketType, recv};
+use rustix::net::SocketType;
 
 use crate::answer::{Said, Word};
 use crate::aside::Strange;
-use crate::line::{Came, First, Line, Why, first, read_first};
+use crate::line::{Came, First, Line, Why, first_to, peek_first, read_first};
 use crate::open::Open;
 use crate::question::Question;
-use crate::{aside, limits};
+use crate::{KNOWS, aside, limits};
 
 /// Takes the line that a host gave as standard input, or `None` if there is none. **First of all in `main`, before there is a
 /// thread:** from then on no program that this one starts has the line, and standard input is empty.
@@ -48,10 +48,7 @@ fn has_host(line: &OwnedFd) -> bool {
     if rustix::net::sockopt::socket_type(line) != Ok(SocketType::SEQPACKET) {
         return false;
     }
-    let mut first = [0; 32];
-    let flags = RecvFlags::PEEK | RecvFlags::DONTWAIT;
-    let Ok((length, _)) = recv(line, &mut first, flags) else { return false };
-    let is_ours = read_first(first.get(..length).unwrap_or_default()) == First::Ours;
+    let is_ours = matches!(peek_first(line), Some(First::Ours(_)));
     let mut wait = [PollFd::new(line, PollFlags::empty())];
     is_ours && poll(&mut wait, Some(&Timespec { tv_sec: 0, tv_nsec: 0 })) == Ok(0)
 }
@@ -73,6 +70,8 @@ pub enum Asked {
 pub struct Guest {
     line: Line,
     has_heard_first: bool,
+    /// What the host knows, once it has spoken.
+    knows: u16,
     /// It is to answer.
     is_asked: bool,
     /// It has knocked, and no answer has ended since.
@@ -93,18 +92,21 @@ pub struct Guest {
 pub enum NotSaid {
     /// Nobody asked, or there was no room for it in this answer. Knock, and say it then. This is what was to go with it.
     NotNow(Option<OwnedFd>),
-    /// The host would end the view for it: a picture on a popup that has closed meanwhile, say. Leave it.
+    /// The host would end the view for it: a picture on a popup that has closed meanwhile, say, or something that a host of its age doesn't know. Leave it.
     NoSense,
 }
 
 impl Guest {
     #[must_use]
     pub fn new(line: OwnedFd) -> Self {
+        // The first hosts spoke before there was a guest, and take only words of their time. One that is silent knows more.
+        let knows = if peek_first(&line) == Some(First::Ours(0)) { 0 } else { KNOWS };
         let mut line = Line::new(line);
-        line.send(first(), None);
+        line.send(first_to(knows), None);
         Self {
             line,
             has_heard_first: false,
+            knows: 0,
             is_asked: false,
             has_knocked: false,
             is_to_knock: false,
@@ -136,9 +138,11 @@ impl Guest {
             let mut all = message.handed.into_iter().map(Strange::new).collect::<Vec<_>>();
             if !self.has_heard_first {
                 match read_first(&message.bytes) {
-                    First::Ours if handed == 0 => self.has_heard_first = true,
+                    First::Ours(knows) if handed == 0 => {
+                        (self.has_heard_first, self.knows) = (true, knows);
+                    }
                     First::Other(version) => return self.end(Why::OtherVersion(version)),
-                    First::Ours | First::Nonsense => return self.end(Why::Nonsense),
+                    First::Ours(_) | First::Nonsense => return self.end(Why::Nonsense),
                 }
                 continue;
             }
@@ -196,7 +200,12 @@ impl Guest {
         if !self.is_asked || !has_room {
             return Err(NotSaid::NotNow(handed));
         }
-        if has != said.handed() || bytes.len() > limits::MESSAGE || !self.open.take(said) {
+        // What an old host doesn't know would end the view.
+        if !said.is_known_to(self.knows)
+            || has != said.handed()
+            || bytes.len() > limits::MESSAGE
+            || !self.open.take(said)
+        {
             return Err(NotSaid::NoSense);
         }
         (self.messages, self.bytes, self.handed) = all;
