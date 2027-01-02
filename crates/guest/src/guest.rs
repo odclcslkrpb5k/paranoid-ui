@@ -43,7 +43,7 @@ fn name_it() {
 }
 
 /// Whether a host that we understand is at the other end of this. Its first message is there from the beginning, and stays there to be read. Without it a
-/// view would go where nobody shows it (Mainsheet).
+/// view would go where nobody shows it. It says that somebody is there, and not who: anybody can say those words (Mainsheet).
 fn has_host(line: &OwnedFd) -> bool {
     if rustix::net::sockopt::socket_type(line) != Ok(SocketType::SEQPACKET) {
         return false;
