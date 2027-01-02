@@ -25,7 +25,7 @@ paranoid-ui-gallery::bin/latecomer 0
 paranoid-ui-gallery::bin/notes 0
 paranoid-ui-gallery::bin/paranoid-ui-gallery 0
 paranoid-ui-gallery::bin/tabs 0
-paranoid-ui-gallery::window 37
+paranoid-ui-gallery::window 38
 paranoid-ui-guest 0
 paranoid-ui-guest::line 28
 paranoid-ui-image 2
