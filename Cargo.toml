@@ -29,15 +29,15 @@ unicode-segmentation = { version = "=1.14.0" }
 unicode-linebreak = { version = "=0.1.5" }
 # Image files, by the owner's own codecs: no unsafe, no panics, their work metered. All of one commit.
 # Only crates/image.
-paranoid-font = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "322af5f692fe5af569a2e8d364d02a62545dc5df" }
-paranoid-gif = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "322af5f692fe5af569a2e8d364d02a62545dc5df" }
-paranoid-jpeg = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "322af5f692fe5af569a2e8d364d02a62545dc5df" }
-paranoid-pixels = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "322af5f692fe5af569a2e8d364d02a62545dc5df" }
-paranoid-png = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "322af5f692fe5af569a2e8d364d02a62545dc5df" }
-paranoid-svg = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "322af5f692fe5af569a2e8d364d02a62545dc5df" }
-paranoid-unicode = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "322af5f692fe5af569a2e8d364d02a62545dc5df" }
-paranoid-webp = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "322af5f692fe5af569a2e8d364d02a62545dc5df" }
-paranoid-xml = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "322af5f692fe5af569a2e8d364d02a62545dc5df" }
+paranoid-font = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "c4dd6b979ac1a7abbb0c47f63f06c159086491dd" }
+paranoid-gif = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "c4dd6b979ac1a7abbb0c47f63f06c159086491dd" }
+paranoid-jpeg = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "c4dd6b979ac1a7abbb0c47f63f06c159086491dd" }
+paranoid-pixels = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "c4dd6b979ac1a7abbb0c47f63f06c159086491dd" }
+paranoid-png = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "c4dd6b979ac1a7abbb0c47f63f06c159086491dd" }
+paranoid-svg = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "c4dd6b979ac1a7abbb0c47f63f06c159086491dd" }
+paranoid-unicode = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "c4dd6b979ac1a7abbb0c47f63f06c159086491dd" }
+paranoid-webp = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "c4dd6b979ac1a7abbb0c47f63f06c159086491dd" }
+paranoid-xml = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "c4dd6b979ac1a7abbb0c47f63f06c159086491dd" }
 # The desktop's services, by the owner's own client. Only crates/ui: drives in the file dialog.
 paranoid-dbus = { git = "https://github.com/odclcslkrpb5k/paranoid-dbus", rev = "db629363c6ca814fc0af338e32c3510ba8fc2ae4" }
 # The lock for a program that reads what strangers wrote, by the owner's own crate. Only crates/forme-program.
