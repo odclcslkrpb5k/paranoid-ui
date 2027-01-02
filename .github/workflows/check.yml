@@ -66,17 +66,17 @@ jobs:
           docker compose run --rm check
           docker compose run --rm supply-chain
 
-  # Each planted bug is a build of its own: one after another they take hours. Fourteen jobs took 32 to 42 minutes for 290
-  # (2026-12-28), and one ran into a limit of 45. The whole gate, which each runs first, takes 14 to 16 of them: `ceiling-seconds` in
-  # tools/plants.txt ends it. Add to the list of numbers when they come near the limit; 20 jobs run at once.
+  # Each planted bug is a build of its own: one after another they take hours. Eighteen jobs took 44 to 60 minutes for 416 (2027-01-02), and four of
+  # them ran into the limit of 60. The whole gate, which each runs first, takes 13 to 16 of them: `ceiling-seconds` in tools/plants.txt ends it. Add
+  # to the list of numbers when they come near the limit; 20 jobs run at once, and the others wait for one to end.
   plants:
     needs: image
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 75
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
