@@ -126,6 +126,9 @@ messages! {
         41 GoOn {}
         /// It is closed. Only now is anything thrown away, and only what the user has said so of.
         42 Close {}
+        /// The view goes to another window, maybe of another program: the line to that comes with this. From now on the guest shows it there, with all that it has,
+        /// and says `Moved` here. Or it says `NotMoved`, and goes on here: while it reads the file, say, or if that line has ended.
+        43 MoveTo {}
         /// Which process is it? The answer repeats the number, which nobody can guess.
         50 Who { number: Number, }
     }
@@ -159,11 +162,15 @@ impl Question {
         out
     }
 
-    /// Reads one. None of them brings a descriptor.
+    /// How many descriptors come with it.
+    pub(crate) const fn handed(&self) -> usize {
+        if matches!(self, Self::MoveTo {}) { 1 } else { 0 }
+    }
+
     pub(crate) fn read(bytes: &[u8], handed: usize) -> Result<Self, Nonsense> {
         let mut rest = Rest::new(bytes);
         let question = Self::take(u8::take(&mut rest)?, &mut rest)?;
         rest.end()?;
-        if handed == 0 { Ok(question) } else { Err(Nonsense) }
+        if handed == question.handed() { Ok(question) } else { Err(Nonsense) }
     }
 }

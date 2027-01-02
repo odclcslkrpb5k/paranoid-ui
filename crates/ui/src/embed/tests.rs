@@ -480,6 +480,56 @@ fn an_input_method_writes_in_the_application() {
     assert_eq!(window.ui.write_spot(), None);
 }
 
+/// An application that is sent to another view may say no, and then nothing that the user did meanwhile is lost. If it goes, this view has nothing left.
+#[test]
+fn a_view_is_sent_away_and_may_stay() {
+    for goes in [false, true] {
+        let mut window = Window::new();
+        window.answer_all();
+        let _said = window.ui.take_messages();
+        let (other, line) = Host::new(limits::PICTURES).unwrap();
+        let has_line = std::cell::Cell::new(Some(line));
+        window.change(|embed| embed.go_to(has_line.take().unwrap()));
+        window.ui.event(Event::Key(Key::Left, HELD));
+        let said = if goes { Said::Moved {} } else { Said::NotMoved {} };
+        window.ui.hear_embeds();
+        // A button that is down there is let go first.
+        assert_eq!(window.guest.hear(), Asked::Question(Question::Cancel {}));
+        window.guest.done(true);
+        window.ui.hear_embeds();
+        assert_eq!(window.guest.hear(), Asked::Question(Question::MoveTo {}));
+        assert!(window.guest.take_other_line().is_some());
+        assert!(window.guest.say(&said, None).is_ok());
+        window.guest.done(true);
+        let after = window.answer_all();
+        let is_key = |question: &Question| matches!(question, Question::Key { .. });
+        assert_eq!(after.iter().any(is_key), !goes, "{after:?}");
+        let messages = window.ui.take_messages();
+        let has_moved = matches!(messages[..], [EmbedNews::Moved]);
+        assert_eq!((has_moved, window.ui.view(window.embed).unwrap().is_open()), (goes, !goes));
+        assert_eq!(row(&window.ui), None);
+        drop(other);
+    }
+}
+
+/// Where the application of another view should have come, a sentence says that it has not. It is not offered to be opened again: it is still there.
+#[test]
+fn a_view_that_does_not_come_says_so() {
+    let mut window = Window::new();
+    let other = window.ui.add_embed(window.ui.root(), Size::new(20, 20), |news| news).unwrap();
+    let shown = window.ui.view(window.embed).unwrap().shown();
+    let line = window.ui.expect_embed(other, shown).unwrap().unwrap();
+    window.ui.layout(Size::new(100, 200));
+    drop(line);
+    let _said = window.ui.take_messages();
+    window.ui.hear_embeds();
+    assert!(matches!(window.ui.take_messages()[..], [EmbedNews::Ended(_)]));
+    let help = window.ui.helps.iter().find(|help| help.is_for(other.raw)).unwrap();
+    let [_, text, end, open, _] = help.raws();
+    let is_there = |raw| window.ui.tree.walk(window.ui.root().raw).contains(&raw);
+    assert!(is_there(text) && !is_there(end) && !is_there(open));
+}
+
 /// Two views in one window, and what their applications say one after the other.
 #[test]
 fn views_are_closed_together_or_not_at_all() {

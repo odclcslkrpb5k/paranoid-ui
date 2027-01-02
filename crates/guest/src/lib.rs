@@ -35,6 +35,7 @@
 
 mod answer;
 mod aside;
+mod door;
 mod guest;
 mod host;
 pub mod limits;
@@ -45,6 +46,7 @@ mod process;
 mod question;
 
 pub use answer::{Said, Shape};
+pub use door::{Door, Ticket};
 pub use guest::{Asked, Guest, NotSaid, take_line};
 pub use host::{Answer, Busy, Heard, Host};
 pub use line::Why;

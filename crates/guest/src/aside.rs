@@ -26,6 +26,11 @@ impl Strange {
         Self(Some(strange))
     }
 
+    /// What it is, for who knows what to do with it.
+    pub(crate) fn into_inner(mut self) -> Option<OwnedFd> {
+        self.0.take()
+    }
+
     /// An error never comes: it is only gone while this is dropped.
     pub(crate) fn get(&self) -> io::Result<BorrowedFd<'_>> {
         self.0.as_ref().map(OwnedFd::as_fd).ok_or_else(|| io::ErrorKind::NotConnected.into())

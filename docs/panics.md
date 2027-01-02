@@ -92,6 +92,7 @@ A view of another application, and a window in another program's (`embed.rs` and
 library's maps, queues, clocks and threads checking themselves, the fonts' `RefCell` as in every view, and x11rb as in every window. A picture is as large as the memory that it is in, which has a limit before anything is asked for.
 Closing (the same day) brought 160 more of the same kinds.
 Starting installed applications and the row above a view in trouble (2027-01-02) brought some 460, most of them names that changed: the standard library's, as it starts a program, checks itself and its child in many places.
+Moving a view (the same day) brought 106: the thread on which a stranger's descriptors are closed, and `rustix`, which asserts that the kernel gives a whole answer to who is at the other end of a socket, as it always does for one of this kind.
 
 The editor's text in shared pieces (2026-12-30) brought 109. The new ones by kind are the text's `RefCell`: it is borrowed only within the methods of `EditorText`, none of which calls anything of the
 application's, so no borrow meets another. `Heights::follow` takes parts out of a list at places that it has bounded by its length. The rest is searching for `\r\n`, and what was there under other names.

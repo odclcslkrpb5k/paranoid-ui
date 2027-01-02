@@ -409,6 +409,10 @@ letter_of_a_password_is_sent|tests|FAIL .*an_input_method_writes_in_the_applicat
 unsure_key_is_sent|tests|FAIL .*no_key_is_sent_while_it_may_be_one_of_a_password
 words_for_a_place_that_was_left|tests|FAIL .*the_host_hears_where_is_written_and_not_of_a_secret
 space_ends_the_program|tests|FAIL .*a_row_above_the_view_says_what_is_wrong_and_helps
+any_number_opens_the_door|tests|FAIL .*only_the_right_number_opens_the_door
+goes_where_nobody_is|tests|FAIL .*a_guest_goes_to_another_line
+next_host_does_not_know_of_changes|tests|FAIL .*another_host_hears_what_the_last_one_knows
+accent_holds_a_space|tests|FAIL .*any_text_is_laid_out_within_its_room
 popup_keys_go_astray|tests|FAIL .*a_popup_window_is_typed_in
 window_stays_too_small|tests|FAIL .*a_window_grows_when_its_widgets_need
 number_past_its_range|tests|FAIL .*(arrows_and_keys_step_a_number|no_typing_leads_out)

@@ -38,6 +38,7 @@ const fn newest(question: &Question) -> Option<u8> {
         | Question::MayClose { .. }
         | Question::GoOn {}
         | Question::Close {}
+        | Question::MoveTo {}
         | Question::Who { .. } => None,
     }
 }

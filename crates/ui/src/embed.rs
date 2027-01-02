@@ -3,6 +3,7 @@
 
 pub(crate) mod help;
 mod installed;
+pub(crate) mod moving;
 mod popups;
 mod queue;
 mod start;
@@ -83,6 +84,8 @@ pub enum EmbedNews {
     Unused(Key, Modifiers),
     /// It has not answered for five seconds, or does so again. Meanwhile all keys are this window's, Tab too.
     Hangs(bool),
+    /// It is in another view now, of this program or another, as `Program::move_embed` or the ticket wanted: take this one away.
+    Moved,
     /// It was started again, as the user wanted after `Ended`: what was known of it is known no longer.
     OpenedAgain,
     /// It is gone, for this reason. The view stays, and can show something anew. **Keys come to this window as its own now,** as nothing takes them: what
@@ -160,6 +163,16 @@ pub struct Embed<M> {
     over: Option<String>,
     /// What was opened last, to open it again: the file is the one that it showed in the end.
     last: Option<(Application, EmbedFile)>,
+    /// The same of one that is to come from another view, until it is here.
+    coming: Option<(Application, EmbedFile)>,
+    /// It is, and has not said that it is here.
+    is_coming: bool,
+    /// The room is not known yet for one that comes from another view.
+    is_expected: bool,
+    /// It goes to another view, on this line, until it has been told.
+    goes_to: Option<OwnedFd>,
+    /// It has been sent to another view. What the user does here meanwhile waits, in case it stays.
+    is_leaving: bool,
     /// The user has asked for the program to be ended, and not yet said so after hearing what goes with it.
     wants_end: bool,
 }
@@ -288,6 +301,18 @@ impl<M: 'static> Embed<M> {
         self.pump(Response::none())
     }
 
+    fn said_of_closing(&mut self, ask: u32, is_ready: bool) {
+        if self.closing != Closing::Asked(ask) {
+            return;
+        }
+        if is_ready {
+            self.closing = Closing::Ready;
+            self.dismiss();
+        } else {
+            self.closing = Closing::Stays;
+        }
+    }
+
     /// Tells it that it is closed. Only if it is ready: another one would lose what is unsaved, and is only left.
     pub(crate) fn say_close(&mut self) -> Response<M> {
         if self.closing != Closing::Ready {
@@ -337,6 +362,11 @@ impl<M: 'static> Embed<M> {
             others: (0, 0),
             over: None,
             last: None,
+            coming: None,
+            is_coming: false,
+            is_expected: false,
+            goes_to: None,
+            is_leaving: false,
             wants_end: false,
         }
     }
@@ -347,6 +377,8 @@ impl<M: 'static> Embed<M> {
         self.queue = Queue::default();
         (self.file, self.asked, self.spoke, self.started) = (None, None, None, None);
         self.closing = Closing::No;
+        (self.coming, self.is_coming, self.is_expected) = (None, false, false);
+        (self.goes_to, self.is_leaving) = (None, false);
         (self.has_greeted, self.has_asked_who, self.has_knocked) = (false, false, false);
         (self.hangs, self.has_acted, self.has_said_close) = (false, false, false);
         self.wants_end = false;
@@ -385,14 +417,22 @@ impl<M: 'static> Embed<M> {
     /// Asks for the file as soon as the room is known.
     fn ask_for_file(&mut self) {
         if let Some((width, height)) = side(self.size.w()).zip(side(self.size.h()))
-            && let Some(file) = self.file.take()
+            && self.is_waiting()
         {
-            self.queue.push(file.question(width, height), None);
+            self.is_expected = false;
+            // One from another view has its file.
+            let question = self.file.take().map(|file| file.question(width, height));
+            self.queue.push(question.unwrap_or(Question::Room { width, height }), None);
             self.push_focus();
             if !self.is_seen {
                 self.queue.push(Question::Seen { is_seen: false }, None);
             }
         }
+    }
+
+    /// It was told of no room yet.
+    const fn is_waiting(&self) -> bool {
+        self.file.is_some() || self.is_expected
     }
 
     fn push_focus(&mut self) {
@@ -445,7 +485,11 @@ impl<M: 'static> Embed<M> {
             }
             None => return response,
         };
-        if host.ask(&question).is_err() {
+        let asked = match self.goes_to.take_if(|_| question == Question::MoveTo {}) {
+            Some(line) => host.move_to(line),
+            None => host.ask(&question),
+        };
+        if asked.is_err() {
             return response;
         }
         // Whatever it is asked, it may say all that it has to say.
@@ -472,7 +516,10 @@ impl<M: 'static> Embed<M> {
             match host.hear() {
                 Heard::Nothing => break,
                 Heard::There => {
-                    self.started = None;
+                    (self.started, self.is_coming) = (None, false);
+                    if let Some(coming) = self.coming.take() {
+                        self.last = Some(coming);
+                    }
                     response = self.goes_on(response.stop_timer(NEVER_CAME));
                 }
                 Heard::Knock => self.has_knocked = true,
@@ -488,6 +535,9 @@ impl<M: 'static> Embed<M> {
                 Heard::End(_) if self.closing == Closing::Leaving => {
                     self.leave();
                     return response.stop_timer(HANGS).stop_timer(ASK_AGAIN).stop_timer(LEAVES);
+                }
+                Heard::End(_) if self.is_coming => {
+                    return self.end(String::from("It could not be moved here now."), response);
                 }
                 Heard::End(why) => return self.end(sentence(why), response),
             }
@@ -607,21 +657,14 @@ impl<M: 'static> Embed<M> {
                 self.queue.push(Question::Token { ask, token: Text::default() }, None);
                 return response;
             }
-            Said::Ready { ask } | Said::Stays { ask } | Said::Asking { ask }
-                if self.closing != Closing::Asked(ask) =>
-            {
+            Said::Ready { ask } | Said::Stays { ask } => {
+                self.said_of_closing(ask, matches!(said, Said::Ready { .. }));
                 return response;
             }
-            Said::Ready { .. } => {
-                self.closing = Closing::Ready;
-                self.dismiss();
-                return response;
-            }
-            Said::Stays { .. } => {
-                self.closing = Closing::Stays;
-                return response;
-            }
+            Said::Asking { ask } if self.closing != Closing::Asked(ask) => return response,
             Said::Asking { .. } => EmbedNews::Asking,
+            Said::Moved {} => return self.has_moved(true, response),
+            Said::NotMoved {} => return self.has_moved(false, response),
             Said::Others { all, unsaved } => {
                 self.others = (all, unsaved);
                 return response;
@@ -729,7 +772,7 @@ impl<M: 'static> Embed<M> {
                 self.dismiss();
             }
             // While the file waits to be asked for, `ask_for_file` says it.
-            if self.host.is_some() && self.file.is_none() {
+            if self.host.is_some() && !self.is_waiting() {
                 self.queue.push(Question::Seen { is_seen }, None);
             }
         }
@@ -783,7 +826,7 @@ impl<M: 'static> View<M> for Embed<M> {
     fn layout(&mut self, cx: &Context<'_>, _text: &mut Measure<'_>) -> Response<M> {
         if self.size != cx.size {
             self.size = cx.size;
-            if self.file.is_some() {
+            if self.is_waiting() {
                 self.ask_for_file();
             } else if let Some((width, height)) = side(cx.size.w()).zip(side(cx.size.h())) {
                 self.queue.push(Question::Room { width, height }, None);
@@ -830,7 +873,7 @@ impl<M: 'static> View<M> for Embed<M> {
             }
             ViewEvent::Cancelled => self.input(Question::Cancel {}, None),
             ViewEvent::Focus(_) => {
-                if self.file.is_none() {
+                if !self.is_waiting() {
                     self.push_focus();
                 }
             }

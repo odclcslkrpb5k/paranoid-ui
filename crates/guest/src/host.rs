@@ -125,14 +125,26 @@ impl Host {
     }
 
     /// # Errors
-    /// When `can_ask` says no. Nothing was asked then.
+    /// When `can_ask` says no. Nothing was asked then. `MoveTo` is asked by `move_to`.
     pub fn ask(&mut self, question: &Question) -> Result<(), Busy> {
+        if question.handed() == 0 { self.ask_with(question, None) } else { Err(Busy) }
+    }
+
+    /// Asks the guest to go to the other end of this line: the one that `new` gave another host, maybe of another program.
+    ///
+    /// # Errors
+    /// As `ask`. The line is closed then.
+    pub fn move_to(&mut self, line: OwnedFd) -> Result<(), Busy> {
+        self.ask_with(&Question::MoveTo {}, Some(line))
+    }
+
+    fn ask_with(&mut self, question: &Question, handed: Option<OwnedFd>) -> Result<(), Busy> {
         if !self.can_ask() {
             return Err(Busy);
         }
         self.open.hear(question);
         self.has_asked = true;
-        self.line.send(question.to_bytes(), None);
+        self.line.send(question.to_bytes(), handed);
         Ok(())
     }
 

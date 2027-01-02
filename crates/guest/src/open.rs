@@ -109,6 +109,8 @@ impl Open {
             | Said::Ready { .. }
             | Said::Stays { .. }
             | Said::Asking { .. }
+            | Said::Moved {}
+            | Said::NotMoved {}
             | Said::Others { .. }
             | Said::Me { .. } => true,
         }

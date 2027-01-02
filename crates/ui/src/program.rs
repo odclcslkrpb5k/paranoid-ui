@@ -19,6 +19,7 @@ use crate::clipboard::ClipboardAsk;
 use paranoid_ui_guest::{Guest, limits};
 
 use crate::drag::{Drag, DragPlan, Source, Wanted};
+use crate::embed::moving::ViewDoor;
 use crate::embed::{Embed, EmbedFile};
 use crate::embeds::{Closings, EmbedsClosed};
 use crate::fonts::{Fonts, SharedFonts, Typefaces};
@@ -499,6 +500,8 @@ pub struct Program<M> {
     /// The hosts that are listened to.
     served: BTreeMap<u64, OnAsked<M>>,
     last_served: u64,
+    /// Where views of other applications can be asked for.
+    doors: Vec<ViewDoor>,
     /// Views of other applications that are being closed.
     closings: Vec<Closings<M>>,
     /// Who waits for a host's answer whether it has opened another file, and in which window.
@@ -993,6 +996,7 @@ impl<M: Clone + 'static> Program<M> {
             last_launch: 0,
             served: BTreeMap::new(),
             last_served: 0,
+            doors: Vec::new(),
             closings: Vec::new(),
             asks: BTreeMap::new(),
             last_ask: 0,
@@ -1254,10 +1258,7 @@ impl<M: Clone + 'static> Program<M> {
         id: WindowId,
         is_told: bool,
     ) -> Result<bool, UiError> {
-        // Nobody will answer these any more.
-        let gone = self.asks.extract_if(.., |_, ask| ask.0 == id);
-        let answers = gone.map(|(_, (id, message))| (Some(id), message(false)));
-        self.closed.extend(answers);
+        self.forget_asks(id);
         if is_told && self.leave(id) == Leave::Allowed {
             self.close(id);
             self.settle(app, None)?;
@@ -1266,10 +1267,8 @@ impl<M: Clone + 'static> Program<M> {
         self.set_leave(id, Leave::No);
         if let Some(ui) = self.window(id) {
             ui.is_served = false;
-            ui.dismiss_menu();
-            ui.hide_tip();
-            ui.end_presses();
         }
+        self.leave_place(id);
         let entry = self.windows.iter().find(|entry| entry.id == id);
         let moved = entry.and_then(|entry| entry.on_moved.clone());
         self.closed.extend(moved.map(|message| (Some(id), message)));
@@ -1295,9 +1294,84 @@ impl<M: Clone + 'static> Program<M> {
         self.served.remove(&number);
     }
 
+    /// A window goes from one host to another, with all that it has. Gives the number of the new one.
+    pub(crate) fn host_moves(&mut self, id: WindowId, number: u64) -> Option<u64> {
+        let (_, message) = self.served.get(&number)?;
+        let asked = (KeepAlive::new(&self.held), Rc::clone(message));
+        self.last_served = self.last_served.saturating_add(1);
+        self.served.insert(self.last_served, asked);
+        self.forget_asks(id);
+        self.leave_place(id);
+        Some(self.last_served)
+    }
+
+    /// What a window asked of its host will have no answer.
+    fn forget_asks(&mut self, id: WindowId) {
+        let gone = self.asks.extract_if(.., |_, ask| ask.0 == id);
+        let answers = gone.map(|(_, (id, message))| (Some(id), message(false)));
+        self.closed.extend(answers);
+    }
+
+    /// Whatever belongs to the place on the screen is over.
+    fn leave_place(&mut self, id: WindowId) {
+        if let Some(ui) = self.window(id) {
+            ui.dismiss_menu();
+            ui.hide_tip();
+            ui.end_presses();
+        }
+    }
+
+    /// Moves an application from one view to another, in the same window or another of this program: with its text, what is unsaved, and what can be undone.
+    /// `EmbedNews::Moved` tells the first view when it has gone. If it doesn't go, because it is still reading the file, say, or is being closed, the second
+    /// one hears `EmbedNews::Ended`, and the first goes on.
+    ///
+    /// # Errors
+    /// When a view was removed.
+    pub fn move_embed(
+        &mut self,
+        from: (WindowId, Id<Embed<M>>),
+        to: (WindowId, Id<Embed<M>>),
+    ) -> Result<(), UiError> {
+        let shown = self.window(from.0).ok_or(UiError::Gone)?.view(from.1)?.shown();
+        let line = self.window(to.0).ok_or(UiError::Gone)?.expect_embed(to.1, shown)?;
+        let ui = self.window(from.0).ok_or(UiError::Gone)?;
+        line.map_or(Ok(()), |line| ui.update_view(from.1, |embed| embed.go_to(line)))
+    }
+
+    /// A ticket for a view that was dropped on a window of another program, which takes it over with `Ui::take_embed`. `EmbedNews::Moved` tells when it has
+    /// gone. It is good for one minute, once, and only the last of a view: **whoever has it can take the document over,** so make it only when
+    /// what is dropped is asked for (`Wanted::is_dropped`), and give it to nobody else. `None` if there is nothing to be moved.
+    pub fn embed_ticket(&mut self, id: WindowId, view: Id<Embed<M>>) -> Option<String> {
+        self.doors.retain(|door| (door.window, door.raw) != (id, view.raw));
+        self.window(id)?.view(view).ok().filter(|embed| embed.is_open())?;
+        let door = ViewDoor::open(id, view.raw)?;
+        let ticket = door.ticket();
+        self.doors.push(door);
+        Some(ticket)
+    }
+
+    /// Sends the views away that somebody has come for.
+    fn hear_doors(&mut self) {
+        let mut doors = std::mem::take(&mut self.doors);
+        doors.retain_mut(|door| {
+            let Some(ui) = self.window(door.window).filter(|ui| ui.embed(door.raw).is_some())
+            else {
+                return false;
+            };
+            if door.is_old() {
+                return false;
+            }
+            let Some(line) = door.came() else { return true };
+            ui.with_embed(door.raw, |embed, _| embed.go_to(line));
+            false
+        });
+        self.doors = doors;
+    }
+
     /// The lines to applications in windows of this program, and which of them wait for room.
     pub(crate) fn lines(&self) -> Vec<(BorrowedFd<'_>, bool)> {
-        self.windows.iter().flat_map(|entry| entry.ui.lines()).collect()
+        let doors = self.doors.iter().flat_map(|door| door.sockets().map(|socket| (socket, false)));
+        self.windows.iter().flat_map(|entry| entry.ui.lines()).chain(doors).collect()
     }
 
     /// Hears what the applications in its windows say. `run` does it each time that one of their lines can be read.
@@ -1305,6 +1379,7 @@ impl<M: Clone + 'static> Program<M> {
     /// # Errors
     /// Those of the application.
     pub fn hear_embeds<A: App<Message = M>>(&mut self, app: &mut A) -> Result<(), UiError> {
+        self.hear_doors();
         for entry in &mut self.windows {
             entry.ui.hear_embeds();
         }

@@ -182,47 +182,26 @@ A gap: in a container that doesn't see the guest's process the kernel gives its 
 
 ## Moving a view
 
-**The document stays in its process. What is dragged is a ticket.** It has the application's id, the number of the process, and, apart from these, a random number of 128 bits for this drag. **The host makes
-that number** and tells the guest as the drag begins, so nobody waits for an answer, and a guest that hangs holds up no drag. Never a path or a socket's name: a drag can come from any program, so
-the receiver looks for the id among what is installed, and for the process among those of that id.
+**The document stays in its process, and the line changes.** Whoever is to have the view makes a new line. The host that has it gives the guest's end of that to the guest, by the line that they have (`MoveTo`). The guest shows its window there from then on, says so here (`Moved`), and this line ends.
+An application of the toolkit does nothing for it: its window goes with all that is in it, the caret, what can be undone and what is unsaved, and the new host hears the title, the file and whether something is unsaved. It is the way by which a window comes home when its host ends.
 
-- **The door.** Each process with a view listens on a socket in the user's runtime folder, with a lock beside it that goes with the process, as numbers of processes are used again (*Foresheet*). It answers only programs of the same user (*Galley, Cartouche, Mainsheet*: several processes for one application). Without such a folder, and for root, views can't be moved.
-- **The receiver makes a line,** hands it in at the door with the ticket, and from then on all is as after an Open. It looks first whether the one behind the door is the process that the ticket names, or a door that was left behind could be somebody else's (*Mainsheet*).
-- **The guest reads its lines before its door,** so it knows of a ticket before anybody can come with it.
+- **The guest may stay** (`NotMoved`): while it reads its file (*Foresheet*), while it is asked about closing, or if nobody is at the other end of the new line any more. Then the old view goes on, with what the user did meanwhile, and the new one says that nothing came.
+- **One place has the input at any time,** as there is one window and it changes its line at once. If the new host ends just then, the window comes home as from any host.
+- A button that is down in the old place is let go without a click, and its menus close.
 
-| Dropped on | |
-|---|---|
-| The same window, or Escape | It stays |
-| A host's window, this one's or another's | The view goes there |
-| A window of its own application | It becomes a tab there, if that window is of the same process. Otherwise the process that has it opens a window of its own (*Galley, Cartouche*) |
-| Nothing that takes it | A new window of the host, which takes it in the same way |
+**Within a program:** `Program::move_embed(from, to)`, for a tab that goes to another window or to a new one.
 
-And a tab of the application's own, dropped on a host, becomes a view by the same ticket.
+**To another program** the line goes by a door, which the host that has the view opens when its tab was dropped, for that one view and one minute:
 
-**A host's tab is more than its view** (*Quoin*: its folder and its history). So what names the view is bytes, which a host may put into a format of its own beside the plain one; the number comes with the drop, whichever of them is read. What a host drags over a view is the host's, and the view
-hears nothing of it.
+1. Somebody asks for what was dropped. The host puts a **ticket** into that, in its own format and beside what it says of the tab: `Program::embed_ticket`. Quoin's folder and history travel the same way (*Quoin*).
+2. The receiver makes its tab, and calls `Ui::take_embed` with the ticket, and with the application and the file that came with it.
+3. `EmbedNews::Moved` tells the first host that its tab can go. Until then it stays. **Ended** in the new tab says that nothing came, and that goes again.
 
-**What becomes of the old tab** is one rule, in the toolkit (*Quoin*):
+**A ticket is a right to take over a document.** The door is a socket with a name of the kernel's, so nothing stays behind in a folder. All programs of a computer can list such names, so a second number opens it, and only programs of the same user are heard, on both sides. It is good once.
+What is left: on X11 any program can read what is dragged, and one that is quicker than the receiver could take the document. But such a program can read every key too, and draw over anything. To send the number with the drop itself and not in the data, as *Mainsheet* proposed, would close that, and comes if it is wanted.
 
-| The drag ended | |
-|---|---|
-| Dropped, and the bytes were asked for | It waits for **Moved.** If that doesn't come, the tab stays |
-| Nowhere, refused, or dropped and nobody asked | A new window of the host takes the view |
-| Given up, or nobody knows | It stays |
-
-The receiver makes its tab before it has the view, as the room's size is needed. If the view never comes, its widget says so, and the tab goes again.
-
-**No widget moves.** The guest makes the new view and then removes the old, as Foresheet moves a tab between its windows today. Text, undo and what is unsaved are the document's; caret and place in it are for the application to carry. The steps:
-
-1. The guest shows the document in the new room. The old place keeps its last picture and gets no input. A button that was down there is let go without a click, and neither host asks "may you close?" meanwhile. A view that is still reading its file says "not now" instead, and stays (*Foresheet*).
-2. The receiver says that it has the first picture.
-3. Only now does the guest tell the old host **Moved**, and that tab goes.
-
-If anything ends before step 2, or nothing comes for 5 s, the view is where it was. After it, it is in the new place. **One place has the input at any time.**
-
-**A ticket is a right to take over a document,** and on X11 any program can read what is dragged. So **its number is not in there** (*Mainsheet*): the data has the application's id and the process, which are no secret. The number goes with the drop itself, in a message
-to the very window that the drop is sent to, which the X server gives to that window's own program and to nobody else. On Wayland the data goes to the receiver alone. It is for one use and for this drag; afterwards it opens nothing.
-What is left is a program that has the X server record what others are sent, and that one can read every key as well.
+**Otherwise than planned** (2027-01-02): each application was to have a door of its own, in a folder with a lock beside it. With the host's door none needs one, and a program that the host has never seen can't ask an application for anything. What this leaves out, until somebody misses it: a tab of an application's own window dropped on a host, and a view dropped on a
+window of its own application. The first can use the same door, and the second only has to come home.
 
 ## What can go wrong, and for whom
 
@@ -342,7 +321,7 @@ with "End Program", "Open Again" and the question before. It is in the widget si
    `crates/gallery/src/bin/embed.rs`: fourteen of the gallery's tests of its own window run in a view as well, and both look the same, pixel by pixel. A key takes 1.4 ms more there (medians of 200 in turns on a busy machine, not built for release: 1.7 and 3.1).
    Not yet: tokens are refused.
 3. **Closing, and all rows of "When something ends":** built (2027-01-01), after Mainsheet's session had shown six faults in step 2, each by a test that failed. Input methods: built (2027-01-02). The clipboard needs nothing on X11. Drags wait until somebody misses them.
-4. The door and the ticket. The door is made from Foresheet's crate `instance`, which its user has given for all our applications (2027-01-01); Foresheet then uses ours.
+4. **Moving a view:** built (2027-01-02), within a program and to another one. Foresheet's crate `instance`, one program for all files of a display, isn't needed for it, and stays Foresheet's until a second application wants the same.
 5. **Foresheet in a tab of Quoin,** by their sessions. Then the first version is done, and not before.
 
 **What may change yet:** everything that the steps 3 and 4 touch. What step 2 has is there to be built on.

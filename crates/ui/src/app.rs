@@ -826,6 +826,14 @@ fn hear_hosts<A: App>(
                     program.set_leave(id, Leave::No);
                 }
             }
+            Work::MoveTo(line) => {
+                let moved = window.and_then(|id| program.host_moves(id, number));
+                if let Some((new, served)) = moved.zip(screen.served.get_mut(&number)) {
+                    let served = served.moved_to(line);
+                    screen.served.insert(new, served);
+                }
+                program.settle(app, None)?;
+            }
             Work::Close | Work::Lost => {
                 let Some(served) = screen.served.remove(&number) else { continue };
                 program.host_gone(number);
@@ -912,6 +920,7 @@ fn hear_input<A: App>(
         | Question::MayClose { .. }
         | Question::GoOn {}
         | Question::Close {}
+        | Question::MoveTo {}
         | Question::Who { .. } => {}
     }
     for event in events {

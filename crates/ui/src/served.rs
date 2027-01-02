@@ -102,6 +102,8 @@ pub(crate) struct Served {
     field: u32,
     least: Size,
     others: (u32, u32),
+    /// The last of each kind, for another host.
+    told: Vec<HostNews>,
     pub(crate) is_unsaved: bool,
     /// The number of the question whether it may be closed, until that is answered.
     ask: Option<u32>,
@@ -126,6 +128,8 @@ pub(crate) enum Work {
     GoOn,
     /// Whether it has opened the file that was asked for under this number.
     Opened(u32, bool),
+    /// It goes to the host at the other end of this line.
+    MoveTo(OwnedFd),
     /// It is closed by the host.
     Close,
     /// The host is gone without a word.
@@ -159,6 +163,7 @@ impl Served {
             field: 0,
             least: Size::default(),
             others: (0, 0),
+            told: Vec::new(),
             is_unsaved: false,
             ask: None,
             has_said_asking: false,
@@ -191,6 +196,9 @@ impl Served {
 
     pub(crate) fn tell(&mut self, news: HostNews) {
         use std::os::unix::ffi::OsStrExt as _;
+        let kind = std::mem::discriminant(&news);
+        self.told.retain(|old| std::mem::discriminant(old) != kind);
+        self.told.push(news.clone());
         let said = match news {
             HostNews::Status(status) => Said::Status { status: Text::cut(&status) },
             HostNews::Progress { done, of } => Said::Progress { done, of },
@@ -217,6 +225,21 @@ impl Served {
         self.say(Said::Here {});
         self.say(Said::Title { title: Text::cut(&title) });
         self.title = title;
+    }
+
+    /// The window goes to the host at the end of another line, which hears all that this one has heard.
+    pub(crate) fn moved_to(&mut self, line: OwnedFd) -> Self {
+        let mut new = Self::new(Guest::new(line));
+        new.size = self.size;
+        if let Some(window) = self.window.take() {
+            new.open(window, std::mem::take(&mut self.title));
+        }
+        for news in std::mem::take(&mut self.told) {
+            new.tell(news);
+        }
+        (self.view, self.popups, self.spot) = (Surface::default(), Vec::new(), None);
+        self.say(Said::Moved {});
+        new
     }
 
     /// The application has closed its window.
@@ -276,6 +299,7 @@ impl Served {
                 let token = Some(token.as_str().to_owned()).filter(|token| !token.is_empty());
                 let host = self.host.clone();
                 let (path, media) = (path_from(path.as_slice()), media.as_str().to_owned());
+                self.told.push(HostNews::File(path.clone()));
                 Work::Show(ViewAsked { number, host, path, media, heading, line, token })
             }
             Question::Room { width, height } => {
@@ -303,6 +327,15 @@ impl Served {
                 Work::GoOn
             }
             Question::Close {} => Work::Close,
+            Question::MoveTo {} => {
+                let line = self.guest.take_other_line();
+                // Before it has a window there is nothing to be moved, and while the user is asked about closing it stays.
+                if let Some(line) = line.filter(|_| self.window.is_some() && self.ask.is_none()) {
+                    return Work::MoveTo(line);
+                }
+                self.say(Said::NotMoved {});
+                Work::Nothing
+            }
             Question::Opened { ask, is_open } => Work::Opened(ask, is_open),
             Question::Speak {} | Question::Token { .. } => Work::Nothing,
             Question::Key { .. } | Question::Focus { .. } | Question::Cancel {} => {
@@ -621,6 +654,46 @@ pub(crate) fn farewell<'a>(all: impl Iterator<Item = &'a mut Served>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The next host hears all that the last one has: nobody would tell it again that something is unsaved.
+    #[test]
+    fn another_host_hears_what_the_last_one_knows() {
+        let (mut old, line) = line::Host::new(line::limits::PICTURES).unwrap();
+        let mut served = Served::new(Guest::new(line));
+        served.open(WindowId::for_tests(1), String::from("Notes"));
+        served.tell(HostNews::File("/a".into()));
+        served.tell(HostNews::File("/b".into()));
+        served.tell(HostNews::Unsaved(true));
+        let (mut new, line) = line::Host::new(line::limits::PICTURES).unwrap();
+        let mut moved = served.moved_to(line);
+        assert_eq!((served.window, moved.window), (None, Some(WindowId::for_tests(1))));
+        assert!(moved.is_unsaved);
+        let all = |host: &mut line::Host, served: &mut Served| {
+            assert!(matches!(host.hear(), line::Heard::There));
+            host.ask(&Question::Speak {}).unwrap();
+            assert!(matches!(served.hear(1), Work::Nothing));
+            served.show::<()>(None, (0, 0));
+            loop {
+                match host.hear() {
+                    line::Heard::Answer(answer) => return answer.said,
+                    line::Heard::Knock | line::Heard::Nothing => {}
+                    other @ (line::Heard::There | line::Heard::End(_)) => panic!("{other:?}"),
+                }
+            }
+        };
+        let said = all(&mut new, &mut moved);
+        let path = Bytes::new(*b"/b").unwrap();
+        let title = Text::cut("Notes");
+        for one in [
+            Said::Here {},
+            Said::Title { title },
+            Said::File { path },
+            Said::Unsaved { is_unsaved: true },
+        ] {
+            assert!(said.contains(&one), "{one:?} in {said:?}");
+        }
+        assert!(all(&mut old, &mut served).contains(&Said::Moved {}));
+    }
 
     /// The host's input method hears where the user writes, and never of a password. What it made for a place that the user has left is nothing.
     #[test]

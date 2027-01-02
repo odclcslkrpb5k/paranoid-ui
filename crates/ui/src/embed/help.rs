@@ -50,7 +50,11 @@ impl<M: 'static> Embed<M> {
             };
         }
         if let Some(why) = &self.over {
-            let text = format!("{name} no longer shows this file. {why}");
+            let text = if self.last.is_some() {
+                format!("{name} no longer shows this file. {why}")
+            } else {
+                why.clone()
+            };
             return Trouble { text, can_end, is_asked: false, can_open: self.last.is_some() };
         }
         if self.hangs {
@@ -63,6 +67,10 @@ impl<M: 'static> Embed<M> {
 
 #[cfg(test)]
 impl<M> Help<M> {
+    pub(super) fn is_for(&self, embed: Raw) -> bool {
+        self.embed == embed
+    }
+
     /// The row, its text, and its buttons.
     pub(super) const fn raws(&self) -> [Raw; 5] {
         [self.row.raw, self.text.raw, self.end.raw, self.open.raw, self.cancel.raw]

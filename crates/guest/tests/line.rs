@@ -940,3 +940,38 @@ fn what_cannot_be_told_for_certain_is_not_ended() {
     assert!(!host.ask_who().unwrap());
     assert!(!host.knows_program() && !host.end_program());
 }
+
+/// A guest gets the line to another host by the one that it has, and goes there only if somebody is at its other end.
+#[test]
+fn a_guest_goes_to_another_line() {
+    let (mut old, mut guest) = both().unwrap();
+    assert_eq!(old.ask(&Question::MoveTo {}), Err(Busy), "there is a line to go with it");
+    let (mut new, line) = Host::new(MOST).unwrap();
+    old.move_to(line).unwrap();
+    assert_eq!(guest.hear(), Asked::Question(Question::MoveTo {}));
+    let mut moved = Guest::new(guest.take_other_line().unwrap());
+    assert!(guest.take_other_line().is_none());
+    assert!(guest.say(&Said::Moved {}, None).is_ok());
+    guest.done(true);
+    assert!(matches!(old.hear(), Heard::Answer(answer) if answer.said == [Said::Moved {}]));
+    assert!(matches!(new.hear(), Heard::There));
+    new.ask(&Question::Speak {}).unwrap();
+    assert_eq!(moved.hear(), Asked::Question(Question::Speak {}));
+    // One that has gone meanwhile, and something that is no line.
+    let (gone, line) = rustix::net::socketpair(
+        rustix::net::AddressFamily::UNIX,
+        rustix::net::SocketType::SEQPACKET,
+        rustix::net::SocketFlags::CLOEXEC,
+        None,
+    )
+    .unwrap();
+    drop(gone);
+    let file = std::fs::File::open("/dev/null").unwrap();
+    for wrong in [line, file.into()] {
+        old.move_to(wrong).unwrap();
+        assert_eq!(guest.hear(), Asked::Question(Question::MoveTo {}));
+        assert!(guest.take_other_line().is_none());
+        guest.done(true);
+        assert!(matches!(old.hear(), Heard::Answer(_)));
+    }
+}

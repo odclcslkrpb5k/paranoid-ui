@@ -4,8 +4,8 @@
 use std::process::ExitCode;
 
 use paranoid_ui::{
-    AllInstalled, App, Application, Embed, EmbedFile, EmbedNews, EmbedsClosed, Id, Options,
-    Program, Size, UiError, Window, WindowId, run,
+    AllInstalled, App, Application, Embed, EmbedFile, EmbedNews, EmbedsClosed, Id, Key, Options,
+    Program, Size, Ui, UiError, Window, WindowId, run,
 };
 
 #[derive(Clone, Debug)]
@@ -13,14 +13,50 @@ enum Message {
     Embed(EmbedNews),
     /// The user wants to close the window.
     Close,
-    /// It is closed, or stays.
-    Closed(bool),
+    /// This one is closed, or stays.
+    Closed(WindowId, bool),
+    /// Ctrl+Shift+N: the application goes to a new window.
+    Move,
+    /// Ctrl+Shift+T: it may go to another `embed`, which is told how by what this prints.
+    Ticket,
 }
 
-struct Host {
+/// One window, with what it shows.
+struct View {
     window: WindowId,
     embed: Id<Embed<Message>>,
     title: String,
+}
+
+struct Host(Vec<View>);
+
+impl Host {
+    fn open(
+        &mut self,
+        program: &mut Program<Message>,
+        fill: impl FnOnce(&mut Ui<Message>, Id<Embed<Message>>) -> Result<(), UiError>,
+    ) -> Result<(WindowId, Id<Embed<Message>>), UiError> {
+        let window = Window::new("Host").size(Size::new(460, 0)).on_close(Message::Close);
+        let opened = program.open(window, |ui| {
+            ui.set_margin(0);
+            let root = ui.root();
+            let embed = ui.add_embed(root, Size::new(100, 100), Message::Embed)?;
+            ui.on_key(|key, held| {
+                let Key::Char(letter) = key else { return None };
+                match letter.to_ascii_lowercase() {
+                    'n' if held.ctrl && held.shift => Some(Message::Move),
+                    't' if held.ctrl && held.shift => Some(Message::Ticket),
+                    _ => None,
+                }
+            });
+            fill(ui, embed)?;
+            ui.focus(embed)?;
+            Ok(embed)
+        })?;
+        let (window, embed) = opened.ok_or(UiError::Gone)?;
+        self.0.push(View { window, embed, title: String::new() });
+        Ok((window, embed))
+    }
 }
 
 impl App for Host {
@@ -29,34 +65,56 @@ impl App for Host {
     fn update(
         &mut self,
         program: &mut Program<Message>,
-        _from: Option<WindowId>,
+        from: Option<WindowId>,
         message: Message,
     ) -> Result<(), UiError> {
-        let Some(ui) = program.window(self.window) else { return Ok(()) };
+        // What came of closing is about no window in particular, as it may be about several.
+        let from = if let Message::Closed(window, _) = message { Some(window) } else { from };
+        let view = self.0.iter_mut().find(|view| Some(view.window) == from);
+        let Some((view, ui)) = view.and_then(|view| {
+            let ui = program.window(view.window)?;
+            Some((view, ui))
+        }) else {
+            return Ok(());
+        };
+        let here = (view.window, view.embed);
         match message {
             Message::Close => {
-                let all = [(self.window, self.embed)];
-                program.close_embeds(&all, |closed| {
-                    Message::Closed(matches!(closed, EmbedsClosed::All))
+                program.close_embeds(&[here], move |closed| {
+                    Message::Closed(here.0, matches!(closed, EmbedsClosed::All))
                 });
+                Ok(())
+            }
+            Message::Move => {
+                let new = self.open(program, |_, _| Ok(()))?;
+                program.move_embed(here, new)
+            }
+            Message::Ticket => {
+                show(&program.embed_ticket(here.0, here.1).unwrap_or_default());
                 Ok(())
             }
             Message::Embed(EmbedNews::Title(title)) => {
                 ui.set_title(title.as_str());
-                self.title = title;
+                view.title = title;
                 Ok(())
             }
             Message::Embed(EmbedNews::Hangs(hangs)) => {
-                ui.set_title(if hangs { "It does not answer" } else { &self.title });
+                ui.set_title(if hangs { "It does not answer" } else { &view.title });
                 Ok(())
             }
-            Message::Closed(true)
-            | Message::Embed(EmbedNews::CloseMe | EmbedNews::Elsewhere | EmbedNews::Refused(_)) => {
-                program.close(self.window);
+            Message::Closed(_, true)
+            | Message::Embed(
+                EmbedNews::CloseMe
+                | EmbedNews::Elsewhere
+                | EmbedNews::Refused(_)
+                | EmbedNews::Moved,
+            ) => {
+                program.close(here.0);
+                self.0.retain(|view| view.window != here.0);
                 Ok(())
             }
             Message::Embed(EmbedNews::BringForward | EmbedNews::Asking) => {
-                program.raise(self.window);
+                program.raise(here.0);
                 Ok(())
             }
             Message::Embed(EmbedNews::Ended(_)) => {
@@ -64,7 +122,7 @@ impl App for Host {
                 Ok(())
             }
             Message::Embed(EmbedNews::OpenOther { ask, .. }) => {
-                ui.update_view(self.embed, |embed| embed.opened(ask, false))
+                ui.update_view(here.1, |embed| embed.opened(ask, false))
             }
             Message::Embed(
                 EmbedNews::Status(_)
@@ -74,7 +132,7 @@ impl App for Host {
                 | EmbedNews::OpenedAgain
                 | EmbedNews::Unused(..),
             )
-            | Message::Closed(false) => Ok(()),
+            | Message::Closed(_, false) => Ok(()),
         }
     }
 }
@@ -84,17 +142,19 @@ fn start(
     file: EmbedFile,
     application: &Application,
 ) -> Result<Host, UiError> {
-    let window = Window::new("Host").size(Size::new(460, 0)).on_close(Message::Close);
-    let opened = program.open(window, |ui| {
-        ui.set_margin(0);
-        let root = ui.root();
-        let embed = ui.add_embed(root, Size::new(100, 100), Message::Embed)?;
-        ui.show_in(embed, application, file)?;
-        ui.focus(embed)?;
-        Ok(embed)
+    /// Shows what another `embed` has, by the ticket that it printed.
+    const TICKET: &str = "PARANOID_UI_TICKET";
+    let mut host = Host(Vec::new());
+    host.open(program, |ui, embed| match std::env::var(TICKET) {
+        Ok(ticket) => ui.take_embed(embed, &ticket, application, file),
+        Err(_none) => ui.show_in(embed, application, file),
     })?;
-    let (window, embed) = opened.ok_or(UiError::Gone)?;
-    Ok(Host { window, embed, title: String::new() })
+    Ok(host)
+}
+
+#[expect(clippy::print_stdout, reason = "for who starts the other one")]
+fn show(ticket: &str) {
+    println!("{ticket}");
 }
 
 /// The first that is installed for text. Says which do not count.

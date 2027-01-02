@@ -5,9 +5,11 @@ use std::io;
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::path::{Path, PathBuf};
 
+use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::net::SocketType;
 
 use crate::answer::{Said, Word};
+use crate::aside::Strange;
 use crate::line::{Came, First, Line, Why, first, read_first};
 use crate::open::Open;
 use crate::question::Question;
@@ -40,6 +42,13 @@ fn name_it() {
     }
 }
 
+/// Whether this is a line, and not over.
+fn is_line(line: &OwnedFd) -> bool {
+    let is_kind = rustix::net::sockopt::socket_type(line) == Ok(SocketType::SEQPACKET);
+    let mut wait = [PollFd::new(line, PollFlags::empty())];
+    is_kind && poll(&mut wait, Some(&Timespec { tv_sec: 0, tv_nsec: 0 })) == Ok(0)
+}
+
 /// What a look at the line brings.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Asked {
@@ -68,6 +77,8 @@ pub struct Guest {
     handed: usize,
     open: Open,
     over: Option<Why>,
+    /// What came with the last `MoveTo`.
+    other: Option<Strange>,
 }
 
 /// Why something was not said.
@@ -95,6 +106,7 @@ impl Guest {
             handed: 0,
             open: Open::new(limits::PICTURES),
             over: None,
+            other: None,
         }
     }
 
@@ -113,7 +125,8 @@ impl Guest {
                 Came::Message(message) => message,
             };
             let handed = message.handed.len();
-            aside::close(message.handed);
+            // None of them is waited for, not even to close it.
+            let mut all = message.handed.into_iter().map(Strange::new).collect::<Vec<_>>();
             if !self.has_heard_first {
                 match read_first(&message.bytes) {
                     First::Ours if handed == 0 => self.has_heard_first = true,
@@ -128,6 +141,7 @@ impl Guest {
             if std::mem::replace(&mut self.is_asked, true) {
                 return self.end(Why::Nonsense);
             }
+            self.other = all.pop();
             (self.messages, self.bytes, self.handed) = (0, 0, 0);
             self.open.begin();
             self.open.hear(&question);
@@ -138,6 +152,16 @@ impl Guest {
     const fn end(&mut self, why: Why) -> Asked {
         (self.over, self.is_asked) = (Some(why), false);
         Asked::End(why)
+    }
+
+    /// The line that came with `MoveTo`, once, if there is a host at its other end: make another `Guest` of it, and say `Moved` here. Otherwise say `NotMoved`.
+    pub fn take_other_line(&mut self) -> Option<OwnedFd> {
+        let line = self.other.take()?.into_inner()?;
+        if is_line(&line) {
+            return Some(line);
+        }
+        aside::close(vec![line]);
+        None
     }
 
     /// Whether `say` may be called: a question waits for its answer.

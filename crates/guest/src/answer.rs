@@ -80,6 +80,9 @@ messages! {
         52 Asking { ask: u32, }
         /// How many other windows and views this program has, and how many of them have something unsaved.
         53 Others { all: u32, unsaved: u32, }
+        /// The view is at the end of the line that came with `MoveTo`. This one has nothing to show any more.
+        55 Moved {}
+        56 NotMoved {}
         /// Repeats the number of `Who`.
         54 Me { number: Number, }
     }

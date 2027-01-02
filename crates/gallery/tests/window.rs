@@ -95,6 +95,8 @@ struct Screen {
     server: Child,
     gallery: Child,
     x: RustConnection,
+    /// The server's name.
+    display: String,
     root: u32,
     window: u32,
 }
@@ -163,13 +165,14 @@ impl Screen {
             .env_remove("XMODIFIERS")
             .envs(variables.iter().copied())
             .env("DESKTOP_STARTUP_ID", "test_TIME1")
+            .stdout(Stdio::piped())
             .spawn()
             .unwrap();
         let window = wait_for("the window", || {
             let children = x.query_tree(root).unwrap().reply().unwrap().children;
             children.into_iter().find(|&w| !title(&x, w).is_empty())
         });
-        let screen = Self { cache, server, gallery, x, root, window };
+        let screen = Self { cache, server, gallery, x, display, root, window };
         // A host's window is there before its guest is, and grows once it knows how much room that needs. The button that stays down is far down.
         wait_for("the first frame", || {
             let is_there = title(&screen.x, window) == "Gallery" && screen.pixel(3, 3) == FACE;
@@ -1059,6 +1062,74 @@ fn a_host_lives_on_when_its_guest_dies() {
     // It can still be closed.
     close(&screen);
     assert!(screen.ended().success());
+}
+
+/// Types a letter with Ctrl and Shift.
+fn with_ctrl_and_shift(screen: &Screen, keysym: u32) {
+    let held = [screen.code(0xffe3), screen.code(0xffe1)];
+    for code in held {
+        screen.fake(KEY_PRESS_EVENT, code, 0, 0);
+    }
+    screen.key(keysym);
+    for code in held {
+        screen.fake(KEY_RELEASE_EVENT, code, 0, 0);
+    }
+}
+
+/// The one window that shows the gallery now, which is another one than before. What was typed is there, and more can be.
+#[expect(clippy::unwrap_used, reason = "a test helper: a panic is the failure")]
+fn goes_on_in_another_window(screen: &mut Screen, expected: &str) {
+    let old = screen.window;
+    screen.window = wait_for("the other window", || {
+        let all = titled(&screen.x, screen.root, "Gallery");
+        all.first().copied().filter(|&one| all.len() == 1 && one != old)
+    });
+    screen.x.set_input_focus(InputFocus::PARENT, screen.window, 0_u32).unwrap();
+    screen.x.sync().unwrap();
+    wait_for("its picture", || (screen.pixel(400, 305) == SLATE).then_some(()));
+    screen.key(0x79);
+    let control = screen.code(0xffe3);
+    wait_for("the text", || {
+        screen.fake(KEY_PRESS_EVENT, control, 0, 0);
+        screen.key(0x61);
+        screen.fake(KEY_RELEASE_EVENT, control, 0, 0);
+        (selected(screen) == expected).then_some(())
+    });
+    screen.key(0xff57);
+}
+
+/// Into a new window of its host, and then into one of another program. The first host has nothing left, and ends.
+#[test]
+fn a_view_goes_to_other_windows_with_all_that_it_has() {
+    let mut screen = Screen::start_as(&[], &[], Some(FONTS));
+    let guest = guest_of(screen.gallery.id());
+    screen.key(0xff09);
+    screen.key(0x78);
+    with_ctrl_and_shift(&screen, 0x6e);
+    goes_on_in_another_window(&mut screen, "Adaxy");
+
+    // Another number than the right one opens nothing.
+    let other = |ticket: &str| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_embed"));
+        command.args([FONTS, "/nothing/there"]).env("PARANOID_UI_TICKET", ticket);
+        command.env("DISPLAY", &screen.display).env("HOME", &screen.cache.0).spawn().unwrap()
+    };
+    let mut wrong = other(&"0".repeat(64));
+    wait_for("a word about it", || titled(&screen.x, screen.root, "It has ended").pop());
+    wrong.kill().unwrap();
+    wrong.wait().unwrap();
+    with_ctrl_and_shift(&screen, 0x74);
+    let mut ticket = String::new();
+    BufReader::new(screen.gallery.stdout.as_mut().unwrap()).read_line(&mut ticket).unwrap();
+    let host = other(ticket.trim());
+    let mut first = std::mem::replace(&mut screen.gallery, host);
+    goes_on_in_another_window(&mut screen, "Adaxyy");
+    let ended = wait_for("the end of the first", || first.try_wait().unwrap());
+    assert!(ended.success() && is_running(guest));
+    // It closes as ever.
+    close(&screen);
+    assert!(screen.ended().success());
+    wait_for("the end of the gallery", || (!is_running(guest)).then_some(()));
 }
 
 #[test]
