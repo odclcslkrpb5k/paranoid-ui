@@ -29,6 +29,8 @@ const fn newest(question: &Question) -> Option<u8> {
         | Question::Leave { .. }
         | Question::Wheel { .. }
         | Question::Cancel {}
+        | Question::Composing { .. }
+        | Question::Written { .. }
         | Question::Popup { .. }
         | Question::PopupGone { .. }
         | Question::Opened { .. }
@@ -45,7 +47,10 @@ const fn is_by_user(question: &Question) -> bool {
     is_input(question)
         || matches!(
             question,
-            Question::Release { .. } | Question::Leave { .. } | Question::Cancel {}
+            Question::Release { .. }
+                | Question::Leave { .. }
+                | Question::Cancel {}
+                | Question::Written { .. }
         )
 }
 
@@ -57,6 +62,7 @@ const fn is_input(question: &Question) -> bool {
             | Question::Press { .. }
             | Question::Move { .. }
             | Question::Wheel { .. }
+            | Question::Composing { .. }
     )
 }
 
@@ -68,6 +74,12 @@ impl Queue {
         if let Some((last, _)) = self.0.back_mut() {
             match (last, &question) {
                 (Question::Move { on, .. }, Question::Move { on: to, .. }) if on == to => {
+                    self.0.pop_back();
+                }
+                // Each has all of the text that is being made.
+                (Question::Composing { field, .. }, Question::Composing { field: to, .. })
+                    if field == to =>
+                {
                     self.0.pop_back();
                 }
                 (
@@ -92,6 +104,10 @@ impl Queue {
         if self.0.len() < MOST || !is_input(&question) {
             self.0.push_back((question, returned));
         }
+    }
+
+    pub(crate) fn has(&self, is_it: impl Fn(&Question) -> bool) -> bool {
+        self.0.iter().any(|(question, _)| is_it(question))
     }
 
     /// Before everything that waits: what the user did meanwhile is for afterwards.

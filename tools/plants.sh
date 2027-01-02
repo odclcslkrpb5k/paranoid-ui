@@ -230,7 +230,7 @@ plant_typing_waits_for_the_screen() { sed -i 's#{ How::COPY | How::ASYNC } else 
 plant_outline_cut_off_below() { sed -i 's/let rim = thick.saturating_add(SOFT);/let rim = thick.saturating_add(SOFT).min(0);/' crates/ui/src/subtitles.rs; }
 plant_strangers_name_widens_the_window() { sed -i 's/saturating_add(edges).min(most)$/saturating_add(edges)/' crates/ui/src/choices/dropdown.rs; }
 plant_other_choices_are_cut() { sed -i '/self.source.replace(choices);/{n;s/self.widest = None;/self.lit = None;/}' crates/ui/src/choices/dropdown.rs; }
-plant_later_input_overtakes_a_key() { sed -i 's/if self.waiting.is_some() \&\& is_input(&incoming)/if self.waiting.is_some() \&\& !is_input(\&incoming)/' crates/ui/src/input_method/typing.rs; }
+plant_later_input_overtakes_a_key() { sed -i 's/if waits \&\& is_input(&incoming)/if waits \&\& !is_input(\&incoming)/' crates/ui/src/input_method/typing.rs; }
 plant_anybody_types_for_the_user() { sed -i 's/Rule::new().sender(SERVICE).interface(CONTEXT)/Rule::new().interface(CONTEXT)/' crates/ui/src/input_method.rs; }
 plant_secret_goes_to_an_input_method() { sed -i 's/!self.secret \&\& self.number.is_none()/self.number.is_none()/' crates/ui/src/writing.rs; }
 plant_keys_go_there_unasked() { sed -i 's/None => in_settings.is_some_and(is_known),/None => in_settings.is_none_or(is_known),/' crates/ui/src/input_method.rs; }
@@ -411,6 +411,10 @@ plant_menu_is_used_after_the_word() { sed -i 's/^        if !self.is_shut() {/  
 plant_user_is_asked_twice() { sed -i 's/ else if closing == Closing::No \&\& waits_for.is_none() {/ else if closing == Closing::No {/' crates/ui/src/embeds.rs; }
 plant_program_is_ended_without_asking() { sed -i 's/^            if is_end \&\& is_asked \&\& !embed.end_program() {/            if is_end \&\& !embed.end_program() {/' crates/ui/src/embed/help.rs; }
 plant_title_looks_like_another() { sed -i 's/EmbedNews::Title(in_sight(title.as_str()))/EmbedNews::Title(title.as_str().to_owned())/' crates/ui/src/embed.rs; }
+plant_letter_of_a_password_is_sent() { sed -i 's/(self.is_moving || waits())/(self.is_moving \&\& waits())/' crates/ui/src/embed/typing.rs; }
+plant_unsure_key_is_sent() { sed -i 's/if self.is_ready \&\& self.is_unsettled \&\& is_written_in(window) {/if self.is_ready \&\& !self.is_unsettled \&\& is_written_in(window) {/' crates/ui/src/input_method/typing.rs; }
+plant_words_for_a_place_that_was_left() { sed -i 's/self.spot.is_some() \&\& field == self.field {/self.spot.is_some() \&\& field <= self.field {/' crates/ui/src/served.rs; }
+plant_space_ends_the_program() { sed -i 's/if button == end \&\& !is_asked {/if button == end \&\& is_asked {/' crates/ui/src/embed/help.rs; }
 plant_popup_keys_go_astray() { sed -i 's/let is_held = self.grab(id, Shared { mouse: true, keys: false })?;/let is_held = self.grab(id, Shared { mouse: true, keys: true })?;/' "$window"; }
 plant_window_stays_too_small() { sed -i 's/fixed.unwrap_or_else(|| now.max(min))/fixed.unwrap_or_else(|| now.max(now))/' "$window"; }
 plant_number_past_its_range() { sed -i 's/number.value = to.clamp(number.least, number.most);/number.value = to.clamp(number.least, number.most.max(9999));/' crates/ui/src/number.rs; }

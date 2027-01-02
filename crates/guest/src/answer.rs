@@ -32,6 +32,11 @@ messages! {
         10 Least { width: Side, height: Side, }
         /// Where a picture is held that is not of the room's size, and what is around it.
         11 Around { is_centred: bool, color: Color, }
+        /// The user writes here now: what an input method offers is shown beside the caret. The number is another one for each place, and after the
+        /// user has put an end to what was in the making.
+        12 Writes { on: u32, field: u32, caret: Rectangle, }
+        /// Nowhere, or where no input method may hear of the keys, as in a password.
+        13 WritesNot {}
         /// A memory for pictures, which comes with this message, and its number from now on.
         20 Memory { number: u32, bytes: u64, }
         /// The guest uses it no longer. Its number may be given anew. Not in an answer that has a picture in it.

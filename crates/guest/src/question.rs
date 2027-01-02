@@ -97,6 +97,20 @@ messages! {
         16 Focus { has_keyboard: bool, is_window_active: bool, }
         /// Every button that is down counts as let go, and not as a click.
         17 Cancel {}
+        /// What an input method makes of the keys, to be shown where the caret is, in place of what was shown so before. An empty one ends that. Only for
+        /// the field of this number, as `Writes` gave it.
+        18 Composing {
+            field: u32,
+            text: Text<1000>,
+            /// These count letters, which are Unicode scalar values: what the caret is before, and what is being worked on.
+            caret: u32,
+            lit_from: u32,
+            lit_to: u32,
+            /// It goes into the text as it is if the user turns to something else. Any other is forgotten then.
+            is_kept: bool,
+        }
+        /// This goes into the text there, as if it had been typed. Nothing is being made any more.
+        19 Written { field: u32, text: Text<8192>, }
         /// This popup is open, with so much room.
         20 Popup { number: u32, width: Side, height: Side, }
         /// This one is closed, and all that belonged to it: the user went elsewhere, or there was none to be had.

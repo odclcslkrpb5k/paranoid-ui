@@ -6,6 +6,7 @@ mod installed;
 mod popups;
 mod queue;
 mod start;
+mod typing;
 mod words;
 
 use std::fmt;
@@ -23,11 +24,13 @@ use crate::tree::{Id, Node, Raw, UiError};
 use crate::ui::Ui;
 use crate::view::{Context, Measure, Painter, Response, View, ViewEvent};
 use crate::widget::{Column, Container, Kind};
+use crate::writing::{Composed, Written};
 pub use installed::{AllInstalled, Installed, Refused};
 use popups::Popup;
 use queue::Queue;
 pub use start::{Application, EmbedFile};
-pub(crate) use words::{button_from, held_from, key_from, shape_of, side, size_of};
+use typing::Writes;
+pub(crate) use words::{button_from, held_from, key_from, shape_of, side, size_of, written_of};
 use words::{button_of, held_of, key_of, pointer_of};
 
 /// A question without an answer for so long means that the application hangs.
@@ -134,6 +137,12 @@ pub struct Embed<M> {
     shape: Pointer,
     least: Size,
     popups: Vec<Popup>,
+    /// Where the user writes in it.
+    writes: Option<Writes>,
+    /// What an input method is making there.
+    composed: Option<Composed>,
+    /// What it was asked last may move the keyboard, and it has not answered.
+    is_moving: bool,
     /// A press or a key that allows one menu.
     has_acted: bool,
     is_under_pointer: bool,
@@ -313,6 +322,9 @@ impl<M: 'static> Embed<M> {
             shape: Pointer::Arrow,
             least: Size::default(),
             popups: Vec::new(),
+            writes: None,
+            composed: None,
+            is_moving: false,
             has_acted: false,
             is_under_pointer: false,
             is_focused: false,
@@ -339,6 +351,7 @@ impl<M: 'static> Embed<M> {
         (self.hangs, self.has_acted, self.has_said_close) = (false, false, false);
         self.wants_end = false;
         (self.shape, self.least, self.others) = (Pointer::Arrow, Size::default(), (0, 0));
+        (self.writes, self.composed, self.is_moving) = (None, None, false);
         self.popups.clear();
         self.returned.clear();
     }
@@ -439,6 +452,7 @@ impl<M: 'static> Embed<M> {
         self.has_knocked = false;
         self.has_said_close = question == Question::Close {};
         self.asked = returned;
+        self.note_asked(&question);
         response.timer(HANGS, PATIENCE)
     }
 
@@ -498,6 +512,7 @@ impl<M: 'static> Embed<M> {
         mut response: Response<M>,
     ) -> Response<M> {
         response = self.goes_on(response);
+        self.is_moving = false;
         if self.closing == Closing::Leaving && std::mem::replace(&mut self.has_said_close, false) {
             // It knows, and the line can go.
             self.leave();
@@ -550,6 +565,14 @@ impl<M: 'static> Embed<M> {
                 self.is_centred = is_centred;
                 self.around = Some(Color::rgb(color.red, color.green, color.blue));
                 return response.redraw();
+            }
+            Said::Writes { on, field, caret } => {
+                self.set_writes(on, field, caret);
+                return response;
+            }
+            Said::WritesNot {} => {
+                self.set_writes_not();
+                return response;
             }
             Said::Picture { on, memory, width, height, changed } => {
                 let changed = Rect::new(changed.x, changed.y, changed.width, changed.height);
@@ -836,6 +859,14 @@ impl<M: 'static> View<M> for Embed<M> {
 
     fn pointer(&self, _at: Point) -> Pointer {
         self.shape
+    }
+
+    fn write(&mut self, _cx: &Context<'_>, what: Written, _text: &mut Measure<'_>) -> Response<M> {
+        self.written(what)
+    }
+
+    fn composed(&self) -> Option<Composed> {
+        self.composed_here()
     }
 
     fn hovers(&self) -> bool {

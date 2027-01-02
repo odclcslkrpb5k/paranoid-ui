@@ -2,6 +2,9 @@
 
 use paranoid_ui_base::{Button, Key, Modifiers, Point, Pointer, Size};
 use paranoid_ui_guest as line;
+use paranoid_ui_guest::Question;
+
+use crate::writing::{Composed, Written};
 
 /// A width or height that can be said, or `None` for nothing. What is too long is cut.
 pub(crate) fn side(pixels: i32) -> Option<line::Side> {
@@ -112,5 +115,18 @@ pub(crate) const fn pointer_of(shape: line::Shape) -> Pointer {
         line::Shape::Sideways => Pointer::Sideways,
         line::Shape::UpAndDown => Pointer::UpAndDown,
         line::Shape::Hidden => Pointer::Hidden,
+    }
+}
+
+/// What an input method has made.
+pub(crate) fn written_of(question: &Question) -> Option<Written> {
+    let at = |count: u32| usize::try_from(count).unwrap_or(usize::MAX);
+    if let Question::Composing { text, caret, lit_from, lit_to, is_kept, .. } = question {
+        let lit = at(*lit_from)..at(*lit_to);
+        Some(Written::Composing(Composed::new(text.as_str(), at(*caret), lit, *is_kept)))
+    } else if let Question::Written { text, .. } = question {
+        Some(Written::Text(text.as_str().to_owned()))
+    } else {
+        None
     }
 }

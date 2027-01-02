@@ -58,6 +58,12 @@ impl Composed {
         self.caret
     }
 
+    /// Whether it goes into the text as it is if the user turns to something else.
+    #[must_use]
+    pub const fn is_kept(&self) -> bool {
+        self.is_kept
+    }
+
     /// The bytes that are being worked on: one word of several, for which others are offered. Empty if none is.
     #[must_use]
     pub const fn lit(&self) -> &Range<usize> {
@@ -89,6 +95,8 @@ pub struct WriteSpot {
     pub(crate) popup: Option<PopupId>,
     pub(crate) raw: Raw,
     pub(crate) caret: Rect,
+    /// Of several places in one widget: an embedded application has many, and is one view.
+    pub(crate) field: u32,
 }
 
 impl WriteSpot {
@@ -104,10 +112,10 @@ impl WriteSpot {
         self.caret
     }
 
-    /// Whether both are in the same widget, wherever the caret is.
+    /// Whether both are in the same place of the same widget, wherever the caret is.
     #[must_use]
     pub fn is_same_widget(&self, other: &Self) -> bool {
-        (self.popup, self.raw) == (other.popup, other.raw)
+        (self.popup, self.raw, self.field) == (other.popup, other.raw, other.field)
     }
 }
 
@@ -180,6 +188,9 @@ impl<M: Clone + 'static> Ui<M> {
             return None;
         }
         let raw = self.focus.filter(|&raw| self.tree.usable(raw))?;
+        if self.embeds.contains(&raw) {
+            return self.embed_write_spot(raw);
+        }
         let node = self.tree.get(raw)?;
         let caret = if let Kind::View(host) = &node.kind {
             host.writes_at()?
@@ -188,7 +199,7 @@ impl<M: Clone + 'static> Ui<M> {
         } else {
             return None;
         };
-        Some(WriteSpot { popup: None, raw, caret })
+        Some(WriteSpot { popup: None, raw, caret, field: 0 })
     }
 
     fn entry_caret(&self, entry: &Entry<M>, rect: Rect) -> Rect {

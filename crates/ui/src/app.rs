@@ -17,12 +17,12 @@ use paranoid_ui_x11::{
 
 use crate::clipboard::ClipboardAsk;
 use crate::drag::DragPlan;
-use crate::embed::{button_from, held_from, key_from, size_of};
+use crate::embed::{button_from, held_from, key_from, size_of, written_of};
 use crate::fonts::{FontChoice, Fonts, FontsError};
 use crate::input_method::typing::{Next, Typing};
 use crate::launch::{Launch, given_token};
 use crate::menu::PopupId;
-use crate::program::{App, Leave, Moment, Opening, Order, Program, WindowId};
+use crate::program::{App, Leave, Moment, Opening, Order, Program, WindowId, Writing};
 use crate::served::{Input, Served, Work, farewell};
 use crate::surface::Showing;
 use crate::theme::{CLASSIC, Theme};
@@ -267,9 +267,8 @@ impl Screen {
     ) -> Result<Option<Next>, RunError> {
         let Self { display, typing, frames, .. } = self;
         // Nearly nobody has one, and then nobody asks.
-        let (spot, is_ended) =
-            if typing.is_wanted() { program.write_spot() } else { (None, false) };
-        typing.aim(spot, is_ended, |(id, spot)| {
+        let writing = if typing.is_wanted() { program.write_spot() } else { Writing::default() };
+        typing.aim(writing, |(id, spot)| {
             let frame = frames.get(id);
             let shown = frame.and_then(|frame| match spot.popup() {
                 Some(popup) => frame.popups.shown(popup),
@@ -277,7 +276,7 @@ impl Screen {
             });
             shown.map_or(Ok(None), |shown| display.on_screen(shown, spot.caret()))
         })?;
-        let frame = spot.and_then(|(id, _)| frames.get(&id));
+        let frame = writing.spot.and_then(|(id, _)| frames.get(&id));
         let is_its = |window: Shown| {
             frame.is_some_and(|frame| frame.shown == window || frame.popups.has(window))
         };
@@ -853,6 +852,10 @@ fn hear_input<A: App>(
         Input::Question(question) => (None, question),
         Input::Popup(popup, question) => (Some(popup), question),
     };
+    if let Some(written) = written_of(&question) {
+        program.write_hosted(app, id, written)?;
+        return Ok(true);
+    }
     if let Some(ui) = program.window(id) {
         ui.was_unused = false;
     }
@@ -901,6 +904,8 @@ fn hear_input<A: App>(
         | Question::Open { .. }
         | Question::Room { .. }
         | Question::Seen { .. }
+        | Question::Composing { .. }
+        | Question::Written { .. }
         | Question::Speak {}
         | Question::Opened { .. }
         | Question::Token { .. }

@@ -118,7 +118,7 @@ impl<M: Clone + 'static> Ui<M> {
             |help: &&Help<M>| [help.end.raw, help.open.raw, help.cancel.raw].contains(&button);
         let Some(help) = self.helps.iter().find(is_its) else { return false };
         let (embed, end, open) = (help.embed, help.end.raw, help.open.raw);
-        let is_asked = help.shown.is_asked;
+        let (cancel, is_asked) = (help.cancel, help.shown.is_asked);
         self.with_embed(embed, |embed, _| {
             if button == open {
                 return embed.open_again();
@@ -130,11 +130,14 @@ impl<M: Clone + 'static> Ui<M> {
             embed.wants_end = is_end && !is_asked;
             Response::none()
         });
-        if button == open {
+        self.show_troubles();
+        if button == end && !is_asked {
+            // Whoever goes on typing ends nothing with the first space (Quoin). If it has ended meanwhile, there is no such button.
+            self.focus(cancel).unwrap_or_default();
+        } else if button != end {
             // The user wants to go on there, and the button is gone.
             self.focus(Id::<Embed<M>>::new(embed)).unwrap_or_default();
         }
-        self.show_troubles();
         true
     }
 }

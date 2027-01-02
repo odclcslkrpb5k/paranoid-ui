@@ -9,7 +9,7 @@ use paranoid_ui_base::{Desktop, Event, Rect};
 use paranoid_ui_x11::{Display, Error, Incoming, RawKey, WindowId as Shown};
 
 use super::{InputMethod, Order, Said, is_wanted};
-use crate::program::WindowId;
+use crate::program::{WindowId, Writing};
 use crate::writing::{WriteSpot, Written};
 
 /// How long a key waits for its answer. The first one may have dictionaries read for it. After that the input method is taken for one that
@@ -63,6 +63,7 @@ struct Waiting {
 type Look = Box<dyn FnOnce() -> Option<InputMethod>>;
 
 #[derive(Default)]
+#[expect(clippy::struct_excessive_bools, reason = "independent facts, not one state")]
 pub(crate) struct Typing {
     /// The user has set one up, and it is not looked for yet: nobody has written anywhere. A program that only asks for a password has no
     /// connection to others at all (Mainsheet, 2026-12-28).
@@ -83,6 +84,12 @@ pub(crate) struct Typing {
     /// The window of the last key.
     window: Shown,
     is_lost: bool,
+    /// Nobody knows yet whether the next key goes into a password.
+    is_unsettled: bool,
+    /// Until when the first of what is held waits for that.
+    unsettled_until: Option<Instant>,
+    /// It has taken too long, and the keys type what they always do until it is known.
+    is_tired: bool,
 }
 
 impl std::fmt::Debug for Typing {
@@ -121,10 +128,15 @@ impl Typing {
     /// caret there.
     pub(crate) fn aim(
         &mut self,
-        spot: Option<Spot>,
-        is_ended: bool,
+        writing: Writing,
         on_screen: impl FnOnce(&Spot) -> Result<Option<Rect>, Error>,
     ) -> Result<(), Error> {
+        let Writing { spot, is_ended, is_unsettled } = writing;
+        if !is_unsettled {
+            (self.is_tired, self.unsettled_until) = (false, None);
+        }
+        self.is_unsettled = is_unsettled && !self.is_tired;
+        let spot = spot.filter(|_| !self.is_tired);
         if spot.is_some()
             && let Some(look) = self.look.take()
         {
@@ -156,7 +168,9 @@ impl Typing {
 
     /// When a key is given up that has no answer.
     pub(crate) fn due(&self, now: Instant) -> Option<Duration> {
-        self.waiting.as_ref().map(|waiting| waiting.until.saturating_duration_since(now))
+        let waiting = self.waiting.as_ref().map(|waiting| waiting.until);
+        let first = waiting.into_iter().chain(self.unsettled_until).min()?;
+        Some(first.saturating_duration_since(now))
     }
 
     /// The next thing to see to. `is_written_in` says whether a window is that of the spot. None if there is nothing now.
@@ -189,25 +203,44 @@ impl Typing {
                 self.order(Order::Again);
                 continue;
             }
-            let held = if self.waiting.is_none() { self.held.pop_front() } else { None };
+            if self.unsettled_until.is_some_and(|until| until <= now) {
+                self.tire();
+            }
+            let waits = self.waiting.is_some() || self.unsettled_until.is_some();
+            let held = if waits { None } else { self.held.pop_front() };
             let Some(incoming) = (match held {
                 Some(held) => Some(held),
                 None => keys.incoming()?,
             }) else {
                 return Ok(None);
             };
-            if self.waiting.is_some() && is_input(&incoming) {
+            if waits && is_input(&incoming) {
                 self.hold(incoming);
                 continue;
             }
             let Incoming::Key(window, key) = incoming else {
                 return Ok(Some(Next::Incoming(incoming)));
             };
+            if self.is_ready && self.is_unsettled && is_written_in(window) {
+                // Before the rest of what is held.
+                self.held.push_front(Incoming::Key(window, key));
+                self.unsettled_until = Some(now.checked_add(PATIENCE).unwrap_or(now));
+                continue;
+            }
             if self.is_ready && self.spot.is_some() && is_written_in(window) {
                 self.send(window, key, now);
             } else {
                 self.type_key(window, key, keys);
             }
+        }
+    }
+
+    /// Whoever should say where the keys go hangs. They might be a password.
+    fn tire(&mut self) {
+        (self.is_tired, self.is_unsettled, self.unsettled_until) = (true, false, None);
+        if self.spot.take().is_some() {
+            self.turn = self.turn.saturating_add(1);
+            self.order(Order::Turn(self.turn, false));
         }
     }
 
@@ -273,6 +306,7 @@ impl Typing {
     /// It is gone, or as good as that: what waits for it does so no longer.
     fn lose(&mut self, keys: &mut impl Keys) {
         self.is_lost = std::mem::take(&mut self.is_ready) && self.spot.is_some();
+        self.unsettled_until = None;
         keys.hand_over(false);
         if let Some(Waiting { window, key, .. }) = self.waiting.take() {
             self.type_key(window, key, keys);
@@ -367,9 +401,13 @@ mod tests {
         }
 
         fn aim(&mut self, spot: Option<usize>, is_ended: bool) {
+            self.aim_at(spot, is_ended, false);
+        }
+
+        fn aim_at(&mut self, spot: Option<usize>, is_ended: bool, is_unsettled: bool) {
             let spot = spot.map(|at| (self.window, self.spots[at]));
             let on_screen = |spot: &Spot| Ok(Some(spot.1.caret().moved(1000, 0)));
-            self.typing.aim(spot, is_ended, on_screen).unwrap();
+            self.typing.aim(Writing { spot, is_ended, is_unsettled }, on_screen).unwrap();
         }
 
         fn does(&mut self, event: Event) {
@@ -501,6 +539,44 @@ mod tests {
         // And its program ends.
         desk.say(Said::Gone);
         assert_eq!(desk.all(), "d|");
+    }
+
+    /// An embedded application has not said yet where the keyboard is, after the last key.
+    #[test]
+    fn no_key_is_sent_while_it_may_be_one_of_a_password() {
+        let mut desk = Desk::new();
+        desk.say(Said::Turned(1));
+        assert_eq!(desk.all() + &desk.sent(), "[1+]@");
+        desk.aim_at(Some(0), false, true);
+        desk.press("a");
+        desk.does(Event::Exposed(Rect::default()));
+        desk.does(Event::Pressed(Point::new(0, 0), Button::Left, PLAIN, 0));
+        assert_eq!((desk.all(), desk.sent()), ("?".into(), String::new()));
+        assert!(desk.typing.due(Instant::now()).is_some());
+        // It is one.
+        desk.aim_at(None, false, false);
+        assert_eq!((desk.all(), desk.sent()), ("a!".into(), "[2-]".into()));
+        desk.aim_at(Some(1), false, true);
+        desk.press("b");
+        assert_eq!((desk.all(), desk.sent()), (String::new(), "[3+]@".into()));
+        // It is none.
+        desk.aim_at(Some(1), false, false);
+        assert_eq!((desk.all(), desk.sent()), (String::new(), "b".into()));
+        desk.say(Said::Key(1, false));
+        assert_eq!((desk.all(), desk.sent()), ("b".into(), "B".into()));
+        // It never says so.
+        desk.aim_at(Some(1), false, true);
+        desk.press("c");
+        assert_eq!(desk.all(), "");
+        desk.typing.unsettled_until = Some(Instant::now());
+        assert_eq!((desk.all(), desk.sent()), ("c".into(), "[4-]".into()));
+        desk.aim_at(Some(1), false, true);
+        desk.press("d");
+        assert_eq!((desk.all(), desk.sent()), ("d".into(), String::new()));
+        desk.aim_at(Some(1), false, false);
+        desk.say(Said::Turned(5));
+        desk.press("e");
+        assert_eq!((desk.all(), desk.sent()), (String::new(), "[5+]@e".into()));
     }
 
     #[test]

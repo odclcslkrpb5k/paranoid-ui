@@ -95,6 +95,8 @@ impl Open {
             | Said::Elsewhere {}
             | Said::Refused { .. }
             | Said::Title { .. }
+            | Said::Writes { .. }
+            | Said::WritesNot {}
             | Said::Status { .. }
             | Said::Progress { .. }
             | Said::Unsaved { .. }

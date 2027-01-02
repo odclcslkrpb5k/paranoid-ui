@@ -432,6 +432,54 @@ fn a_title_does_not_look_like_another() {
     assert_eq!(window.ui.take_messages(), [EmbedNews::Title(title)]);
 }
 
+/// What an input method makes goes to where the application says that its caret is, and the next key waits until that is known.
+#[test]
+fn an_input_method_writes_in_the_application() {
+    let mut window = Window::new();
+    window.ui.event(Event::Active(true));
+    assert!(window.ui.is_unsettled(), "it is told of the keyboard");
+    window.answer_all();
+    let caret = Rectangle { x: 3, y: 4, width: 1, height: 9 };
+    let writes = |on, field| vec![(Said::Writes { on, field, caret }, None)];
+    assert_eq!((window.ui.write_spot(), window.ui.is_unsettled()), (None, false));
+    window.say(writes(0, 1));
+    let spot = window.ui.write_spot().unwrap();
+    assert_eq!((spot.popup(), spot.caret()), (None, Rect::new(3, 4, 1, 9)));
+
+    // The caret and the lit part are counted in letters there.
+    window.ui.write(Written::Composing(Composed::new("\u{4f60}\u{597d}!", 2, 1..2, true)));
+    let text = Text::cut("\u{4f60}\u{597d}!");
+    let made =
+        Question::Composing { field: 1, text, caret: 2, lit_from: 1, lit_to: 2, is_kept: true };
+    assert_eq!(window.answer_all(), [made]);
+    // A key that is none of the input method's: what was made stays, and comes before it.
+    window.ui.event(Event::Key(Key::Left, HELD));
+    assert!(window.ui.take_composing_ended() && window.ui.is_unsettled());
+    let asked = window.answer_all();
+    let kept = Question::Written { field: 1, text: Text::cut("\u{4f60}\u{597d}!") };
+    assert!(asked.len() == 2 && asked[0] == kept, "{asked:?}");
+    assert!(!window.ui.is_unsettled());
+
+    // Another place: what was being made in the old one is not put there.
+    window.ui.write(Written::Composing(Composed::new("a", 1, 0..0, true)));
+    window.answer(writes(0, 2), true);
+    assert!(!window.ui.write_spot().unwrap().is_same_widget(&spot));
+    window.ui.event(Event::Key(Key::Left, HELD));
+    let is_written = |question: &Question| matches!(question, Question::Written { .. });
+    assert!(!window.answer_all().iter().any(is_written));
+    // A long text has parts.
+    window.ui.write(Written::Text("\u{4f60}".repeat(10_000)));
+    let parts = window.answer_all().into_iter().filter(is_written).count();
+    assert_eq!(parts, 2);
+    // In a popup that there is, and in none that there is not.
+    window.say(writes(1, 3));
+    assert_eq!(window.ui.write_spot(), None);
+    window.say(popup(1, 0, false));
+    assert!(window.ui.write_spot().unwrap().popup().is_some());
+    window.say(vec![(Said::WritesNot {}, None)]);
+    assert_eq!(window.ui.write_spot(), None);
+}
+
 /// Two views in one window, and what their applications say one after the other.
 #[test]
 fn views_are_closed_together_or_not_at_all() {
@@ -580,10 +628,15 @@ fn a_row_above_the_view_says_what_is_wrong_and_helps() {
     press(&mut ui, 2);
     let (text, buttons) = row(&ui).unwrap();
     assert!(text.starts_with("End Sleep?") && buttons == ["End It", "Cancel"], "{text}");
+    // Whoever goes on typing ends nothing.
+    ui.event(Event::Active(true));
+    ui.event(Event::Key(Key::Char(' '), HELD));
+    assert_eq!(row(&ui), Some(hangs.clone()));
     let process = ui.embed(embed.raw).unwrap().started.as_ref().unwrap();
     let mut wait = [rustix::event::PollFd::new(process, rustix::event::PollFlags::IN)];
     let moment = rustix::event::Timespec { tv_sec: 0, tv_nsec: 200_000_000 };
     assert_eq!(rustix::event::poll(&mut wait, Some(&moment)), Ok(0), "it still runs");
+    press(&mut ui, 2);
     press(&mut ui, 4);
     assert_eq!(row(&ui), Some(hangs));
     press(&mut ui, 2);

@@ -993,6 +993,7 @@ fn the_gallery_works_in_another_programs_window_too() {
         "text_dragged_over_is_offered_and_the_mouse_shows_that_it_can_be",
         "emoji_are_shown_in_colour",
         "accents_and_old_layouts_are_typed",
+        "an_input_method_has_the_first_claim_on_a_key",
     ];
     let mut command = Command::new(std::env::current_exe().unwrap());
     let output =

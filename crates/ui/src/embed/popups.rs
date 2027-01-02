@@ -86,6 +86,12 @@ impl<M: 'static> Embed<M> {
         }
     }
 
+    /// The window's number of the popup that the application calls so, and its size.
+    pub(super) fn place_of_popup(&self, number: u32) -> Option<(PopupId, Size)> {
+        let popup = self.popups.iter().find(|popup| popup.number == number)?;
+        Some((popup.id, popup.size))
+    }
+
     fn has_menu(&self) -> bool {
         self.popups.iter().any(|popup| !popup.is_tip)
     }
@@ -185,7 +191,7 @@ impl<M: Clone + 'static> Ui<M> {
         let Some(raw) = self.owner_of(id) else { return };
         self.with_embed(raw, |embed, _| {
             if let Some(popup) = embed.popup(id) {
-                popup.damage = Rect::of(size);
+                (popup.size, popup.damage) = (size, Rect::of(size));
                 let number = popup.number;
                 if let Some((width, height)) = side(size.w()).zip(side(size.h())) {
                     embed.queue.push(Question::Popup { number, width, height }, None);
@@ -215,6 +221,9 @@ impl<M: Clone + 'static> Ui<M> {
     pub(crate) fn embed_popup_event(&mut self, id: PopupId, event: Event) -> bool {
         let Some(raw) = self.owner_of(id) else { return false };
         self.key_news(event);
+        if matches!(event, Event::Pressed(..) | Event::Key(..)) {
+            self.end_composing();
+        }
         let is_repeat = self.is_repeat;
         self.with_embed(raw, |embed, _| embed.popup_event(id, event, is_repeat));
         true

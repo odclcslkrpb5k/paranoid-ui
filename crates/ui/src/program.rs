@@ -389,6 +389,16 @@ impl Answers {
     }
 }
 
+/// What an input method has to know.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Writing {
+    pub(crate) spot: Option<(WindowId, WriteSpot)>,
+    /// The user has put an end to a text that was being made.
+    pub(crate) is_ended: bool,
+    /// Where the next key goes is not known yet: an embedded application has yet to say so.
+    pub(crate) is_unsettled: bool,
+}
+
 /// A drag of this program that is not over.
 struct Dragged<M> {
     window: WindowId,
@@ -741,16 +751,35 @@ impl<M: Clone + 'static> Program<M> {
         self.windows.iter_mut().find(|entry| entry.id == id).map(|entry| &mut entry.ui)
     }
 
-    /// Where the user writes, and whether they have put an end to a text that an input method was making.
-    pub(crate) fn write_spot(&mut self) -> (Option<(WindowId, WriteSpot)>, bool) {
+    /// Where the user writes. In a window that a host shows that is the host's business.
+    pub(crate) fn write_spot(&mut self) -> Writing {
         let mut is_ended = false;
-        for entry in &mut self.windows {
+        for entry in self.windows.iter_mut().filter(|entry| !entry.ui.is_served) {
             is_ended |= entry.ui.take_composing_ended();
         }
         // The icon in the tray has menus, and they have the keyboard.
         let is_elsewhere = self.tray.as_ref().is_some_and(|tray| tray.ui.has_popup());
         let spot = |entry: &Entry<M>| Some((entry.id, entry.ui.write_spot()?));
-        (self.windows.iter().filter(|_| !is_elsewhere).find_map(spot), is_ended)
+        let own = || self.windows.iter().filter(|entry| !is_elsewhere && !entry.ui.is_served);
+        let is_unsettled = own().any(|entry| entry.ui.is_unsettled());
+        Writing { spot: own().find_map(spot), is_ended, is_unsettled }
+    }
+
+    /// Hands a window in a host's what the host's input method has made.
+    pub(crate) fn write_hosted<A: App<Message = M>>(
+        &mut self,
+        app: &mut A,
+        id: WindowId,
+        what: Written,
+    ) -> Result<(), UiError> {
+        // Like a key: what the user has said may be thrown away was not this.
+        if self.leave(id) == Leave::Allowed {
+            self.set_leave(id, Leave::No);
+        }
+        if let Some(ui) = self.window(id) {
+            ui.write(what);
+        }
+        self.settle(app, None)
     }
 
     /// Hands what an input method has made to whatever is written in. With `None` it makes nothing more of what it began.
@@ -759,7 +788,7 @@ impl<M: Clone + 'static> Program<M> {
         app: &mut A,
         what: Option<Written>,
     ) -> Result<(), UiError> {
-        let id = self.write_spot().0.map(|spot| spot.0);
+        let id = self.write_spot().spot.map(|spot| spot.0);
         if let Some(ui) = id.and_then(|id| self.window(id)) {
             match what {
                 Some(what) => ui.write(what),

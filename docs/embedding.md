@@ -103,6 +103,8 @@ that an application reads dangerous files in something locked in. Nobody is to r
 
 - **As version 1 has it:** keys by meaning, text, mouse, wheel in 120ths of a step. Of waiting moves only the newest is sent, turns of the wheel are added up, and nothing overtakes a key or a press. A press or release is never dropped.
 - **Input methods are the host's.** It tells the view what is being composed and what was written, as it tells a widget. The view says where its caret is, or that it takes no text or a secret one; for a secret no input method is asked.
+  After a key or a press the next key waits until the view has answered (`Ui::is_unsettled`): it may be the first of a password. If that takes 2 s, the keys type what they always do. Each place has a number, and what was made for one that
+  the user has left is nothing. In a guest's window its own input method has no part.
 - **Keys that are always the host's, one list, in the toolkit:** Ctrl with T, W, N, Q, L, Page Up and Page Down; Ctrl and Shift with T, W, N, Page Up and Page Down; and everything with the Windows key. Ctrl+O and Ctrl+Shift+L are the view's (*Quoin, Foresheet*). **All others go to the view first,** and come back if it has no use for them
   (*Foresheet, Quoin*). Escape is the view's first.
 - **Back and forward** are Alt+Left and Alt+Right and the two buttons at the side of the mouse. They go to the view first too. At its first or last place it hands them back, and the host goes back to the folder. No state crosses the line (*Quoin*).
@@ -312,7 +314,8 @@ type=text/plain
   the first.
 - An installer writes an entry only for the usual place. A build for trying out writes none, or two programs would claim one type. It writes to a name with a dot in front, and renames that.
 
-`AllInstalled::read` does all this, and `for_media` gives those for a type. It reads files, so do it on a thread. The host finds a file's type itself.
+`AllInstalled::read` does all this, and `for_media` gives those for a type. It reads files, so do it on a thread. The host finds a file's type itself, and looks for the kinds of that type too: `subclasses` of shared-mime-info has them, and every
+`text/…` is a `text/plain`. Otherwise an editor would have to name a hundred types (*Quoin*).
 
 ## What a host still writes itself
 
@@ -335,7 +338,7 @@ with "End Program", "Open Again" and the question before. It is in the widget si
 2. **The guest's side in `Program`, and a widget for the host:** built (2027-01-01): pictures, mouse, keys, menus, tips, dialogs, what it tells, and what comes of it when either side ends or hangs. See "How it is used". A view is a `WindowId` like any other. Tried with our own gallery in a small host,
    `crates/gallery/src/bin/embed.rs`: fourteen of the gallery's tests of its own window run in a view as well, and both look the same, pixel by pixel. A key takes 1.4 ms more there (medians of 200 in turns on a busy machine, not built for release: 1.7 and 3.1).
    Not yet: tokens are refused, and the clipboard is still the guest's own, by its own way to the X server.
-3. **Closing, and all rows of "When something ends":** built (2027-01-01), after Mainsheet's session had shown six faults in step 2, each by a test that failed. Still to come: the clipboard, drags and input methods.
+3. **Closing, and all rows of "When something ends":** built (2027-01-01), after Mainsheet's session had shown six faults in step 2, each by a test that failed. Input methods: built (2027-01-02). Still to come: the clipboard and drags.
 4. The door and the ticket. The door is made from Foresheet's crate `instance`, which its user has given for all our applications (2027-01-01); Foresheet then uses ours.
 5. **Foresheet in a tab of Quoin,** by their sessions. Then the first version is done, and not before.
 

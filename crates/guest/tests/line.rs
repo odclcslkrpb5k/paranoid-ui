@@ -149,18 +149,37 @@ fn question() -> impl Strategy<Value = Question> {
         any::<u32>().prop_map(|on| Question::Leave { on }),
         Just(Question::Speak {}),
         any::<u32>().prop_map(|ask| Question::MayClose { ask }),
+        (any::<([u32; 4], bool)>(), text()).prop_map(
+            |(([field, caret, lit_from, lit_to], is_kept), text)| Question::Composing {
+                field,
+                text,
+                caret,
+                lit_from,
+                lit_to,
+                is_kept
+            }
+        ),
+        (any::<u32>(), text()).prop_map(|(field, text)| Question::Written { field, text }),
         Just(Question::GoOn {}),
         Just(Question::Close {}),
     ]
 }
 
 fn said() -> impl Strategy<Value = Said> {
-    let words = prop_oneof![Just(Said::Here {}), Just(Said::Elsewhere {}), Just(Said::CloseMe {}),];
+    let words = prop_oneof![
+        Just(Said::Here {}),
+        Just(Said::Elsewhere {}),
+        Just(Said::CloseMe {}),
+        Just(Said::WritesNot {}),
+    ];
     let numbers = prop_oneof![
         any::<(u64, u64)>().prop_map(|(done, of)| Said::Progress { done, of }),
         any::<(u32, u32)>().prop_map(|(all, unsaved)| Said::Others { all, unsaved }),
         any::<bool>().prop_map(|is_unsaved| Said::Unsaved { is_unsaved }),
         any::<u32>().prop_map(|number| Said::ClosePopup { number }),
+        any::<([u32; 2], [i32; 4])>().prop_map(|([on, field], [x, y, width, height])| {
+            Said::Writes { on, field, caret: Rectangle { x, y, width, height } }
+        }),
         any::<u32>().prop_map(|ask| Said::Ready { ask }),
         any::<u32>().prop_map(|ask| Said::Stays { ask }),
         any::<u32>().prop_map(|ask| Said::Asking { ask }),

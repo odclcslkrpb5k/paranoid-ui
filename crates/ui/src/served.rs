@@ -18,6 +18,7 @@ use crate::embed::{shape_of, side};
 use crate::menu::PopupId;
 use crate::program::{Leave, WindowId};
 use crate::ui::{FrameNews, Ui};
+use crate::writing::WriteSpot;
 
 /// Memory is made in steps of so many bytes, so that a window that is being made larger doesn't need a new one each time.
 const STEP: u64 = 1 << 20;
@@ -96,6 +97,9 @@ pub(crate) struct Served {
     to_say: VecDeque<(Said, Option<OwnedFd>)>,
     title: String,
     pointer: Pointer,
+    /// Where the user writes, as the host knows it, and the number of that place.
+    spot: Option<WriteSpot>,
+    field: u32,
     least: Size,
     others: (u32, u32),
     pub(crate) is_unsaved: bool,
@@ -151,6 +155,8 @@ impl Served {
             to_say: VecDeque::new(),
             title: String::new(),
             pointer: Pointer::Arrow,
+            spot: None,
+            field: 0,
             least: Size::default(),
             others: (0, 0),
             is_unsaved: false,
@@ -302,6 +308,14 @@ impl Served {
             Question::Key { .. } | Question::Focus { .. } | Question::Cancel {} => {
                 Work::Input(Input::Question(question))
             }
+            // For a place that the user has left it is nothing.
+            Question::Composing { field, .. } | Question::Written { field, .. } => {
+                if self.spot.is_some() && field == self.field {
+                    Work::Input(Input::Question(question))
+                } else {
+                    Work::Nothing
+                }
+            }
             Question::Press { on, .. }
             | Question::Release { on, .. }
             | Question::Move { on, .. }
@@ -451,6 +465,32 @@ impl Served {
                 surface: Surface::default(),
             });
         }
+        self.look_where_is_written(ui);
+    }
+
+    /// For the host's input method.
+    fn look_where_is_written<M: Clone + 'static>(&mut self, ui: &mut Ui<M>) {
+        let is_ended = ui.take_composing_ended();
+        let spot = ui.write_spot();
+        if spot == self.spot && !is_ended {
+            return;
+        }
+        let is_same =
+            spot.as_ref().zip(self.spot.as_ref()).is_some_and(|(a, b)| a.is_same_widget(b));
+        if !is_same || is_ended {
+            self.field = self.field.wrapping_add(1);
+        }
+        self.spot = spot;
+        let on = match spot.and_then(|spot| spot.popup()) {
+            Some(id) => self.popups.iter().find(|popup| popup.id == id).map(|popup| popup.number),
+            None => Some(0),
+        };
+        self.say(match spot.zip(on) {
+            Some((spot, on)) => {
+                Said::Writes { on, field: self.field, caret: rectangle(spot.caret()) }
+            }
+            None => Said::WritesNot {},
+        });
     }
 
     /// Paints what changed, and hands it over.
@@ -581,6 +621,58 @@ pub(crate) fn farewell<'a>(all: impl Iterator<Item = &'a mut Served>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The host's input method hears where the user writes, and never of a password. What it made for a place that the user has left is nothing.
+    #[test]
+    fn the_host_hears_where_is_written_and_not_of_a_secret() {
+        use paranoid_ui_base::{Event, Key, Modifiers};
+
+        use crate::{Entry, FontFiles, Fonts, TextSize};
+        const FILES: FontFiles<'_> = FontFiles {
+            regular: include_bytes!("../../../fixtures/fonts/LiberationSans-Regular.ttf"),
+            bold: include_bytes!("../../../fixtures/fonts/LiberationSans-Bold.ttf"),
+            italic: include_bytes!("../../../fixtures/fonts/LiberationSans-Italic.ttf"),
+            bold_italic: include_bytes!("../../../fixtures/fonts/LiberationSans-Bold.ttf"),
+        };
+        let mut ui: Ui<()> =
+            Ui::new(Fonts::from_files(FILES, TextSize::pixels(13)).unwrap()).unwrap();
+        for is_secret in [false, false, true] {
+            let entry = if is_secret { Entry::new().secret() } else { Entry::new() };
+            ui.add(ui.root(), entry).unwrap();
+        }
+        let (mut host, line) = line::Host::new(line::limits::PICTURES).unwrap();
+        let mut served = Served::new(Guest::new(line));
+        assert!(matches!(host.hear(), line::Heard::There));
+        ui.event(Event::Active(true));
+        // What it says to one question of where the user writes, and whether it had a use for that.
+        let mut ask = |ui: &mut Ui<()>, question: Question| {
+            host.ask(&question).unwrap();
+            let work = served.hear(1);
+            served.show(Some(ui), (0, 0));
+            let line::Heard::Answer(answer) = host.hear() else { panic!("no answer") };
+            let fields = answer.said.iter().filter_map(|said| {
+                if let Said::Writes { on: 0, field, caret } = said {
+                    assert!(caret.height > 0);
+                    return Some(Some(*field));
+                }
+                matches!(said, Said::WritesNot {}).then_some(None)
+            });
+            (fields.collect::<Vec<_>>(), matches!(work, Work::Input(_)))
+        };
+        let room = || Question::Room { width: side(200).unwrap(), height: side(200).unwrap() };
+        let tab = Event::Key(Key::Tab, Modifiers::default());
+        let made = |field| Question::Written { field, text: Text::cut("a") };
+        ask(&mut ui, room());
+        ui.event(tab);
+        assert_eq!(ask(&mut ui, room()).0, [Some(1)]);
+        assert_eq!(ask(&mut ui, made(1)), (vec![], true));
+        ui.event(tab);
+        assert_eq!(ask(&mut ui, room()).0, [Some(2)]);
+        assert_eq!(ask(&mut ui, made(1)), (vec![], false), "of the first");
+        ui.event(tab);
+        assert_eq!(ask(&mut ui, room()).0, [None]);
+        assert_eq!(ask(&mut ui, made(2)), (vec![], false));
+    }
 
     /// A list and a tip are both on the view: that the host has closed one says nothing of the other.
     #[test]
