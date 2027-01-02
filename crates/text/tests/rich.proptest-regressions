@@ -9,3 +9,4 @@ cc ba4ccc5fda047bc3d2d4f2006d8b1a8d71e01de3bd31f5abc8fec2cdd68ba4f2 # shrinks to
 cc a33f9195f53256b7ead3ed78aa2a7bf4479ad6fe30e6ee5513e01f8107e0b2f1 # shrinks to text = "\u{200f}a \u{200e}\t", marks = [], room = 0
 cc db164e55de3f2514f47aa8b433800d10c3be8c75b1dfc18bb2522dd8609095e1 # shrinks to text = "( \u{200f}", marks = [(2, 3, Bold)], room = 0
 cc 3a71302add646ce30809ab63118913b34bb2a333e073925b8dd53084970e8a15 # shrinks to text = "😀\u{200f}\u{200c}", marks = [], room = -1
+cc 777a4fe7c203e13e8d9ab0a4c08d3db9c6ae50bf6361c939ed45cf31e99e474b # shrinks to text = "a\u{200f}😀 \u{200f}\u{300}", marks = [], room = 0

@@ -5,6 +5,7 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use paranoid_ui_base::{Canvas, Color, Point, Rect, Size};
+use paranoid_unicode::is_mark;
 use unicode_linebreak::{BreakOpportunity, linebreaks};
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -619,7 +620,7 @@ impl<F: FindFont> Setter<'_, F> {
             if run.is_whole && text != "\t" {
                 return;
             }
-            let words = text.trim_end_matches(|c| c == '\t' || is_unseen(c));
+            let words = without_end(text, self.text.get(..run.bytes.start));
             if words.is_empty() {
                 // All of it, and so maybe the run before.
                 run.level = base;
@@ -993,4 +994,18 @@ impl Line {
     const fn bottom(&self) -> i32 {
         self.top.saturating_add(self.height)
     }
+}
+/// A text without what nobody sees at its end: spaces, signs, and accents that stand on no letter. `before` is what comes before it.
+fn without_end<'a>(text: &'a str, before: Option<&str>) -> &'a str {
+    let is_nothing = |c: char| c == '\t' || is_unseen(c);
+    let mut words = text.trim_end_matches(is_nothing);
+    while let Some(accent) = words.chars().next_back().filter(|c| !c.is_ascii()) {
+        let rest = words.strip_suffix(accent).unwrap_or_default();
+        let last = rest.chars().next_back().or_else(|| before?.chars().next_back());
+        if !is_mark(accent) || !last.is_none_or(is_nothing) {
+            break;
+        }
+        words = rest.trim_end_matches(is_nothing);
+    }
+    words
 }
