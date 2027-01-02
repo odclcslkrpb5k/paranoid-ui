@@ -125,6 +125,9 @@ the keys meant for the page (*Mainsheet*). So:
 
 ## Clipboard and drags
 
+**On X11 a guest copies and pastes by its own way to the X server,** as in a window of its own, and that works: a test copies and pastes in an embedded gallery (2027-01-02). By way of the host nothing would be gained there, so what follows is for Wayland, where a program without a window of its own can't
+paste, and is built with that. Copies live as long as the guest's program, as they do without embedding. Drags need a window, so until they are built nothing can be dropped on a view or dragged out of one; nobody has missed it yet.
+
 - **Copying:** the guest gives each format at once, as a sealed memory file, and the host offers them. So they outlive the view. An image may have 512 MiB (*Cartouche*). Only from a view with the keyboard.
 - **The primary selection** is only announced, and asked for when somebody pastes it, while the view lives: otherwise each Shift+End in a large file would write out all that is selected (*Foresheet*).
 - **Pasting:** the guest asks for formats it can use, in answer to something that the user did; what comes is a sealed memory file, or that there is none. Otherwise a view that nobody is using could read along with what is copied elsewhere.
@@ -337,8 +340,8 @@ with "End Program", "Open Again" and the question before. It is in the widget si
    What belongs to the steps 3 and 4, such as copying, dragging and composing, has no messages yet. The numbers of messages are in `question.rs` and `answer.rs`; what both contracts are made of is in `crates/bytes`.
 2. **The guest's side in `Program`, and a widget for the host:** built (2027-01-01): pictures, mouse, keys, menus, tips, dialogs, what it tells, and what comes of it when either side ends or hangs. See "How it is used". A view is a `WindowId` like any other. Tried with our own gallery in a small host,
    `crates/gallery/src/bin/embed.rs`: fourteen of the gallery's tests of its own window run in a view as well, and both look the same, pixel by pixel. A key takes 1.4 ms more there (medians of 200 in turns on a busy machine, not built for release: 1.7 and 3.1).
-   Not yet: tokens are refused, and the clipboard is still the guest's own, by its own way to the X server.
-3. **Closing, and all rows of "When something ends":** built (2027-01-01), after Mainsheet's session had shown six faults in step 2, each by a test that failed. Input methods: built (2027-01-02). Still to come: the clipboard and drags.
+   Not yet: tokens are refused.
+3. **Closing, and all rows of "When something ends":** built (2027-01-01), after Mainsheet's session had shown six faults in step 2, each by a test that failed. Input methods: built (2027-01-02). The clipboard needs nothing on X11. Drags wait until somebody misses them.
 4. The door and the ticket. The door is made from Foresheet's crate `instance`, which its user has given for all our applications (2027-01-01); Foresheet then uses ours.
 5. **Foresheet in a tab of Quoin,** by their sessions. Then the first version is done, and not before.
 

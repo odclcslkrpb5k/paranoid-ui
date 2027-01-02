@@ -729,10 +729,14 @@ fn a_window_grows_when_its_widgets_need_more_room() {
 }
 
 /// What the middle button would paste.
-#[expect(clippy::unwrap_used, reason = "a test helper: a panic is the failure")]
 fn selected(screen: &Screen) -> String {
-    let primary = AtomEnum::PRIMARY.into();
-    let owner = || screen.x.get_selection_owner(primary).unwrap().reply().unwrap().owner;
+    offered(screen, AtomEnum::PRIMARY.into())
+}
+
+/// What there is to paste from this selection.
+#[expect(clippy::unwrap_used, reason = "a test helper: a panic is the failure")]
+fn offered(screen: &Screen, selection: u32) -> String {
+    let owner = || screen.x.get_selection_owner(selection).unwrap().reply().unwrap().owner;
     wait_for("an offer", || (owner() != 0).then_some(()));
     let atom = |name: &[u8]| screen.x.intern_atom(false, name).unwrap().reply().unwrap().atom;
     let (text, place) = (atom(b"UTF8_STRING"), atom(b"HERE"));
@@ -742,7 +746,7 @@ fn selected(screen: &Screen) -> String {
         .x
         .create_window(0, mine, screen.root, 0, 0, 1, 1, 0, class, 0, &CreateWindowAux::new())
         .unwrap();
-    screen.x.convert_selection(mine, primary, text, place, 0_u32).unwrap();
+    screen.x.convert_selection(mine, selection, text, place, 0_u32).unwrap();
     let got = wait_for("the text", || {
         let value = screen.x.get_property(false, mine, place, AtomEnum::ANY, 0, 999).unwrap();
         Some(value.reply().unwrap().value).filter(|value| !value.is_empty())
@@ -814,6 +818,33 @@ fn accents_and_old_layouts_are_typed() {
     screen.key(0x61);
     screen.fake(KEY_RELEASE_EVENT, control, 0, 0);
     assert_eq!(selected(&screen), "Ada\u{e9}'x\u{a9}\u{3b1}");
+}
+
+/// From the window to the clipboard, and back into it.
+#[test]
+fn what_is_copied_can_be_pasted() {
+    let screen = Screen::start(&[]);
+    let control = screen.code(0xffe3);
+    let with_control = |keysym| {
+        screen.fake(KEY_PRESS_EVENT, control, 0, 0);
+        screen.key(keysym);
+        screen.fake(KEY_RELEASE_EVENT, control, 0, 0);
+    };
+    // The name's field: all of it, copied.
+    screen.key(0xff09);
+    with_control(0x61);
+    with_control(0x63);
+    let clipboard = screen.x.intern_atom(false, b"CLIPBOARD").unwrap().reply().unwrap().atom;
+    assert_eq!(offered(&screen, clipboard), "Ada");
+    // Twice behind it.
+    screen.key(0xff57);
+    with_control(0x76);
+    with_control(0x76);
+    let begun = std::time::Instant::now();
+    while selected(&screen) != "AdaAdaAda" {
+        assert!(begun.elapsed() < Duration::from_secs(20), "{}", selected(&screen));
+        with_control(0x61);
+    }
 }
 
 /// Fontconfig is not asked before the first window if its last answers are known.
@@ -994,6 +1025,7 @@ fn the_gallery_works_in_another_programs_window_too() {
         "emoji_are_shown_in_colour",
         "accents_and_old_layouts_are_typed",
         "an_input_method_has_the_first_claim_on_a_key",
+        "what_is_copied_can_be_pasted",
     ];
     let mut command = Command::new(std::env::current_exe().unwrap());
     let output =
